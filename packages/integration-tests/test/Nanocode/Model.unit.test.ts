@@ -1,7 +1,7 @@
 import { copyFileSync } from "node:fs";
 import * as AI from "@alchemy.run/ai";
 import type { ModelOptions } from "@alchemy.run/ai/Model";
-import { HarnessLive, Storage } from "@alchemy.run/nanocode";
+import { CodeModeNative, HarnessLive, Storage } from "@alchemy.run/nanocode";
 import { SqliteStorage } from "@alchemy.run/nanocode/Bun";
 import { test, expect, describe } from "@alchemy.run/test";
 import * as BunServices from "@effect/platform-bun/BunServices";
@@ -39,7 +39,13 @@ const layer = (
   const viewer = code ? CodeViewerLive : ViewerLive;
   return viewer.pipe(
     Layer.provideMerge(
-      Layer.mergeAll(HarnessLive, AI.DefaultModel(Vision), RuntimeContext.phantom, artClient(http)),
+      Layer.mergeAll(
+        HarnessLive,
+        CodeModeNative,
+        AI.DefaultModel(Vision),
+        RuntimeContext.phantom,
+        artClient(http),
+      ),
     ),
     Layer.provideMerge(Layer.mergeAll(vision(streamText, options), storage)),
   );

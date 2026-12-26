@@ -135,7 +135,29 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
     fs.writeFileSync(path.join(asked, id + ".tmp"), JSON.stringify(call));
     fs.renameSync(path.join(asked, id + ".tmp"), path.join(asked, id + ".json"));
     const answer = await result(path.join(dir, "res", id + ".json"));
-    return reply({ content: [{ type: "text", text: answer.text }], isError: answer.isError === true });
+    const content =
+      Array.isArray(answer.content) && answer.content.length > 0
+        ? answer.content.map((block) =>
+            block.type === "text"
+              ? { type: "text", text: block.text }
+              : block.type === "image"
+                ? { type: "image", mimeType: block.mediaType, data: block.data }
+                : {
+                    type: "resource",
+                    resource: {
+                      uri:
+                        "file:///" +
+                        encodeURIComponent(
+                          path.win32.basename(String(block.fileName || "attachment")) ||
+                            "attachment",
+                        ),
+                      mimeType: block.mediaType,
+                      blob: block.data,
+                    },
+                  },
+          )
+        : [{ type: "text", text: answer.text }];
+    return reply({ content, isError: answer.isError === true });
   }
   send({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "Method not found" } });
 });
@@ -460,10 +482,27 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
           "done",
         ].join("\n");
 
+      /** Write one host tool response atomically via `writeFile` so large media never hits shell `E2BIG`. */
+      const writeResponse = (id: string, body: string) =>
+        toolSandbox.writeFile(`.claude-code/host/res/${id}.json.tmp`, body).pipe(
+          Effect.mapError(failed("Sandbox")),
+          Effect.andThen(run(`mv ${HOST_DIR}/res/${id}.json.tmp ${HOST_DIR}/res/${id}.json`)),
+          Effect.flatMap((res) =>
+            res.exitCode === 0
+              ? Effect.void
+              : Effect.fail(
+                  new HarnessError({
+                    message: `Failed to commit host tool response (exit ${res.exitCode}): ${(res.stderr || res.stdout).slice(0, 300)}`,
+                  }),
+                ),
+          ),
+        );
+
       /** Run one call here, and write what it gave where the sandbox's server waits. */
       const answer = Effect.fn(function* (
         conversationId: string,
         call: { readonly id: string; readonly name: string; readonly input: unknown },
+        deliveryFailed: Deferred.Deferred<never, HarnessError>,
       ) {
         if (!/^[0-9]+-[0-9]+$/.test(call.id)) return;
         const services = Context.make(ToolCall, { conversationId, callId: call.id }).pipe(
@@ -471,16 +510,34 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
           Context.add(ThreadStateStore, threadStateStoreOf(values, conversationId)),
         );
         const result = yield* tools.call(call.name, call.input, services);
-        yield* run(
-          writing(
-            `${HOST_DIR}/res/${call.id}.json`,
-            JSON.stringify({ text: result.text, isError: result.isError }),
+        const payload = JSON.stringify({
+          text: result.text,
+          ...(result.content === undefined ? {} : { content: result.content }),
+          isError: result.isError,
+        });
+        yield* writeResponse(call.id, payload).pipe(
+          Effect.catch((error) =>
+            writeResponse(
+              call.id,
+              JSON.stringify({
+                text: `Failed to deliver tool response: ${error.message}`,
+                isError: true,
+              }),
+            ).pipe(
+              Effect.catch((fallbackError) =>
+                Deferred.fail(deliveryFailed, fallbackError).pipe(Effect.asVoid),
+              ),
+            ),
           ),
         );
       });
 
       /** Answer the host's tools for as long as a turn runs. */
-      const serving = (conversationId: string, turn: string) =>
+      const serving = (
+        conversationId: string,
+        turn: string,
+        deliveryFailed: Deferred.Deferred<never, HarnessError>,
+      ) =>
         run(taken(turn), 60_000).pipe(
           Effect.flatMap((polled) =>
             Effect.forEach(
@@ -490,7 +547,7 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
                   try: () => JSON.parse(line) as { id: string; name: string; input: unknown },
                   catch: (cause) => new HarnessError({ message: messageOf(cause), cause }),
                 }).pipe(
-                  Effect.flatMap((call) => answer(conversationId, call)),
+                  Effect.flatMap((call) => answer(conversationId, call, deliveryFailed)),
                   Effect.ignore,
                   Effect.forkScoped,
                 ),
@@ -534,7 +591,20 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
         // Claude Code calls the model itself: the model's middleware runs
         // around the run the host starts.
         const result = yield* (
-          hosted ? Effect.scoped(Effect.raceFirst(working, serving(id, asking))) : working
+          hosted
+            ? Effect.scoped(
+                Effect.gen(function* () {
+                  const deliveryFailed = yield* Deferred.make<never, HarnessError>();
+                  return yield* Effect.raceFirst(
+                    working,
+                    Effect.raceFirst(
+                      serving(id, asking, deliveryFailed),
+                      Deferred.await(deliveryFailed),
+                    ),
+                  );
+                }),
+              )
+            : working
         ).pipe(throughModel(guards.get((model ?? session.model).modelName), values, id));
         state.started = true;
         const answer = yield* Effect.try({

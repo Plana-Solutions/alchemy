@@ -24,6 +24,7 @@ type Env = App.Env &
     MCP_RESOLVER?: App.PrivateBinding;
     TOKEN?: string;
     AUTH?: App.PrivateBinding;
+    authenticated?: { principal: App.Principal | null };
     stream?: { principal?: App.Principal };
     TURN_EVENTS?: App.PrivateBinding;
     SETTINGS: string;
@@ -132,12 +133,17 @@ async function started(bindings: Env, principal: App.Principal, name: string) {
 type Runner = ReturnType<typeof Split.create<Env>>;
 interface Catalog extends Pick<AgentSettings, "instructions" | "tools"> {
   limits?: Record<string, { maxTokens: number; contextWindow: number }>;
+  codeMode?: "none" | "native" | "shared";
 }
-function createRunner({ instructions, tools, limits }: Catalog): Runner {
+function createRunner({ instructions, tools, limits, codeMode }: Catalog): Runner {
+  const enableWorkspace =
+    !!settings.workspace && (codeMode !== "shared" || settings.sharedWorkspace !== false);
   return Split.create<Env>({
     hands: "attached",
     async authenticate(request, bindings) {
-      const principal = await authenticate(request, bindings);
+      const principal = bindings.authenticated
+        ? bindings.authenticated.principal
+        : await authenticate(request, bindings);
       if (
         principal &&
         settings.process &&
@@ -162,14 +168,14 @@ function createRunner({ instructions, tools, limits }: Catalog): Runner {
         : undefined,
     ...settings.runtime,
     onTurnComplete: (env as Env).TURN_EVENTS ? onTurnComplete : undefined,
-    workspace: settings.workspace
+    workspace: enableWorkspace
       ? {
-          cwd: settings.workspace.cwd,
-          maxFileBytes: settings.workspace.maxFileBytes,
+          cwd: settings.workspace!.cwd,
+          maxFileBytes: settings.workspace!.maxFileBytes,
           sandbox: (bindings) => bindings.SANDBOX,
           ...((env as Env).WORKSPACE
             ? {
-                shellInstructions: settings.workspace.instructions,
+                shellInstructions: settings.workspace!.instructions,
                 pythonInstructions:
                   "Python runs in a separate sandbox. Only /workspace persists between commands.",
                 storage: async ({ account, object, scope }, bindings) =>
@@ -210,20 +216,142 @@ function createRunner({ instructions, tools, limits }: Catalog): Runner {
 
 // Cache only a completed runner. Cloudflare promises tied to an in-flight
 // service binding request cannot be shared with another request.
-let cached: Runner | undefined;
+let cached: { readonly runner: Runner; readonly codeMode?: Catalog["codeMode"] } | undefined;
 async function runnerFor(bindings: Env) {
   if (cached) return cached;
-  if (!settings.process) return (cached = createRunner(settings));
+  if (!settings.process) return (cached = { runner: createRunner(settings) });
   const response = await bindings.TOOLS!.fetch(new Request("https://tools/declaration"));
   if (!response.ok) throw new Error("Cannot load Nanocode process declaration");
   const config: Catalog = await response.json();
-  return (cached ??= createRunner(config));
+  return (cached ??= { runner: createRunner(config), codeMode: config.codeMode });
+}
+
+function directTurnBody<T extends Record<string, unknown>>(body: T): T {
+  return {
+    web_search: false,
+    ...body,
+    ...(settings.provider === "claude"
+      ? { claude_orchestration: "direct" }
+      : settings.provider === "codex"
+        ? { codex_orchestration: "direct" }
+        : {}),
+  };
+}
+
+const MAX_REWRITE_BODY_BYTES = 16 * 1024 * 1024;
+
+async function readBoundedText(request: Request, limit: number): Promise<string | undefined> {
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > limit) return undefined;
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    total += chunk.value.byteLength;
+    if (total > limit) {
+      await reader.cancel().catch(() => undefined);
+      return undefined;
+    }
+    chunks.push(chunk.value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+type RewriteResult =
+  | { readonly ok: true; readonly request: Request }
+  | { readonly ok: false; readonly response: Response };
+
+async function rewriteTurnRequest(
+  request: Request,
+  options?: { readonly allowEmpty?: boolean },
+): Promise<RewriteResult> {
+  const raw = await readBoundedText(request, MAX_REWRITE_BODY_BYTES);
+  if (raw === undefined) {
+    return { ok: false, response: Response.json({ error: "request body too large" }, { status: 413 }) };
+  }
+  let body: unknown;
+  if (!raw.trim()) {
+    if (!options?.allowEmpty) {
+      const headers = new Headers(request.headers);
+      headers.delete("content-length");
+      return {
+        ok: true,
+        request: new Request(request.url, {
+          method: request.method,
+          headers,
+          body: raw,
+          signal: request.signal,
+        }),
+      };
+    }
+    body = {};
+  } else {
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      if (options?.allowEmpty) {
+        // AppRunner.handleWarm falls back to `{}` on invalid JSON; normalize it so shared orchestration stays direct.
+        body = {};
+      } else {
+        const headers = new Headers(request.headers);
+        headers.delete("content-length");
+        return {
+          ok: true,
+          request: new Request(request.url, {
+            method: request.method,
+            headers,
+            body: raw,
+            signal: request.signal,
+          }),
+        };
+      }
+    }
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    if (options?.allowEmpty) {
+      body = {};
+    } else {
+      const headers = new Headers(request.headers);
+      headers.delete("content-length");
+      return {
+        ok: true,
+        request: new Request(request.url, {
+          method: request.method,
+          headers,
+          body: raw,
+          signal: request.signal,
+        }),
+      };
+    }
+  }
+  const encoded = JSON.stringify(directTurnBody(body as Record<string, unknown>));
+  const headers = new Headers(request.headers);
+  headers.delete("content-length");
+  if (!headers.has("content-type")) headers.set("content-type", "application/json");
+  return {
+    ok: true,
+    request: new Request(request.url, {
+      method: request.method,
+      headers,
+      body: encoded,
+      signal: request.signal,
+    }),
+  };
 }
 
 type Entry = InstanceType<Runner["SessionRunner"]>;
 export class SessionRunner extends WorkerEntrypoint<Env> {
   async #entry() {
-    const runner = await runnerFor(this.env);
+    const { runner } = await runnerFor(this.env);
     return new runner.SessionRunner(this.ctx, this.env);
   }
   async cancel(...args: Parameters<Entry["cancel"]>) {
@@ -251,10 +379,26 @@ export class SessionRunner extends WorkerEntrypoint<Env> {
     return (await this.#entry()).subagents(...args);
   }
   async turn(...args: Parameters<Entry["turn"]>) {
-    return (await this.#entry()).turn(...args);
+    const { runner, codeMode } = await runnerFor(this.env);
+    const entry = new runner.SessionRunner(this.ctx, this.env);
+    if (codeMode === "shared") {
+      const [call, req] = args;
+      const rewritten = await rewriteTurnRequest(req);
+      if (!rewritten.ok) return rewritten.response;
+      return entry.turn(call, rewritten.request);
+    }
+    return entry.turn(...args);
   }
   async warm(...args: Parameters<Entry["warm"]>) {
-    return (await this.#entry()).warm(...args);
+    const { runner, codeMode } = await runnerFor(this.env);
+    const entry = new runner.SessionRunner(this.ctx, this.env);
+    if (codeMode === "shared") {
+      const [call, req] = args;
+      const rewritten = await rewriteTurnRequest(req, { allowEmpty: true });
+      if (!rewritten.ok) return rewritten.response;
+      return entry.warm(call, rewritten.request);
+    }
+    return entry.warm(...args);
   }
   async warmCount(...args: Parameters<Entry["warmCount"]>) {
     return (await this.#entry()).warmCount(...args);
@@ -262,18 +406,36 @@ export class SessionRunner extends WorkerEntrypoint<Env> {
 }
 export default {
   async fetch(request: Request, bindings: Env, ctx: Parameters<Runner["fetch"]>[2]) {
-    const runner = await runnerFor(bindings);
+    const { runner, codeMode } = await runnerFor(bindings);
     const path = new URL(request.url).pathname;
     const state =
       (request.method === "POST" || request.method === "GET") &&
       /^\/sessions\/[^/]+\/alchemy$/.test(path);
     const readModel = state && request.method === "GET";
     if (!state && (request.method !== "DELETE" || !settings.deleteSessions)) {
+      let forwarded = request;
+      let authenticated: Env["authenticated"];
+      const turnOrWarm =
+        codeMode === "shared" &&
+        request.method === "POST" &&
+        /^\/sessions\/[^/]+\/(turns(?:\/[^/]+)?|warm)$/.exec(path);
+      if (turnOrWarm) {
+        const principal = await authenticate(request, bindings);
+        authenticated = { principal };
+        if (principal) {
+          const rewritten = await rewriteTurnRequest(request, {
+            allowEmpty: turnOrWarm[1] === "warm",
+          });
+          if (!rewritten.ok) return rewritten.response;
+          forwarded = rewritten.request;
+        }
+      }
       try {
-        if (!bindings.AUTH) return await runner.fetch(request, bindings, ctx);
+        const nextBindings = authenticated ? { ...bindings, authenticated } : bindings;
+        if (!bindings.AUTH) return await runner.fetch(forwarded, nextBindings, ctx);
         // The SDK validates hand tokens in the session without calling authenticate.
         const stream: NonNullable<Env["stream"]> = {};
-        const response = await runner.fetch(request, { ...bindings, stream }, ctx);
+        const response = await runner.fetch(forwarded, { ...nextBindings, stream }, ctx);
         return stream.principal ? guardEvents(response, stream.principal, bindings.AUTH) : response;
       } catch (error) {
         // RPC reads throw on deletion while the object fetch routes return 410.

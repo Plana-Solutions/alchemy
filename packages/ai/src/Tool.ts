@@ -1,6 +1,7 @@
 import { calling, framed } from "alchemy/CapabilityGraph";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
-import { Tool as AiTool } from "effect/ai";
+import { bytesToBase64 } from "alchemy/Util/base64";
+import { Tool as AiTool, type McpSchema } from "effect/ai";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -50,6 +51,13 @@ export interface ToolSpec {
    */
   readonly replay?: "safe" | "unsafe";
   /**
+   * Whether the tool may return multimodal `content` blocks (images or files)
+   * alongside its `success` value. Harnesses that must declare multimodal tool
+   * results up front (such as Nanocode) use this flag.
+   * @default false
+   */
+  readonly content?: boolean;
+  /**
    * Effect RPC middleware every call of the tool runs through, in list
    * order: the first entry runs first, and what it provides (a
    * `RequestContext` such as the current user) reaches later entries and
@@ -72,6 +80,70 @@ type FailureOf<Spec extends ToolSpec> = Spec["failure"] extends Schema.Top
   ? Spec["failure"]["Type"]
   : never;
 
+/** One multimodal content block returned by a tool to the model. */
+export type ToolContent =
+  | { readonly type: "text"; readonly text: string }
+  | { readonly type: "image"; readonly mediaType: string; readonly data: string }
+  | {
+      readonly type: "file";
+      readonly mediaType: string;
+      readonly data: string;
+      readonly fileName?: string;
+    };
+
+/** Input accepted when constructing {@link ToolContent} blocks (bytes are base64-encoded). */
+export type ToolContentInput =
+  | { readonly type: "text"; readonly text: string }
+  | { readonly type: "image"; readonly mediaType: string; readonly data: string | Uint8Array }
+  | {
+      readonly type: "file";
+      readonly mediaType: string;
+      readonly data: string | Uint8Array;
+      readonly fileName?: string;
+    };
+
+const ToolOutputTypeId = Symbol.for("~alchemy/AI/ToolOutput");
+
+/** A tool handler's typed return value paired with multimodal content blocks for the model. */
+export interface ToolOutput<A = unknown> {
+  readonly [ToolOutputTypeId]: true;
+  readonly value: A;
+  readonly content: ReadonlyArray<ToolContent>;
+}
+
+export const isToolOutput = (u: unknown): u is ToolOutput =>
+  typeof u === "object" && u !== null && (u as Record<PropertyKey, unknown>)[ToolOutputTypeId] === true;
+
+const normalizeContent = (block: ToolContentInput): ToolContent => {
+  if (block.type === "text") return { type: "text", text: block.text };
+  const data = typeof block.data === "string" ? block.data : bytesToBase64(block.data);
+  if (block.type === "image") return { type: "image", mediaType: block.mediaType, data };
+  return {
+    type: "file",
+    mediaType: block.mediaType,
+    data,
+    ...(block.fileName === undefined ? {} : { fileName: block.fileName }),
+  };
+};
+
+/**
+ * Pair a tool's typed `success` value with multimodal `content` blocks (text,
+ * images, or files) for the model. Programs calling the tool receive the typed
+ * `value` (base64-free); models receive the multimodal `content` blocks.
+ * Set `content: true` on the tool's `ToolSpec` when using harnesses that must
+ * declare multimodal tool results up front (such as Nanocode).
+ */
+export const toolOutput = <A>(
+  value: A,
+  content: ReadonlyArray<ToolContentInput>,
+): ToolOutput<A> => ({
+  [ToolOutputTypeId]: true,
+  value,
+  content: content.map(normalizeContent),
+});
+
+type HandlerReturn<Spec extends ToolSpec> = SuccessOf<Spec> | ToolOutput<SuccessOf<Spec>>;
+
 /**
  * A tool's implementation: one call's arguments in, its result out. A
  * handler runs in its harness and may use the call (`AI.ToolCall`), the
@@ -80,7 +152,7 @@ type FailureOf<Spec extends ToolSpec> = Spec["failure"] extends Schema.Top
  */
 export type ToolHandler<Spec extends ToolSpec> = (
   parameters: Spec["parameters"]["Type"],
-) => Effect.Effect<SuccessOf<Spec>, FailureOf<Spec>, ToolServices | ProvidesOf<Spec>>;
+) => Effect.Effect<HandlerReturn<Spec>, FailureOf<Spec>, ToolServices | ProvidesOf<Spec>>;
 
 /** A handler that uses the conversation's sandbox needs a harness that has sandboxes. */
 export type SandboxesFor<Uses> = [Uses] extends [never] ? never : Sandboxes;
@@ -92,7 +164,7 @@ export type ToolServices = ToolCall | RuntimeContext | Sandbox | ThreadStateStor
 export type PlainToolHandler<Spec extends ToolSpec> = (
   parameters: Spec["parameters"]["Type"],
 ) => Effect.Effect<
-  SuccessOf<Spec>,
+  HandlerReturn<Spec>,
   FailureOf<Spec>,
   ToolCall | RuntimeContext | ThreadStateStore | ProvidesOf<Spec>
 >;
@@ -105,11 +177,11 @@ export type PlainToolHandler<Spec extends ToolSpec> = (
 export type ToolImpl<Spec extends ToolSpec, Uses, R> =
   | ((
       parameters: Spec["parameters"]["Type"],
-    ) => SuccessOf<Spec> | Effect.Effect<SuccessOf<Spec>, FailureOf<Spec>, Uses>)
+    ) => HandlerReturn<Spec> | Effect.Effect<HandlerReturn<Spec>, FailureOf<Spec>, Uses>)
   | Effect.Effect<
       (
         parameters: Spec["parameters"]["Type"],
-      ) => SuccessOf<Spec> | Effect.Effect<SuccessOf<Spec>, FailureOf<Spec>, Uses>,
+      ) => HandlerReturn<Spec> | Effect.Effect<HandlerReturn<Spec>, FailureOf<Spec>, Uses>,
       never,
       R
     >;
@@ -442,11 +514,73 @@ export const Tool = ((...args: ReadonlyArray<unknown>): unknown => {
 export interface ToolResult {
   /** What the model reads: the value as JSON, or the failure's `_tag`, message and fields. */
   readonly text: string;
+  /** Optional multimodal content blocks (text, image, file) for the model. */
+  readonly content?: ReadonlyArray<ToolContent>;
   /** The encoded `success` value, or a declared failure's fields. Absent for `Schema.Void`. */
   readonly structured?: unknown;
   /** The handler failed with the tool's declared `failure`. */
   readonly isError: boolean;
 }
+
+/**
+ * Convert an MCP `CallToolResult` into a {@link ToolResult}, preserving
+ * image and resource file blocks instead of stringifying them.
+ *
+ * @internal
+ */
+export const mcpToolResult = (result: McpSchema.CallToolResult): ToolResult => {
+  const blocks: Array<ToolContent> = [];
+  for (const block of result.content) {
+    if (block.type === "text") {
+      blocks.push({ type: "text", text: block.text });
+    } else if (block.type === "image") {
+      blocks.push({
+        type: "image",
+        mediaType: block.mimeType,
+        data: typeof block.data === "string" ? block.data : bytesToBase64(block.data),
+      });
+    } else if (block.type === "audio") {
+      blocks.push({
+        type: "file",
+        mediaType: block.mimeType,
+        data: typeof block.data === "string" ? block.data : bytesToBase64(block.data),
+      });
+    } else if (block.type === "resource" && "blob" in block.resource) {
+      const { uri, mimeType, blob } = block.resource;
+      const mediaType = mimeType ?? "application/octet-stream";
+      const data = typeof blob === "string" ? blob : bytesToBase64(blob);
+      const fileName = uri.slice(uri.lastIndexOf("/") + 1) || undefined;
+      if (mediaType.startsWith("image/")) {
+        blocks.push({ type: "image", mediaType, data });
+      } else {
+        blocks.push({
+          type: "file",
+          mediaType,
+          data,
+          ...(fileName === undefined ? {} : { fileName }),
+        });
+      }
+    } else if (block.type === "resource" && "text" in block.resource) {
+      blocks.push({ type: "text", text: block.resource.text });
+    } else {
+      blocks.push({ type: "text", text: JSON.stringify(block) });
+    }
+  }
+  const hasMedia = blocks.some((block) => block.type !== "text");
+  const text =
+    blocks
+      .flatMap((block) => (block.type === "text" ? [block.text] : []))
+      .join("\n") ||
+    (result.structuredContent !== undefined ? JSON.stringify(result.structuredContent) : "");
+  return {
+    text,
+    ...(hasMedia ? { content: blocks } : {}),
+    ...(result.isError !== true && result.structuredContent !== undefined
+      ? { structured: result.structuredContent }
+      : {}),
+    isError: result.isError === true,
+  };
+};
 
 /** The strings Effect also writes a number as for JSON: `"Infinity"`, `"-Infinity"`, `"NaN"`. */
 const isNumberString = (schema: unknown): boolean =>
@@ -538,24 +672,34 @@ export const callTool = (
     Effect.catch((error) => Effect.mapError(decode(withoutNulls(args)), () => error)),
     Effect.orDie,
     Effect.flatMap((parameters) => handler(parameters)),
-    Effect.flatMap((value) =>
-      returns
-        ? Schema.encodeUnknownEffect(spec.success as Schema.Codec<unknown, unknown>)(value).pipe(
-            Effect.orDie,
-          )
-        : Effect.succeed(undefined),
-    ),
+    Effect.flatMap((raw) => {
+      const output = isToolOutput(raw) ? raw : undefined;
+      const value = output !== undefined ? output.value : raw;
+      return (
+        returns
+          ? Schema.encodeUnknownEffect(spec.success as Schema.Codec<unknown, unknown>)(value).pipe(
+              Effect.orDie,
+            )
+          : Effect.succeed(undefined)
+      ).pipe(Effect.map((encoded) => ({ encoded, content: output?.content })));
+    }),
     Effect.exit,
     Effect.flatMap((exit): Effect.Effect<ToolResult> => {
       if (Exit.isSuccess(exit)) {
-        const value = exit.value;
+        const { encoded: value, content } = exit.value;
+        const textFromContent =
+          content
+            ?.flatMap((part) => (part.type === "text" ? [part.text] : []))
+            .join("\n") || undefined;
         return Effect.succeed({
           text:
-            value === undefined
+            textFromContent ??
+            (value === undefined
               ? "done"
               : typeof value === "string"
                 ? value
-                : JSON.stringify(value),
+                : JSON.stringify(value)),
+          ...(content !== undefined && content.length > 0 ? { content } : {}),
           ...(returns ? { structured: value ?? null } : {}),
           isError: false,
         });

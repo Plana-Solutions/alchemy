@@ -42,7 +42,7 @@ import {
 } from "../Sandbox.ts";
 import type { SessionEntry, SessionItem, SessionStatus } from "../Session.ts";
 import { ThreadStateStore, threadStateStoreOf } from "../ThreadState.ts";
-import { ToolCall, type ToolTagClass } from "../Tool.ts";
+import { ToolCall, type ToolContent, type ToolTagClass } from "../Tool.ts";
 import { runtimeSessionSandbox } from "./internal/RuntimeSession.ts";
 import { HarnessStorage } from "./Storage.ts";
 
@@ -84,15 +84,46 @@ const failed = (error: Bedrock.ManagedAgentsError) =>
 const textOf = (content: unknown): string =>
   Array.isArray(content)
     ? content
-        .map((block: { type?: unknown; text?: unknown }) =>
-          block?.type === "text" && typeof block.text === "string"
-            ? block.text
-            : JSON.stringify(block),
+        .map(
+          (block: {
+            type?: unknown;
+            text?: unknown;
+            title?: unknown;
+            source?: { media_type?: unknown };
+          }) =>
+            block?.type === "text" && typeof block.text === "string"
+              ? block.text
+              : block?.type === "image"
+                ? `[image ${typeof block.source?.media_type === "string" ? block.source.media_type : "image"}]`
+                : block?.type === "document"
+                  ? `[document ${typeof block.title === "string" ? block.title : typeof block.source?.media_type === "string" ? block.source.media_type : "document"}]`
+                  : JSON.stringify(block),
         )
         .join("")
     : typeof content === "string"
       ? content
       : "";
+
+const managedContent = (result: {
+  readonly text: string;
+  readonly content?: ReadonlyArray<ToolContent>;
+}) =>
+  result.content !== undefined && result.content.length > 0
+    ? result.content.map((block) =>
+        block.type === "text"
+          ? { type: "text", text: block.text }
+          : block.type === "image"
+            ? {
+                type: "image",
+                source: { type: "base64", media_type: block.mediaType, data: block.data },
+              }
+            : {
+                type: "document",
+                source: { type: "base64", media_type: block.mediaType, data: block.data },
+                ...(block.fileName === undefined ? {} : { title: block.fileName }),
+              },
+      )
+    : [{ type: "text", text: result.text }];
 
 const str = (value: unknown): string => (typeof value === "string" ? value : "");
 
@@ -378,7 +409,7 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
           {
             type: "user.custom_tool_result",
             custom_tool_use_id: call.id,
-            content: [{ type: "text", text: result.text }],
+            content: managedContent(result),
             is_error: result.isError,
           },
         ]);

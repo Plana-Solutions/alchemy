@@ -15,6 +15,7 @@ import {
   type ToolGroup,
   type ToolTagClass,
   type ToolHandler,
+  type ToolResult,
   type ToolSpec,
 } from "@alchemy.run/ai/Tool";
 import type { JsonValue } from "@earendil-works/chord";
@@ -92,6 +93,23 @@ export type RunTool = <A, E>(
   signal: AbortSignal | undefined,
 ) => Promise<Exit.Exit<A, E>>;
 
+/** Convert an Alchemy {@link ToolResult} to Pi's multimodal tool output blocks. */
+export const toPiOutput = (
+  result: Pick<ToolResult, "text" | "content">,
+): NonNullable<ToolExecutionResult["output"]> =>
+  result.content !== undefined && result.content.length > 0
+    ? result.content.map((block) =>
+        block.type === "text"
+          ? { type: "text" as const, text: block.text }
+          : block.type === "image"
+            ? { type: "image" as const, mimeType: block.mediaType, data: block.data }
+            : {
+                type: "text" as const,
+                text: `[file ${block.fileName ?? block.mediaType} (${block.mediaType})]`,
+              },
+      )
+    : [{ type: "text" as const, text: result.text }];
+
 /**
  * Compile a tool and its handler into the Pi registration the harness
  * installs. The call itself runs as on every harness (`callTool`); its
@@ -126,13 +144,14 @@ export const toRegistration = (
       // A defect or interruption: Pi turns a throw into the model's error result.
       if (!Exit.isSuccess(exit)) throw new Error(messageOf(exit.cause.pipe(Cause.squash)));
       const result = exit.value;
+      const output = toPiOutput(result);
       // A declared failure has no structured value: a program would read its
       // fields as the success type. Pi hands programs the failure's text (its
       // encoded fields) as the error, and code mode rebuilds it by `_tag`.
       return result.isError
-        ? { isError: true, output: [{ type: "text", text: result.text }] }
+        ? { isError: true, output }
         : {
-            output: [{ type: "text", text: result.text }],
+            output,
             ...(returns ? { structuredOutput: result.structured as JsonValue } : {}),
           };
     },

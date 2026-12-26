@@ -1,5 +1,6 @@
 import * as AI from "@alchemy.run/ai";
 import { Worker, WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
+import { CodeModeNative } from "@alchemy.run/nanocode";
 import { AgentSessions } from "@alchemy.run/nanocode/Cloudflare/AgentSessions";
 import { SplitSessions } from "@alchemy.run/nanocode/Cloudflare/SplitSessions";
 import { subagents } from "@alchemy.run/nanocode/Subagents";
@@ -499,14 +500,13 @@ describe("AgentSessions", { tags: ["unit", "provider:nanocode"] }, () => {
       class Other extends AI.Model<Other>()("claude-haiku-5-5") {}
       const reader = AgentSessions("Notes", notes`Use ${AI.Read}.`, options, Layer.empty);
       expect(reader.declaration?.nativeWorkspace).toBe(false);
-      expect(() =>
-        AgentSessions(
-          "Notes",
-          notes`Use ${AI.Read} and ${AI.CodeMode(AI.Grep)}.`,
-          options,
-          Layer.empty,
-        ),
-      ).toThrow("whole session");
+      const mixed = AgentSessions(
+        "Notes",
+        notes`Use ${AI.Read} and ${AI.CodeMode(AI.Grep)}.`,
+        options,
+        CodeModeNative,
+      );
+      expect(mixed.declaration?.codeMode).toBe(true);
       expect(() =>
         AgentSessions(
           "Notes",
@@ -530,7 +530,7 @@ describe("AgentSessions", { tags: ["unit", "provider:nanocode"] }, () => {
         "Notes",
         notes`Use ${AI.CodeMode(AI.CodingTools)} on ${Fast}.`,
         options,
-        Layer.empty,
+        CodeModeNative,
       );
       expect(declared.definitions).toEqual([]);
     }),

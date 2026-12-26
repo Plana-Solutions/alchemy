@@ -106,16 +106,23 @@ export {
 } from "./ThreadState.ts";
 export {
   isTool,
+  isToolOutput,
   isToolTag,
+  mcpToolResult,
   Tool,
   ToolCall,
   ToolGroup,
+  toolOutput,
   type AnyTool,
   type AnyToolTag,
   type ToolTagClass,
   type ToolTagService,
   type InlineTool,
   type ToolClass,
+  type ToolContent,
+  type ToolContentInput,
   type ToolHandler,
+  type ToolOutput,
+  type ToolResult,
   type ToolSpec,
 } from "./Tool.ts";

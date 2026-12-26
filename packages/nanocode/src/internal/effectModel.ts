@@ -16,6 +16,11 @@ const base64 = (v: unknown): boolean =>
   v.type === "base64" &&
   typeof v.media_type === "string" &&
   typeof v.data === "string";
+const textSource = (v: unknown): boolean =>
+  object(v) &&
+  v.type === "text" &&
+  typeof v.media_type === "string" &&
+  typeof v.data === "string";
 const block = (v: unknown): boolean => {
   if (!object(v)) return false;
   switch (v.type) {
@@ -27,7 +32,7 @@ const block = (v: unknown): boolean => {
       return base64(v.source);
     case "document":
       return (
-        base64(v.source) &&
+        (base64(v.source) || textSource(v.source)) &&
         (v.title === undefined || v.title === null || typeof v.title === "string")
       );
     case "tool_use":

@@ -1,4 +1,4 @@
-import type { CodeModeGroup } from "@alchemy.run/ai/CodeMode";
+import type { CodeModeConvention, CodeModeGroup } from "@alchemy.run/ai/CodeMode";
 import { CodingTools } from "@alchemy.run/ai/CodingTools";
 import type { Harness } from "@alchemy.run/ai/Harness";
 import { isMcpServer, type AnyMcpServer } from "@alchemy.run/ai/McpServer";
@@ -26,7 +26,7 @@ import * as Layer from "effect/Layer";
 import type { Contracts } from "nanocode-ts";
 import { ConfigurationError } from "../ConfigurationError.ts";
 import { Actor, type DeclaredProcess, wireModel } from "../internal/declaredProcess.ts";
-import { hostTools, mixedTools } from "../internal/hostTools.ts";
+import { hostTools } from "../internal/hostTools.ts";
 import { Agent, type AgentProps } from "./Agent.ts";
 import { declareToolWorker, type ToolWorker, type Recover } from "./ToolWorker.ts";
 
@@ -40,8 +40,10 @@ type Needed<T, P> = T extends AnyMcpServer
     ? P extends "effect"
       ? Service
       : Checks<Ms>
-    : T extends ToolGroup<infer Nested> | CodeModeGroup<infer Nested>
-      ? Needed<Nested[number], P>
+    : T extends CodeModeGroup<infer Nested>
+      ? CodeModeConvention | Needed<Nested[number], P>
+      : T extends ToolGroup<infer Nested>
+        ? Needed<Nested[number], P>
       : T extends () => infer Ref
         ? Needed<Ref, P>
         : Exclude<Requires<T>, Harness | DefaultModel | Sandboxes | Requires<typeof CodingTools>>;
@@ -94,9 +96,9 @@ export function AgentSessions<
     throw new ConfigurationError({ message: "PdfPages converts PDFs for Effect models only" });
   const models = new Map<string, AnyModel>([[model.modelName, model]]);
   const refs = Array.from(processReferences(layer.definition), ({ ref }) => ref);
-  const { listed, codeMode, mixed } = hostTools(refs);
-  if (mixed) throw new ConfigurationError({ message: mixedTools });
+  const { listed, direct, codeMode } = hostTools(refs);
   const coding = CodingTools.tools.filter((tag) => listed.has(tag));
+  const directCoding = CodingTools.tools.filter((tag) => direct.has(tag));
   const self = layer.definition.refs.includes(Self);
   const mcp = Object.keys(props.mcp ?? {});
   const unused = new Set(mcp);
@@ -128,6 +130,9 @@ export function AgentSessions<
   const nativeWorkspace =
     !sandboxes &&
     (coding.length === CodingTools.tools.length || (!coding.length && !!props.workspace));
+  const sharedWorkspace =
+    !sandboxes &&
+    (directCoding.length === CodingTools.tools.length || (!coding.length && !!props.workspace));
   const prepare = Effect.gen(function* () {
     const client = self ? yield* layer.process : undefined;
     return yield* prepareRemote(
@@ -150,6 +155,7 @@ export function AgentSessions<
     mcp,
     models: [...models.values()],
     nativeWorkspace,
+    sharedWorkspace,
     codeMode,
     externalSandbox: !!sandboxes,
     effectModels,

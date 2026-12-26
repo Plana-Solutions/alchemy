@@ -148,12 +148,23 @@ For direct tools on one backend, import both `DurableObjectStorage` and
 `claude` or `codex` from `@alchemy.run/nanocode/Cloudflare/Storage` and pass
 the module to the factory. The Worker then bundles only the selected module.
 
-Nanocode runs `AI.CodeMode` groups in native cells. Code Mode applies to the
-entire session, so mixing direct and Code Mode tools fails at setup. The harness denies cell
-HTTP requests by default. Supply `harness({ fetch })` to enforce your own
-outbound request policy. Use `image(block)` to send
-an MCP image to the model. `open` returns the SDK's AgentRuntime and releases
-it when the Effect scope closes.
+Nanocode supports both Code Mode paths as opt-in Layers (matching
+`@alchemy.run/opencode`):
+- Provide `Nanocode.CodeModeNative` to run `AI.CodeMode` groups in Nanocode's
+  native cells (applies to the whole session, so mixing direct and Code Mode
+  tools fails at setup).
+- Provide `AI.CodeModeAsync` or `AI.CodeModeEffect` with an `AI.Eval` Layer
+  (such as `AICloudflare.EvalWorkerLoader()` or `AI.EvalQuickJS()`) to run
+  Nanocode in `"direct"` orchestration, route `AI.CodeMode(...)` groups through
+  Alchemy's shared `codemode` tool, and mix direct tools or MCP servers
+  alongside them.
+
+The harness denies cell HTTP requests by default. Supply `harness({ fetch })`
+to enforce your own outbound request policy. Direct tools with `content: true`
+can return multimodal `AI.toolOutput(value, content)` blocks (text, images,
+files) while keeping `structured` base64-free; native cells can also call
+`image(block)` to attach an MCP image. `open` returns the SDK's AgentRuntime
+and releases it when the Effect scope closes.
 
 Provide `Nanocode.CodingTools` with `AI.Sandboxes`. In `HarnessLive`, a process
 that mentions `AI.Grep` and `AI.Read` gets just those sandbox handlers, even

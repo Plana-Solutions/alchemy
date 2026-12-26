@@ -14,6 +14,7 @@ export {
   Timing,
   Workspace,
 } from "nanocode-ts";
+export { CodeModeNative } from "./CodeMode.ts";
 export { CodingTools } from "./CodingTools.ts";
 export type {
   AzureResponses,
