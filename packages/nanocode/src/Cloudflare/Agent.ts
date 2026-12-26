@@ -188,6 +188,7 @@ export type AgentSettings = Pick<
   process?: ProcessSettings;
   guardModels?: boolean;
   workspace?: Shell;
+  sharedWorkspace?: boolean;
   region?: string;
   backend?: "direct" | "bedrock" | "azure";
   tools?: Contracts.HostTool[];
@@ -401,6 +402,7 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
       instructions,
       maxTokens,
       workspace: workspace && (!declaration || declaration.nativeWorkspace) ? shell : undefined,
+      sharedWorkspace: declaration?.sharedWorkspace,
       autoCompactWindowTokens,
       subagents,
       deleteSessions,

@@ -73,17 +73,20 @@ const parse = (text: string): unknown => {
   }
 };
 
+const DATA_URL = /^data:([^;,]+)(?:;[^;,]+)*;base64,(.*)$/;
+
 const partsOf = (
   content: ReadonlyArray<ContentPart>,
 ): Array<Prompt.TextPartEncoded | Prompt.FilePartEncoded> =>
   content.flatMap((part): Array<Prompt.TextPartEncoded | Prompt.FilePartEncoded> => {
     if (part.type === "text") return [{ type: "text", text: part.text }];
     if (part.type === "image_url") {
-      const data = /^data:([^;,]+);base64,(.*)$/.exec(part.image_url.url);
+      const data = DATA_URL.exec(part.image_url.url);
       return data === null ? [] : [{ type: "file", mediaType: data[1]!, data: data[2]! }];
     }
+    if (part.type !== "file" || !part.file) return [];
     const raw = part.file.file_data ?? "";
-    const data = /^data:([^;,]+);base64,(.*)$/.exec(raw);
+    const data = DATA_URL.exec(raw);
     return data === null
       ? []
       : [

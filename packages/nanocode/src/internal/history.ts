@@ -10,9 +10,42 @@ export function agentEvent(event: Contracts.LoggedEvent) {
   if (envelope?.source === "agent" && envelope.event?.payload) return envelope.event;
 }
 
+type Block = { type?: string; text?: string };
+
+function formatBlocks(blocks: readonly Block[]): string {
+  return blocks
+    .map((block) => {
+      if (typeof block.text === "string") return block.text;
+      if (block.type === "input_file" || block.type === "file" || block.type === "document")
+        return "[file]";
+      return "[image]";
+    })
+    .join("\n");
+}
+
+function structuredFallback(value: unknown): string {
+  if (value == null) return "";
+  if (typeof value === "object" && !Array.isArray(value)) {
+    const obj = value as Record<string, unknown>;
+    if ("structuredContent" in obj && obj.structuredContent !== undefined) {
+      return typeof obj.structuredContent === "string"
+        ? obj.structuredContent
+        : JSON.stringify(obj.structuredContent);
+    }
+    if (Array.isArray(obj.content)) return formatBlocks(obj.content as Block[]);
+  }
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
 function toolResult(p: Record<string, unknown>) {
-  type Block = { type: string; text?: string };
-  const result = p.result as {
+  const raw = p.result;
+  if (Array.isArray(raw)) {
+    return {
+      isError: p.status !== "completed",
+      output: formatBlocks(raw as Block[]),
+    };
+  }
+  const result = raw as {
     output?: string | Block[];
     content_blocks?: Block[];
     text?: string;
@@ -22,8 +55,8 @@ function toolResult(p: Record<string, unknown>) {
   return {
     isError: result?.success === undefined ? p.status !== "completed" : !result.success,
     output: Array.isArray(output)
-      ? output.map((block) => block.text ?? "[image]").join("\n")
-      : (output ?? (p.structured_result == null ? "" : JSON.stringify(p.structured_result))),
+      ? formatBlocks(output)
+      : (output ?? structuredFallback(p.structured_result)),
   };
 }
 

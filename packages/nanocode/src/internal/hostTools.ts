@@ -33,7 +33,7 @@ export const CODEMODE_TOOL = "codemode";
 export type NanocodeContent =
   | { readonly type: "input_text"; readonly text: string }
   | { readonly type: "input_image"; readonly image_url: string; readonly detail: "auto" }
-  | { readonly type: "input_file"; readonly file_data: string };
+  | { readonly type: "input_file"; readonly file_data: string; readonly filename?: string };
 
 export const toNanocodeContent = (blocks: ReadonlyArray<ToolContent>): NanocodeContent[] =>
   blocks.map((block): NanocodeContent => {
@@ -47,6 +47,7 @@ export const toNanocodeContent = (blocks: ReadonlyArray<ToolContent>): NanocodeC
     return {
       type: "input_file",
       file_data: `data:${block.mediaType};base64,${block.data}`,
+      ...(block.fileName === undefined ? {} : { filename: block.fileName }),
     };
   });
 
@@ -170,20 +171,23 @@ export const runSharedCodeMode = (
     const code = (input as { readonly code?: unknown } | null)?.code;
     const controller = new AbortController();
     let step = 0;
-    const callable = Object.fromEntries(
-      programmed.map((tool) => [
-        tool.callAs,
-        async (args: unknown) => {
-          if (controller.signal.aborted) throw new Error("Tool call aborted");
-          const nestedId = `${callId}:${++step}`;
-          const result = await Effect.runPromiseWith(context)(tool.call(args ?? {}, nestedId), {
-            signal: controller.signal,
-          });
-          if (result.isError) throw new Error(result.text);
-          return result.structured ?? result.text;
-        },
-      ]),
-    );
+    const callable: Record<string, (args: unknown) => Promise<unknown>> = {};
+    for (const tool of programmed) {
+      if (Object.hasOwn(callable, tool.callAs)) {
+        return yield* Effect.die(new Error("Duplicate Nanocode Code Mode tool name: " + tool.callAs));
+      }
+      callable[tool.callAs] = async (args: unknown) => {
+        if (controller.signal.aborted) throw new Error("Tool call aborted");
+        const nestedId = `${callId}:${++step}`;
+        const result = await Effect.runPromiseWith(context)(tool.call(args ?? {}, nestedId), {
+          signal: controller.signal,
+        });
+        if (result.isError) throw new Error(result.text);
+        return "structured" in result && result.structured !== undefined
+          ? result.structured
+          : result.text;
+      };
+    }
     return renderEvaluation(
       yield* evaluator
         .run(wrap(typeof code === "string" ? code : ""), callable)

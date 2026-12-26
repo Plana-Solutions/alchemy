@@ -126,33 +126,54 @@ describe("Multimodal AI.Tool and MCP adapters", { tags: ["unit"] }, () => {
     }),
   );
 
-  test.effect("mcpToolResult preserves image and file blocks instead of stringifying", () =>
+  test.effect("mcpToolResult handles audio, image resources, text resources, errors, and plain JSON safety", () =>
     Effect.sync(() => {
-      const result = mcpToolResult(
+      // Plain JSON with a fake brand string must never impersonate a ToolOutput envelope.
+      expect(AI.isToolOutput({ "~alchemy/AI/ToolOutput": true, value: 1, content: [] })).toBe(false);
+
+      const audio = mcpToolResult(
         new McpSchema.CallToolResult({
-          isError: false,
-          structuredContent: { ok: true },
+          isError: true,
+          structuredContent: { code: "E_MEDIA" },
           content: [
-            { type: "text", text: "caption" },
-            { type: "image", mimeType: "image/png", data: base64ToBytes(PIXEL_B64) },
+            { type: "audio", mimeType: "audio/wav", data: base64ToBytes(PDF_B64) },
             {
               type: "resource",
               resource: {
-                uri: "file:///case/a.pdf",
-                mimeType: "application/pdf",
-                blob: base64ToBytes(PDF_B64),
+                uri: "file:///case/thumb.png",
+                mimeType: "image/png",
+                blob: base64ToBytes(PIXEL_B64),
+              },
+            },
+            {
+              type: "resource",
+              resource: {
+                uri: "file:///case/note.txt",
+                mimeType: "text/plain",
+                text: "inline note",
               },
             },
           ],
         }),
       );
-      expect(result.text).toBe("caption");
-      expect(result.structured).toEqual({ ok: true });
-      expect(result.content).toEqual([
-        { type: "text", text: "caption" },
+      expect(audio.isError).toBe(true);
+      expect(audio.text).toBe("inline note");
+      expect(audio.structured).toBeUndefined();
+      expect(audio.content).toEqual([
+        { type: "file", mediaType: "audio/wav", data: PDF_B64 },
         { type: "image", mediaType: "image/png", data: PIXEL_B64 },
-        { type: "file", mediaType: "application/pdf", data: PDF_B64, fileName: "a.pdf" },
+        { type: "text", text: "inline note" },
       ]);
+
+      const structuredOnly = mcpToolResult(
+        new McpSchema.CallToolResult({
+          isError: false,
+          structuredContent: { ok: 42 },
+          content: [],
+        }),
+      );
+      expect(structuredOnly.text).toBe('{"ok":42}');
+      expect(structuredOnly.content).toBeUndefined();
     }),
   );
 

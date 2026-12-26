@@ -311,7 +311,9 @@ export const resolveHostTools = (options: HostToolsOptions) =>
                 const result = await Effect.runPromiseWith(context)(tool.run(args ?? {}, services));
                 // A rejection is how the script's call fails.
                 if (result.isError) throw new Error(result.text);
-                return result.structured ?? result.text;
+                return "structured" in result && result.structured !== undefined
+                  ? result.structured
+                  : result.text;
               },
             ]),
           );

@@ -277,6 +277,12 @@ export const toolset = Effect.fn(function* (
       );
       programmed.push(...subset.flat());
     }
+    const seenProgramNames = new Set<string>();
+    for (const tool of programmed) {
+      if (seenProgramNames.has(tool.callAs))
+        return yield* failure("Duplicate Nanocode tool name: " + tool.callAs);
+      seenProgramNames.add(tool.callAs);
+    }
     const declared = convention.program(namespaceOf(programmed));
     programsInstructions = sharedCodeModeInstructions(convention, declared.declarations);
     direct.push({

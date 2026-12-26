@@ -102,7 +102,7 @@ export type ToolContentInput =
       readonly fileName?: string;
     };
 
-const ToolOutputTypeId = "~alchemy/AI/ToolOutput" as const;
+const ToolOutputTypeId = Symbol.for("~alchemy/AI/ToolOutput");
 
 /** A tool handler's typed return value paired with multimodal content blocks for the model. */
 export interface ToolOutput<A = unknown> {
@@ -112,7 +112,7 @@ export interface ToolOutput<A = unknown> {
 }
 
 export const isToolOutput = (u: unknown): u is ToolOutput =>
-  typeof u === "object" && u !== null && ToolOutputTypeId in u;
+  typeof u === "object" && u !== null && (u as Record<PropertyKey, unknown>)[ToolOutputTypeId] === true;
 
 const normalizeContent = (block: ToolContentInput): ToolContent => {
   if (block.type === "text") return { type: "text", text: block.text };
@@ -536,6 +536,12 @@ export const mcpToolResult = (result: McpSchema.CallToolResult): ToolResult => {
     } else if (block.type === "image") {
       blocks.push({
         type: "image",
+        mediaType: block.mimeType,
+        data: typeof block.data === "string" ? block.data : bytesToBase64(block.data),
+      });
+    } else if (block.type === "audio") {
+      blocks.push({
+        type: "file",
         mediaType: block.mimeType,
         data: typeof block.data === "string" ? block.data : bytesToBase64(block.data),
       });

@@ -37,7 +37,8 @@ test(
     const tools = result.items
       .filter(({ item }) => item.type === "tool")
       .map(({ item }) => (item.type === "tool" ? item.name : ""));
-    expect(tools.length).toBeGreaterThan(0);
+    expect(tools).toContain("exec");
+    expect(tools).toContain("add");
     expect(tools).not.toContain("codemode");
   }),
   { timeout: 120_000, tags: ["provider:cloudflare", "provider:nanocode", "provider:anthropic", "live"] },

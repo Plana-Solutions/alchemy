@@ -96,8 +96,9 @@ export function AgentSessions<
     throw new ConfigurationError({ message: "PdfPages converts PDFs for Effect models only" });
   const models = new Map<string, AnyModel>([[model.modelName, model]]);
   const refs = Array.from(processReferences(layer.definition), ({ ref }) => ref);
-  const { listed, codeMode } = hostTools(refs);
+  const { listed, direct, codeMode } = hostTools(refs);
   const coding = CodingTools.tools.filter((tag) => listed.has(tag));
+  const directCoding = CodingTools.tools.filter((tag) => direct.has(tag));
   const self = layer.definition.refs.includes(Self);
   const mcp = Object.keys(props.mcp ?? {});
   const unused = new Set(mcp);
@@ -129,6 +130,9 @@ export function AgentSessions<
   const nativeWorkspace =
     !sandboxes &&
     (coding.length === CodingTools.tools.length || (!coding.length && !!props.workspace));
+  const sharedWorkspace =
+    !sandboxes &&
+    (directCoding.length === CodingTools.tools.length || (!coding.length && !!props.workspace));
   const prepare = Effect.gen(function* () {
     const client = self ? yield* layer.process : undefined;
     return yield* prepareRemote(
@@ -151,6 +155,7 @@ export function AgentSessions<
     mcp,
     models: [...models.values()],
     nativeWorkspace,
+    sharedWorkspace,
     codeMode,
     externalSandbox: !!sandboxes,
     effectModels,

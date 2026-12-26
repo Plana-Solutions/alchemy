@@ -145,7 +145,12 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
                 : {
                     type: "resource",
                     resource: {
-                      uri: "file:///" + (block.fileName || "attachment"),
+                      uri:
+                        "file:///" +
+                        encodeURIComponent(
+                          String(block.fileName || "attachment").replace(/^.*[\\/]/, "") ||
+                            "attachment",
+                        ),
                       mimeType: block.mediaType,
                       blob: block.data,
                     },
@@ -477,6 +482,15 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
           "done",
         ].join("\n");
 
+      /** Write one host tool response atomically via `writeFile` so large media never hits shell `E2BIG`. */
+      const writeResponse = (id: string, body: string) =>
+        toolSandbox
+          .writeFile(`.claude-code/host/res/${id}.json.tmp`, body)
+          .pipe(
+            Effect.mapError(failed("Sandbox")),
+            Effect.andThen(run(`mv ${HOST_DIR}/res/${id}.json.tmp ${HOST_DIR}/res/${id}.json`)),
+          );
+
       /** Run one call here, and write what it gave where the sandbox's server waits. */
       const answer = Effect.fn(function* (
         conversationId: string,
@@ -488,14 +502,20 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
           Context.add(ThreadStateStore, threadStateStoreOf(values, conversationId)),
         );
         const result = yield* tools.call(call.name, call.input, services);
-        yield* run(
-          writing(
-            `${HOST_DIR}/res/${call.id}.json`,
-            JSON.stringify({
-              text: result.text,
-              ...(result.content === undefined ? {} : { content: result.content }),
-              isError: result.isError,
-            }),
+        const payload = JSON.stringify({
+          text: result.text,
+          ...(result.content === undefined ? {} : { content: result.content }),
+          isError: result.isError,
+        });
+        yield* writeResponse(call.id, payload).pipe(
+          Effect.catch((error) =>
+            writeResponse(
+              call.id,
+              JSON.stringify({
+                text: `Failed to deliver tool response: ${error.message}`,
+                isError: true,
+              }),
+            ),
           ),
         );
       });

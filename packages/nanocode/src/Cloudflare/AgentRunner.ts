@@ -134,7 +134,9 @@ interface Catalog extends Pick<AgentSettings, "instructions" | "tools"> {
   limits?: Record<string, { maxTokens: number; contextWindow: number }>;
   codeMode?: "none" | "native" | "shared";
 }
-function createRunner({ instructions, tools, limits }: Catalog): Runner {
+function createRunner({ instructions, tools, limits, codeMode }: Catalog): Runner {
+  const enableWorkspace =
+    !!settings.workspace && (codeMode !== "shared" || settings.sharedWorkspace !== false);
   return Split.create<Env>({
     hands: "attached",
     async authenticate(request, bindings) {
@@ -163,14 +165,14 @@ function createRunner({ instructions, tools, limits }: Catalog): Runner {
         : undefined,
     ...settings.runtime,
     onTurnComplete: (env as Env).TURN_EVENTS ? onTurnComplete : undefined,
-    workspace: settings.workspace
+    workspace: enableWorkspace
       ? {
-          cwd: settings.workspace.cwd,
-          maxFileBytes: settings.workspace.maxFileBytes,
+          cwd: settings.workspace!.cwd,
+          maxFileBytes: settings.workspace!.maxFileBytes,
           sandbox: (bindings) => bindings.SANDBOX,
           ...((env as Env).WORKSPACE
             ? {
-                shellInstructions: settings.workspace.instructions,
+                shellInstructions: settings.workspace!.instructions,
                 pythonInstructions:
                   "Python runs in a separate sandbox. Only /workspace persists between commands.",
                 storage: async ({ account, object, scope }, bindings) =>
@@ -233,16 +235,105 @@ function directTurnBody<T extends Record<string, unknown>>(body: T): T {
   };
 }
 
-async function rewriteTurnRequest(request: Request): Promise<Request> {
-  const body = await request.clone().json().catch(() => undefined);
-  if (!body || typeof body !== "object" || Array.isArray(body)) return request;
+const MAX_REWRITE_BODY_BYTES = 16 * 1024 * 1024;
+
+async function readBoundedText(request: Request, limit: number): Promise<string | undefined> {
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > limit) return undefined;
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    total += chunk.value.byteLength;
+    if (total > limit) {
+      await reader.cancel().catch(() => undefined);
+      return undefined;
+    }
+    chunks.push(chunk.value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+type RewriteResult =
+  | { readonly ok: true; readonly request: Request }
+  | { readonly ok: false; readonly response: Response };
+
+async function rewriteTurnRequest(
+  request: Request,
+  options?: { readonly allowEmpty?: boolean },
+): Promise<RewriteResult> {
+  const raw = await readBoundedText(request, MAX_REWRITE_BODY_BYTES);
+  if (raw === undefined) {
+    return { ok: false, response: Response.json({ error: "request body too large" }, { status: 413 }) };
+  }
+  let body: unknown;
+  if (!raw.trim()) {
+    if (!options?.allowEmpty) {
+      const headers = new Headers(request.headers);
+      headers.delete("content-length");
+      return {
+        ok: true,
+        request: new Request(request.url, {
+          method: request.method,
+          headers,
+          body: raw,
+          signal: request.signal,
+        }),
+      };
+    }
+    body = {};
+  } else {
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      const headers = new Headers(request.headers);
+      headers.delete("content-length");
+      return {
+        ok: true,
+        request: new Request(request.url, {
+          method: request.method,
+          headers,
+          body: raw,
+          signal: request.signal,
+        }),
+      };
+    }
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    const headers = new Headers(request.headers);
+    headers.delete("content-length");
+    return {
+      ok: true,
+      request: new Request(request.url, {
+        method: request.method,
+        headers,
+        body: raw,
+        signal: request.signal,
+      }),
+    };
+  }
+  const encoded = JSON.stringify(directTurnBody(body as Record<string, unknown>));
   const headers = new Headers(request.headers);
   headers.delete("content-length");
-  return new Request(request.url, {
-    method: request.method,
-    headers,
-    body: JSON.stringify(directTurnBody(body as Record<string, unknown>)),
-  });
+  if (!headers.has("content-type")) headers.set("content-type", "application/json");
+  return {
+    ok: true,
+    request: new Request(request.url, {
+      method: request.method,
+      headers,
+      body: encoded,
+      signal: request.signal,
+    }),
+  };
 }
 
 type Entry = InstanceType<Runner["SessionRunner"]>;
@@ -280,12 +371,22 @@ export class SessionRunner extends WorkerEntrypoint<Env> {
     const entry = new runner.SessionRunner(this.ctx, this.env);
     if (codeMode === "shared") {
       const [call, req] = args;
-      return entry.turn(call, await rewriteTurnRequest(req));
+      const rewritten = await rewriteTurnRequest(req);
+      if (!rewritten.ok) return rewritten.response;
+      return entry.turn(call, rewritten.request);
     }
     return entry.turn(...args);
   }
   async warm(...args: Parameters<Entry["warm"]>) {
-    return (await this.#entry()).warm(...args);
+    const { runner, codeMode } = await runnerFor(this.env);
+    const entry = new runner.SessionRunner(this.ctx, this.env);
+    if (codeMode === "shared") {
+      const [call, req] = args;
+      const rewritten = await rewriteTurnRequest(req, { allowEmpty: true });
+      if (!rewritten.ok) return rewritten.response;
+      return entry.warm(call, rewritten.request);
+    }
+    return entry.warm(...args);
   }
   async warmCount(...args: Parameters<Entry["warmCount"]>) {
     return (await this.#entry()).warmCount(...args);
@@ -300,12 +401,21 @@ export default {
       /^\/sessions\/[^/]+\/alchemy$/.test(path);
     const readModel = state && request.method === "GET";
     if (!state && (request.method !== "DELETE" || !settings.deleteSessions)) {
-      const forwarded =
+      let forwarded = request;
+      const turnOrWarm =
         codeMode === "shared" &&
         request.method === "POST" &&
-        /^\/sessions\/[^/]+\/turns$/.test(path)
-          ? await rewriteTurnRequest(request)
-          : request;
+        /^\/sessions\/[^/]+\/(turns|warm)$/.exec(path);
+      if (turnOrWarm) {
+        const principal = await authenticate(request, bindings);
+        if (principal) {
+          const rewritten = await rewriteTurnRequest(request, {
+            allowEmpty: turnOrWarm[1] === "warm",
+          });
+          if (!rewritten.ok) return rewritten.response;
+          forwarded = rewritten.request;
+        }
+      }
       try {
         if (!bindings.AUTH) return await runner.fetch(forwarded, bindings, ctx);
         // The SDK validates hand tokens in the session without calling authenticate.

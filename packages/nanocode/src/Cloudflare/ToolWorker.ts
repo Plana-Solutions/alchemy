@@ -284,6 +284,7 @@ export function makeToolService<R>(
           readonly spec: ToolSpec;
           readonly handler: ToolHandler<ToolSpec>;
         }> = [];
+        const seenProgramNames = new Set<string>();
         for (const tool of programs) {
           if (isMcpServer(tool)) {
             return yield* Effect.die(
@@ -299,6 +300,11 @@ export function makeToolService<R>(
             return yield* Effect.die(
               new ConfigurationError({ message: "Unsupported Nanocode process tool" }),
             );
+          if (seenProgramNames.has(tool.toolName))
+            return yield* Effect.die(
+              new ConfigurationError({ message: "Duplicate Nanocode tool name: " + tool.toolName }),
+            );
+          seenProgramNames.add(tool.toolName);
           const resolved = yield* resolveSingle(tool);
           programHandlers.push({ name: tool.toolName, ...resolved });
         }
@@ -338,13 +344,17 @@ export function makeToolService<R>(
                 ...(spec.failure === undefined ? {} : { failure: spec.failure }),
               },
               call: (args, nestedId) => {
+                const nestedCall: App.HostToolCall & { stateBinding?: string } = {
+                  ...call,
+                  context: { ...call.context, call_id: nestedId },
+                };
                 const invoke = callTool(spec, handler, args).pipe(
                   Effect.provideService(ToolCall, {
                     conversationId: service.conversationId,
                     callId: nestedId,
                   }),
                   Effect.provideService(ThreadStateStore, store),
-                  Effect.provideService(Caller, call),
+                  Effect.provideService(Caller, nestedCall),
                   Effect.provideService(Actor, as as any),
                   Effect.provideService(Sandbox, sandbox),
                 );
@@ -493,7 +503,10 @@ export function makeToolService<R>(
             }),
           );
           if (path === "/recover") {
-            if (!options.recover || !tool) return Response.empty({ status: 404 });
+            if (!options.recover) return Response.empty({ status: 404 });
+            if (call.name === CODEMODE_TOOL && sharedRunner)
+              return Response.empty({ status: 204 });
+            if (!tool) return Response.empty({ status: 404 });
             const found = yield* options.recover(call).pipe(
               around(tool.spec.middleware, context, { name: call.name, as }),
               Effect.mapError((cause) =>

@@ -31,6 +31,7 @@ export interface DeclaredProcess extends ProcessSettings {
   readonly models: readonly AnyModel[];
   readonly effectModels: boolean;
   readonly nativeWorkspace: boolean;
+  readonly sharedWorkspace: boolean;
   readonly codeMode: boolean;
   readonly prepare: (
     context: Context.Context<never>,

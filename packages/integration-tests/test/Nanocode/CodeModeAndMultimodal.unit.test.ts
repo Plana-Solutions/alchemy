@@ -7,6 +7,8 @@ import { makeToolService } from "@alchemy.run/nanocode/Cloudflare/ToolWorker";
 import { describe, expect, test } from "@alchemy.run/test";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { LanguageModel, Response, type Prompt } from "effect/ai";
+import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Request from "effect/http/HttpServerRequest";
@@ -15,7 +17,8 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { runSharedCodeMode } from "../../../nanocode/src/internal/hostTools.ts";
+import { itemOf } from "../../../nanocode/src/internal/history.ts";
+import { mixedTools, runSharedCodeMode } from "../../../nanocode/src/internal/hostTools.ts";
 import { pixel, Vision, vision, draw } from "./fixtures/Vision.ts";
 
 const usage = Response.Usage.make({
@@ -264,6 +267,9 @@ describe("Nanocode multimodal tools and dual Code Mode", { tags: ["unit", "provi
           ).pipe(Effect.provide(workerEnv)),
         );
         expect(nativeExit._tag).toBe("Failure");
+        if (nativeExit._tag === "Failure") {
+          expect(String(Cause.squash(nativeExit.cause))).toContain(mixedTools);
+        }
 
         // 2. Shared Code Mode (AI.CodeModeAsync + Eval) allows mixing direct multimodal tool + AI.CodeMode
         const sharedLive = Layer.mergeAll(
@@ -410,7 +416,8 @@ describe("Nanocode multimodal tools and dual Code Mode", { tags: ["unit", "provi
         if (codemode.kind !== "shared") return yield* Effect.die("expected shared");
         const convention = yield* codemode.convention;
         const seenIds: string[] = [];
-        let interrupted = false;
+        const started = yield* Deferred.make<void>();
+        const interrupted = yield* Deferred.make<void>();
         const declared = convention.program({
           tools: [
             {
@@ -418,6 +425,12 @@ describe("Nanocode multimodal tools and dual Code Mode", { tags: ["unit", "provi
               description: "Record callId.",
               parameters: Schema.Struct({ n: Schema.Number }),
               success: Schema.String,
+            },
+            {
+              name: "nullable",
+              description: "Return null.",
+              parameters: Schema.Struct({}),
+              success: Schema.Null,
             },
             {
               name: "hang",
@@ -438,15 +451,17 @@ describe("Nanocode multimodal tools and dual Code Mode", { tags: ["unit", "provi
               }),
           },
           {
+            callAs: "nullable",
+            declared: { name: "nullable", callAs: "nullable", description: "", parameters: Schema.Struct({}), success: Schema.Null },
+            call: () => Effect.succeed({ text: "null", structured: null, isError: false }),
+          },
+          {
             callAs: "hang",
             declared: { name: "hang", callAs: "hang", description: "", parameters: Schema.Struct({}), success: Schema.String },
             call: () =>
-              Effect.never.pipe(
-                Effect.onInterrupt(() =>
-                  Effect.sync(() => {
-                    interrupted = true;
-                  }),
-                ),
+              Deferred.succeed(started, undefined).pipe(
+                Effect.andThen(Effect.never),
+                Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
               ),
           },
         ];
@@ -454,10 +469,11 @@ describe("Nanocode multimodal tools and dual Code Mode", { tags: ["unit", "provi
           declared.wrap,
           codemode.evaluator,
           programmed,
-          { code: "const a = await tools.record({ n: 1 }); const b = await tools.record({ n: 2 }); export default [a, b];" },
+          { code: "const a = await tools.record({ n: 1 }); const b = await tools.record({ n: 2 }); const n = await tools.nullable({}); export default { a, b, isNull: n === null };" },
           "outer_1",
         );
         expect(res.isError).toBe(false);
+        expect(JSON.parse(res.text)).toEqual({ a: "outer_1:1", b: "outer_1:2", isNull: true });
         expect(seenIds).toEqual(["outer_1:1", "outer_1:2"]);
 
         const fiber = yield* Effect.forkChild(
@@ -469,10 +485,42 @@ describe("Nanocode multimodal tools and dual Code Mode", { tags: ["unit", "provi
             "outer_2",
           ),
         );
-        yield* Effect.sleep("50 millis");
+        yield* Deferred.await(started);
         yield* Fiber.interrupt(fiber);
-        yield* Effect.sleep("50 millis");
-        expect(interrupted).toBe(true);
+        yield* Deferred.await(interrupted);
+
+        // Codex top-level array results and MCP-shaped structured_result stay base64-free in history.ts
+        const codexItem = itemOf(
+          {
+            seq: 1,
+            request_id: "r1",
+            created_at: 1,
+            event: {
+              source: "agent",
+              event: {
+                type: "tool.result",
+                payload: {
+                  call_id: "c1",
+                  tool: "html_preview",
+                  status: "completed",
+                  result: [
+                    { type: "input_text", text: '{"width":728}' },
+                    { type: "input_image", image_url: `data:image/png;base64,${pixel}` },
+                  ],
+                  structured_result: null,
+                },
+              },
+            },
+          } as never,
+          new Set(),
+        );
+        expect(codexItem).toMatchObject({
+          type: "tool",
+          name: "html_preview",
+          isError: false,
+          output: '{"width":728}\n[image]',
+        });
+        expect(JSON.stringify(codexItem)).not.toContain(pixel);
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
