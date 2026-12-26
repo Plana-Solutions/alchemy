@@ -169,6 +169,16 @@ export type AgentProps = Selection &
     tools?: { worker: Worker; definitions: Contracts.HostTool[]; recover?: boolean } | ToolWorker;
     /** Accept authenticated DELETE requests for individual sessions. */
     deleteSessions?: boolean;
+    /**
+     * Enable Nanocode's native per-account subscription plans (e.g. Claude Pro/Max OAuth).
+     * Binds a SQLite `PlanVault` Durable Object sealed with `secret` (>= 32 characters),
+     * mounts `/plans` OAuth sign-in routes on the runner, and allows sessions to select
+     * `payer: "plan"` alongside deployment egress (`payer: "deployment"`).
+     */
+    plans?: {
+      readonly secret: Redacted.Redacted<string>;
+      readonly payers?: readonly Contracts.Payer[];
+    };
     /** Runner settings passed unchanged to the Nanocode SDK. */
     runtime?: AgentRuntime;
   };
@@ -185,6 +195,7 @@ export type AgentSettings = Pick<
   provider: Contracts.ModelProvider;
   model: string;
   models: string[];
+  payers?: readonly Contracts.Payer[];
   process?: ProcessSettings;
   guardModels?: boolean;
   workspace?: Shell;
@@ -283,6 +294,7 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
       workerLoader,
       subagents,
       deleteSessions,
+      plans,
       tools: declaredTools,
       egress: supplied,
       runtime,
@@ -393,6 +405,7 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
       provider,
       model,
       models,
+      ...(plans?.payers ? { payers: plans.payers } : {}),
       guardModels,
       process: declaration && {
         name: declaration.name,
@@ -517,6 +530,7 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
     const split = yield* Split(id, {
       ...worker,
       authority,
+      ...(plans ? { plans: { secret: plans.secret } } : {}),
       main: import.meta.resolve("@alchemy.run/nanocode/Cloudflare/AgentRunner"),
       // Every Cloudflare runner entry in nanocode-ts loads the front build, which runs only
       // Claude and Codex. A Pi or Antigravity runner resolves it to the full build, so the

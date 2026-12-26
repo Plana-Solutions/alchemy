@@ -151,13 +151,18 @@ the module to the factory. The Worker then bundles only the selected module.
 Nanocode supports both Code Mode paths as opt-in Layers (matching
 `@alchemy.run/opencode`):
 - Provide `Nanocode.CodeModeNative` to run `AI.CodeMode` groups in Nanocode's
-  native cells (applies to the whole session, so mixing direct and Code Mode
-  tools fails at setup).
+  native durable `exec` + `wait` cells. Direct tools listed outside
+  `AI.CodeMode(...)` are exposed alongside `exec` + `wait` via
+  `direct_code_tools` (hybrid native Code Mode).
 - Provide `AI.CodeModeAsync` or `AI.CodeModeEffect` with an `AI.Eval` Layer
   (such as `AICloudflare.EvalWorkerLoader()` or `AI.EvalQuickJS()`) to run
-  Nanocode in `"direct"` orchestration, route `AI.CodeMode(...)` groups through
-  Alchemy's shared `codemode` tool, and mix direct tools or MCP servers
-  alongside them.
+  Nanocode in `"direct"` orchestration (via native `defaultOrchestration`),
+  route `AI.CodeMode(...)` groups through Alchemy's shared `codemode` tool, and
+  mix direct tools or MCP servers alongside them.
+
+On Cloudflare `Agent` / `Split`, pass `plans: { secret, payers: ["deployment", "plan"] }`
+to bind Nanocode's SQLite `PlanVault` Durable Object and expose `/plans/*` for
+native Claude Pro/Max / Codex subscription OAuth alongside deployment egress.
 
 The harness denies cell HTTP requests by default. Supply `harness({ fetch })`
 to enforce your own outbound request policy. Direct tools with `content: true`

@@ -7,7 +7,6 @@ import { makeToolService } from "@alchemy.run/nanocode/Cloudflare/ToolWorker";
 import { describe, expect, test } from "@alchemy.run/test";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { LanguageModel, Response, type Prompt } from "effect/ai";
-import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -18,7 +17,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { itemOf } from "../../../nanocode/src/internal/history.ts";
-import { mixedTools, runSharedCodeMode } from "../../../nanocode/src/internal/hostTools.ts";
+import { runSharedCodeMode } from "../../../nanocode/src/internal/hostTools.ts";
 import { pixel, Vision, vision, draw } from "./fixtures/Vision.ts";
 
 const usage = Response.Usage.make({
@@ -247,7 +246,7 @@ describe("Nanocode multimodal tools and dual Code Mode", { tags: ["unit", "provi
           RuntimeContext.phantom,
           Layer.succeed(WorkerEnvironment, {}),
         );
-        // 1. Native Code Mode rejects mixing direct + AI.CodeMode
+        // 1. Native Code Mode (Hybrid) exposes direct tools via directCodeTools alongside AI.CodeMode(...)
         const nativeAgent = AgentSessions(
           "PlannerNative",
           mixedLayer,
@@ -259,17 +258,21 @@ describe("Nanocode multimodal tools and dual Code Mode", { tags: ["unit", "provi
           },
           Layer.mergeAll(vision(draw), CodeModeNative),
         );
-        const nativeExit = yield* Effect.exit(
-          makeToolService(
-            [],
-            { declaration: nativeAgent.declaration! },
-            Layer.mergeAll(vision(draw), CodeModeNative),
-          ).pipe(Effect.provide(workerEnv)),
-        );
-        expect(nativeExit._tag).toBe("Failure");
-        if (nativeExit._tag === "Failure") {
-          expect(String(Cause.squash(nativeExit.cause))).toContain(mixedTools);
-        }
+        const nativeService = yield* makeToolService(
+          [],
+          { declaration: nativeAgent.declaration! },
+          Layer.mergeAll(vision(draw), CodeModeNative),
+        ).pipe(Effect.provide(workerEnv));
+        const nativeDeclRes = yield* toolRequest(nativeService)("declaration");
+        const nativeDecl = (yield* Effect.promise(() => nativeDeclRes.json())) as {
+          tools: Array<{ name: string; content?: boolean }>;
+          codeMode: string;
+          directCodeTools?: string[];
+        };
+        expect(nativeDecl.codeMode).toBe("native");
+        expect(nativeDecl.directCodeTools).toEqual(["html_preview"]);
+        expect(nativeDecl.tools.map((t) => t.name).sort()).toEqual(["add", "html_preview"]);
+        expect(nativeDecl.tools.find((t) => t.name === "html_preview")?.content).toBe(true);
 
         // 2. Shared Code Mode (AI.CodeModeAsync + Eval) allows mixing direct multimodal tool + AI.CodeMode
         const sharedLive = Layer.mergeAll(

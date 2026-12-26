@@ -490,7 +490,8 @@ function makeEngine(
         const { model, native } = yield* resolveModel(entry.model, entry);
         const { host, inbox, calls } = tables(entry.id);
         const acting = yield* storedAs(values, name);
-        const { specs, tools, codeMode, programsInstructions, workspace } = yield* toolset(
+        const { specs, tools, codeMode, directCodeTools, programsInstructions, workspace } =
+          yield* toolset(
           options.tools,
           name,
           "nc-" + entry.id,
@@ -558,7 +559,10 @@ function makeEngine(
           config.provider === "codex" ? config.codex_orchestration : config.claude_orchestration;
         if (nativeCodeMode && (config.code_mode === false || orchestration === "direct"))
           return yield* refuse("AI.CodeMode requires Nanocode Code Mode orchestration");
-        if (nativeCodeMode) config.code_mode = true;
+        if (nativeCodeMode) {
+          config.code_mode = true;
+          if (directCodeTools.length) config.direct_code_tools = directCodeTools;
+        }
         if (codeMode === "shared") {
           config.code_mode = false;
           if (config.provider === "codex") config.codex_orchestration = "direct";
