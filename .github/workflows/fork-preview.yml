@@ -42,7 +42,7 @@ jobs:
         run: pnpm --dir .github/pkg-preview install --ignore-workspace --frozen-lockfile --ignore-scripts
 
       - name: Build the provider and its workspace dependencies
-        run: pnpm --recursive --filter "$PREVIEW_PACKAGE..." --filter "@alchemy.run/ai..." run build:package
+        run: pnpm --recursive --filter "$PREVIEW_PACKAGE..." --filter "@alchemy.run/ai" --filter "@alchemy.run/cloudflare..." run build:package
 
       - name: Bundle Distilled output
         run: pnpm ensure:built
@@ -59,6 +59,11 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: package-preview-urls
-          path: .pkg-preview.json
+          path: |
+            ${{ runner.temp }}/consumer/.pkg-preview.json
+            ${{ runner.temp }}/consumer/package.json
+            ${{ runner.temp }}/consumer/pnpm-workspace.yaml
+            ${{ runner.temp }}/consumer/verify.mjs
+            ${{ runner.temp }}/consumer/pnpm-lock.yaml
           include-hidden-files: true
           if-no-files-found: error

@@ -13,7 +13,19 @@ if (
 const projects = JSON.parse(
   execFileSync(
     "pnpm",
-    ["--recursive", "--filter", `${target}...`, "--filter", "@alchemy.run/ai", "list", "--depth", "-1", "--json"],
+    [
+      "--recursive",
+      "--filter-prod",
+      `${target}...`,
+      "--filter-prod",
+      "@alchemy.run/ai",
+      "--filter-prod",
+      "@alchemy.run/cloudflare...",
+      "list",
+      "--depth",
+      "-1",
+      "--json",
+    ],
     { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] },
   ),
 ).filter((project) => !project.private);
