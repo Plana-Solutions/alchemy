@@ -22,6 +22,7 @@
     "directory": "packages/braintrust"
   },
   "files": [
+    "examples/agents/alchemy.run.ts",
     "lib",
     "src"
   ],
@@ -29,6 +30,7 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
+    "./AgentTracing": "./src/AgentTracing/index.ts",
     "./*": "./src/*.ts",
     "./package.json": "./package.json"
   },
@@ -40,6 +42,13 @@
         "worker": "./src/index.ts",
         "default": "./lib/index.js"
       },
+      "./AgentTracing": {
+        "types": "./lib/AgentTracing/index.d.ts",
+        "bun": "./src/AgentTracing/index.ts",
+        "worker": "./src/AgentTracing/index.ts",
+        "default": "./lib/AgentTracing/index.js"
+      },
+      "./AgentTracing/internal/*": null,
       "./internal/*": null,
       "./*": {
         "types": "./lib/*.d.ts",

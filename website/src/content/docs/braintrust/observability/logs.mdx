@@ -94,3 +94,76 @@ An ingest key can't be changed: a new `name` or `projectId` deletes the key and 
 ## Next
 
 Turn logs into something to act on with [Human review](/braintrust/observability/review), saved [Views and columns](/braintrust/observability/views) and [Automations](/braintrust/observability/automations).
+
+## Export Effect spans
+
+Provide `Braintrust.Telemetry` on a Worker or Function to send its Effect spans to a project.
+Alchemy gives the host's service account permission to update that project's logs.
+The exporter uses the token the host already gets for its Braintrust bindings.
+
+```typescript
+import * as Braintrust from "@alchemy.run/braintrust";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+const project = Braintrust.Project("Support", {});
+
+export default Cloudflare.Worker(
+  "Api",
+  { main: import.meta.url },
+  Effect.succeed({
+    fetch: Effect.succeed(HttpServerResponse.text("ok")).pipe(Effect.withSpan("support")),
+  }).pipe(Effect.provide(Braintrust.Telemetry({ project }))),
+);
+```
+
+Provide both `Cloudflare.providers()` and `Braintrust.providers()` on the stack.
+The deployer needs a service token that can create accounts, manage grants and mint tokens.
+
+Alchemy flushes the spans when the request ends. Every span the host records can reach
+the project. Keep credentials and private text out of span attributes.
+
+If the deployer uses a user API key, Braintrust refuses to mint service tokens.
+You can supply a dedicated service token instead. Grant it only **Update** on
+**Traces** in the target project. Alchemy binds it as a secret. You own its
+rotation and revocation.
+
+```typescript
+import * as Config from "effect/Config";
+
+const live = Braintrust.Telemetry({
+  projectId: Config.String("BRAINTRUST_PROJECT_ID"),
+  serviceToken: Config.Redacted("BRAINTRUST_TRACE_API_KEY"),
+  apiBaseUrl: "https://api-eu.braintrust.dev", // Omit for US Cloud.
+});
+```
+
+## Follow local coding sessions
+
+On macOS, the `@alchemy.run/braintrust/AgentTracing` entry point manages a login
+agent for Codex, Claude Code and Antigravity, including T3 sessions. It runs
+Braintrust's `bt trace import` with Bun. The watcher captures new requests,
+including prompts, replies and tool data. It masks common credentials, but other
+sensitive data can still leave the machine. To stay within the bt plugin time limit,
+the watcher omits large fields that exceed a shared budget of 131,072 characters
+per span. Fields of 512 characters or fewer are always processed.
+
+```typescript
+import * as AgentTracing from "@alchemy.run/braintrust/AgentTracing";
+
+const watcher = yield* AgentTracing.Watcher("Agents", {
+  projectId: project.projectId,
+  orgName: "Example",
+  agents: ["codex", "claude", "antigravity"],
+  binary: "/usr/local/bin/bt",
+  credential: { type: "keychain", service: "braintrust", account: "traces" },
+});
+```
+
+Include `AgentTracing.providers()` in the stack. Store a dedicated project writer
+key in the indicated Keychain entry. The package's `examples/agents/alchemy.run.ts`
+shows how to use Infisical and an existing project ID instead. Use a version of
+`bt` supporting `trace import --attach` and `--plugin`. Destroying the stack
+stops collection and retains the private journal in `~/.local/state/alchemy-bt`.
+Reinstalling starts at the next request.

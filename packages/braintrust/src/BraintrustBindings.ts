@@ -105,27 +105,7 @@ export const bindBraintrust = Effect.fn("Braintrust.bind")(function* (
         authorizeStream: (stream) => stream.pipe(Stream.provide(ambient)),
       } satisfies BraintrustAccess;
     }
-    // Yielding the resource classes erases their `Providers` requirement;
-    // the stack satisfies it at plan time.
-    const makeAccount = yield* ServiceAccount;
-    const makeToken = yield* ServiceToken;
-    const makeGrants = yield* HostGrants;
-    const token = yield* Namespace.push(
-      host.LogicalId,
-      Effect.gen(function* () {
-        const account = yield* makeAccount("BraintrustServiceAccount", {});
-        const hostGrants = yield* makeGrants("BraintrustGrants", {
-          serviceAccountId: account.serviceAccountId,
-        });
-        yield* hostGrants.bind`${binding}(${target})`({
-          grants: grants.map((grant) => ({ ...grant, objectId })),
-        });
-        // Through the grants, so the host gets its token once they exist.
-        return yield* makeToken("BraintrustServiceToken", {
-          serviceAccountId: hostGrants.serviceAccountId,
-        });
-      }),
-    );
+    const token = yield* hostToken(host.LogicalId, binding, target, objectId, grants);
     apiKey = token.key as Output.Output<Redacted.Redacted<string>, never>;
     if (Option.isSome(credentials)) {
       apiBaseUrl = (yield* credentials.value).apiBaseUrl;
@@ -172,3 +152,34 @@ export const makeHttpBinding = <Target extends { readonly LogicalId: string }, C
     const id: Effect.Effect<string> = yield* (objectId as Output.Output<string, never>).asEffect();
     return options.client(auth, id);
   });
+
+/** Share the host's account, grants and token with the OTLP exporter. */
+export const hostToken = Effect.fnUntraced(function* (
+  hostId: string,
+  binding: string,
+  target: { readonly LogicalId: string },
+  objectId: Output.Output<string>,
+  grants: ReadonlyArray<Grant>,
+) {
+  // Yielding the resource classes erases their `Providers` requirement;
+  // the stack satisfies it at plan time.
+  const makeAccount = yield* ServiceAccount;
+  const makeToken = yield* ServiceToken;
+  const makeGrants = yield* HostGrants;
+  return yield* Namespace.push(
+    hostId,
+    Effect.gen(function* () {
+      const account = yield* makeAccount("BraintrustServiceAccount", {});
+      const hostGrants = yield* makeGrants("BraintrustGrants", {
+        serviceAccountId: account.serviceAccountId,
+      });
+      yield* hostGrants.bind`${binding}(${target})`({
+        grants: grants.map((grant) => ({ ...grant, objectId })),
+      });
+      // Through the grants, so the host gets its token once they exist.
+      return yield* makeToken("BraintrustServiceToken", {
+        serviceAccountId: hostGrants.serviceAccountId,
+      });
+    }),
+  );
+});
