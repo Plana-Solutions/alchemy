@@ -1,0 +1,55 @@
+name: Tracing preview
+
+on:
+  push:
+    branches: [preview/braintrust-tracing]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: >-
+      github.repository == 'Plana-Solutions/alchemy' &&
+      contains(fromJSON('["preview/braintrust-tracing"]'), github.ref_name)
+    runs-on: depot-ubuntu-24.04-8
+    timeout-minutes: 30
+    steps:
+      - name: Select the provider
+        run: echo "PREVIEW_PACKAGE=@alchemy.run/braintrust" >> "$GITHUB_ENV"
+
+      - name: Checkout the preview commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Checkout the pinned Distilled SDK
+        run: git submodule update --init --depth=1 --checkout -- submodules/distilled
+
+      - name: Setup tools and install workspace dependencies
+        uses: pnpm/setup@703c52620218391530e48b9e8870d5c0082e1b9b # v2.1.0
+        with:
+          cache: true
+          install: true
+          require-lockfile: true
+
+      - name: Build the provider and its workspace dependencies
+        run: pnpm --recursive --filter "$PREVIEW_PACKAGE..." --filter "@alchemy.run/ai" --filter "@alchemy.run/cloudflare..." run build:package
+
+      - name: Bundle Distilled output
+        run: pnpm ensure:built
+
+      - name: Pack and test the standalone consumer
+        run: node .depot/tracing/pack.mjs
+
+      - name: Upload the tested package set
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: alchemy-tracing
+          path: ${{ runner.temp }}/consumer
+          if-no-files-found: error
