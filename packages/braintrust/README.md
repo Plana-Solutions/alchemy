@@ -36,6 +36,31 @@ export default Alchemy.Stack(
 
 Set `BRAINTRUST_API_KEY` (and `BRAINTRUST_API_URL`, an `https://` origin with no path, for EU Cloud or a self-hosted data plane), or store a key in a profile with `alchemy profile edit --add Braintrust`.
 
+## Trace a Worker or Function
+
+Pass a project declaration directly to the telemetry layer on the host's initialization Effect.
+
+```typescript
+const project = Braintrust.Project("Support", {});
+const traced = init.pipe(Effect.provide(Braintrust.Telemetry({ project })));
+```
+
+Alchemy shares the host's service account with other Braintrust bindings. This requires a service-token deployer. For an existing project you can instead supply a dedicated trace writer through Effect Config. The stack does not manage that token.
+
+```typescript
+import * as Config from "effect/Config";
+
+const telemetry = Braintrust.Telemetry({
+  projectId: Config.String("BRAINTRUST_PROJECT_ID"),
+  serviceToken: Config.Redacted("BRAINTRUST_TRACE_API_KEY"),
+  apiBaseUrl: Config.String("BRAINTRUST_API_URL").pipe(
+    Config.withDefault(Braintrust.DEFAULT_API_BASE_URL),
+  ),
+});
+```
+
+Use a token with only **Update** on **Traces** for the selected project. Installing the package starts no collection. The optional macOS coding-session watcher has its own entry point, `@alchemy.run/braintrust/AgentTracing`, and requires the Braintrust `bt` CLI and Bun.
+
 ## Resources
 
 Projects and what's in them:

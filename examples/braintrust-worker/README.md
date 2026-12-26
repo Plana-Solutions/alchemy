@@ -51,3 +51,21 @@ The test deploys the stack, posts two questions, checks the queue each one gets,
 ```sh
 pnpm destroy
 ```
+
+## Trace a Worker with an existing project
+
+The independent [tracing stack](./tracing.run.ts) deploys a public Worker that returns a random request ID. It sends a `support.request` span with the same `request.id` to Braintrust. The Worker does not log the request body.
+
+Configure Cloudflare for deployment. Set `BRAINTRUST_PROJECT_ID` and supply `BRAINTRUST_TRACE_API_KEY` from your secret manager. Use a dedicated service token with only **Update** on **Traces** in that project. For EU Cloud set `BRAINTRUST_API_URL=https://api-eu.braintrust.dev`. US Cloud is the default.
+
+```sh
+pnpm exec alchemy deploy tracing.run.ts --stage demo
+```
+
+Open the returned URL once. In Braintrust, find `support.request` and match its `request.id` metadata to the response. Remove the Worker from the same directory when finished.
+
+```sh
+pnpm exec alchemy destroy tracing.run.ts --stage demo
+```
+
+Destroy leaves the existing project and token alone. The token owner handles rotation and revocation.
