@@ -91,3 +91,4 @@ export * from "./WriteExperiment.ts";
 export * from "./WriteExperimentHttp.ts";
 export * from "./WriteProjectLogs.ts";
 export * from "./WriteProjectLogsHttp.ts";
+export * from "./Telemetry.ts";

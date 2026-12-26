@@ -94,3 +94,49 @@ An ingest key can't be changed: a new `name` or `projectId` deletes the key and 
 ## Next
 
 Turn logs into something to act on with [Human review](/braintrust/observability/review), saved [Views and columns](/braintrust/observability/views) and [Automations](/braintrust/observability/automations).
+
+## Export Effect spans
+
+Provide `Braintrust.Telemetry` on a Worker or Function to send its Effect spans to a project.
+Alchemy gives the host's service account permission to update that project's logs.
+The exporter uses the token the host already gets for its Braintrust bindings.
+
+```typescript
+const project = yield* Braintrust.Project("Support", {});
+const live = Braintrust.Telemetry({ project });
+const init = Effect.gen(function* () {
+  return {
+    fetch: () => Effect.succeed(new Response("ok")).pipe(Effect.withSpan("support")),
+  };
+}).pipe(Effect.provide(live));
+```
+
+Alchemy flushes the spans when the request ends. Every span the host records can reach
+the project. Keep credentials and private text out of span attributes.
+
+## Follow local coding sessions
+
+On macOS, the `@alchemy.run/braintrust/AgentTracing` entry point manages a login
+agent for Codex, Claude Code and Antigravity, including T3 sessions. It runs
+Braintrust's `bt trace import` with Bun. The watcher captures new requests,
+including prompts, replies and tool data. It masks common credentials, but other
+sensitive data can still leave the machine.
+
+```typescript
+import * as AgentTracing from "@alchemy.run/braintrust/AgentTracing";
+
+const watcher = yield* AgentTracing.Watcher("Agents", {
+  projectId: project.projectId,
+  orgName: "Example",
+  agents: ["codex", "claude", "antigravity"],
+  binary: "/usr/local/bin/bt",
+  credential: { type: "keychain", service: "braintrust", account: "traces" },
+});
+```
+
+Include `AgentTracing.providers()` in the stack. Store a dedicated project writer
+key in the indicated Keychain entry. The package's `examples/agents/alchemy.run.ts`
+shows how to use Infisical and an existing project ID instead. Use a version of
+`bt` supporting `trace import --attach` and `--plugin`. Destroying the stack
+stops collection and retains the private journal in `~/.local/state/alchemy-bt`.
+Reinstalling starts at the next request.
