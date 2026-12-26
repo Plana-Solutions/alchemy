@@ -166,7 +166,10 @@ function createRunner({
     payers: settings.payers,
     defaultOrchestration:
       codeMode === "shared" ? { claude: "direct", codex: "direct" } : undefined,
-    directCodeTools: directCodeTools?.length ? directCodeTools : undefined,
+    directCodeTools:
+      (directCodeTools ?? settings.directCodeTools)?.length
+        ? (directCodeTools ?? settings.directCodeTools)
+        : undefined,
     codeMode: { fetch: denyNetwork },
     instructions,
     subagents: !!settings.subagents,

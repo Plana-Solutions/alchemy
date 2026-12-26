@@ -1,6 +1,7 @@
 import * as AI from "@alchemy.run/ai";
 import { WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
 import { CodeModeNative } from "@alchemy.run/nanocode";
+import { Agent, type AgentProps } from "@alchemy.run/nanocode/Cloudflare/Agent";
 import { AgentSessions } from "@alchemy.run/nanocode/Cloudflare/AgentSessions";
 import { Split } from "@alchemy.run/nanocode/Cloudflare/Split";
 import { makeToolService } from "@alchemy.run/nanocode/Cloudflare/ToolWorker";
@@ -222,4 +223,12 @@ describe("Nanocode Plans and Hybrid Code Mode guards", { tags: ["unit", "provide
         expect(decl.tools.map((t) => t.name).sort()).toEqual(["add", "inspect"]);
       }),
   );
+
+  test("Agent accepts directCodeTools on AgentProps", () => {
+    const props: Pick<AgentProps, "directCodeTools"> = {
+      directCodeTools: ["Bash", "Read", "html_preview"],
+    };
+    expect(props.directCodeTools).toEqual(["Bash", "Read", "html_preview"]);
+    expect(typeof Agent).toBe("function");
+  });
 });

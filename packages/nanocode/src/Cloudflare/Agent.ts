@@ -167,6 +167,11 @@ export type AgentProps = Selection &
     turnEvents?: Worker;
     /** Forward host tool calls to a private Worker that returns JSON. */
     tools?: { worker: Worker; definitions: Contracts.HostTool[]; recover?: boolean } | ToolWorker;
+    /**
+     * Tool names also exposed directly to the model alongside native Code Mode
+     * (`exec` + `wait`) cells (hybrid native Code Mode).
+     */
+    directCodeTools?: readonly string[];
     /** Accept authenticated DELETE requests for individual sessions. */
     deleteSessions?: boolean;
     /**
@@ -189,6 +194,7 @@ export type AgentSettings = Pick<
   | "maxTokens"
   | "subagents"
   | "deleteSessions"
+  | "directCodeTools"
   | "autoCompactWindowTokens"
   | "runtime"
 > & {
@@ -294,6 +300,7 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
       workerLoader,
       subagents,
       deleteSessions,
+      directCodeTools,
       plans,
       tools: declaredTools,
       egress: supplied,
@@ -432,6 +439,7 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
       autoCompactWindowTokens,
       subagents,
       deleteSessions,
+      ...(directCodeTools?.length ? { directCodeTools } : {}),
       runtime,
       region,
       backend: egress.type === "bedrock" || egress.type === "azure" ? egress.type : "direct",
