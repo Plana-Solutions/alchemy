@@ -24,7 +24,7 @@ prepare() (
 )
 
 prepare nanocodex nanocode \
-  5bfbc0e87ba0d6c3ff497194c800f8f28afd32bd dd5afeb2e1a36ac186b5f2c5e581cdb5e546d47a
+  5bfbc0e87ba0d6c3ff497194c800f8f28afd32bd 233ecaa8fb5ac2b9aa5589b1872f1d368f3b2bdd
 prepare nanocode-ts nanocode-ts \
   405c3b6aeb13fb8c1dd52e491658afc4cf56a8ad a73c7bda7187184738c230545bb24ccbc997d832
 
@@ -64,8 +64,10 @@ node --input-type=module <<'JS'
 import { current, fingerprint } from "./scripts/wasm.mjs";
 if (!current("../packed/dist", fingerprint())) throw Error("Packed WASM failed verification");
 JS
-cp -r "$patches/tests" "$work/packed/"
-ln -s "$PWD/node_modules" "$work/node_modules"
-node --test "$work/packed/tests/"*.ts
+if [[ ${NANOCODE_SKIP_PACKED_TESTS:-0} != 1 ]]; then
+  cp -r "$patches/tests" "$work/packed/"
+  ln -s "$PWD/node_modules" "$work/node_modules"
+  node --test "$work/packed/tests/"*.ts
+fi
 cp "$work/$archive" "$out"
 sha256sum "$out"

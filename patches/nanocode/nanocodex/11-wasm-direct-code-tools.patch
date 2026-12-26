@@ -1,3 +1,20 @@
+diff --git a/crates/backends/claude/src/runtime.rs b/crates/backends/claude/src/runtime.rs
+index 9d8f2df..57bd973 100644
+--- a/crates/backends/claude/src/runtime.rs
++++ b/crates/backends/claude/src/runtime.rs
+@@ -210,7 +210,11 @@ impl RuntimeBackend for ClaudeHarness {
+                 && !matches!(settings.tools, Some(AgentTools::PerAgent(_)));
+             #[cfg(not(nanocode_gates_only))]
+             let host = services.clone();
+-            let mixed = !services.direct_code_tools().is_empty();
++            let mixed = !services.direct_code_tools().is_empty()
++                || settings
++                    .tools
++                    .as_ref()
++                    .is_some_and(AgentTools::has_direct_code_tools);
+             let shared = services.shared_tools(remote).await?;
+             if spec.model.family() != HarnessFamily::Claude {
+                 return Err(NanocodeError::InvalidRequest(
 diff --git a/crates/backends/codex/src/model/run/tool_calls.rs b/crates/backends/codex/src/model/run/tool_calls.rs
 index 3b81a5b..4009d18 100644
 --- a/crates/backends/codex/src/model/run/tool_calls.rs
@@ -11,6 +28,24 @@ index 3b81a5b..4009d18 100644
                  ToolOutput::error(
                      "This tool requires Code Mode; no direct handler was invoked. Reconcile any prior recovered effect before calling it through tools inside exec.",
                  )
+diff --git a/crates/runtime/agent-config/src/configuration.rs b/crates/runtime/agent-config/src/configuration.rs
+index a186f9a..7932502 100644
+--- a/crates/runtime/agent-config/src/configuration.rs
++++ b/crates/runtime/agent-config/src/configuration.rs
+@@ -30,6 +30,13 @@ impl AgentTools {
+         }
+     }
+ 
++    pub fn has_direct_code_tools(&self) -> bool {
++        match self {
++            Self::Shared(tools) => tools.has_direct_code_tools(),
++            Self::PerAgent(_) => false,
++        }
++    }
++
+     pub fn materialize(&self, handle: AgentHandle) -> std::result::Result<Tools, ToolsBuildError> {
+         match self {
+             Self::Shared(tools) => Ok(tools.clone()),
 diff --git a/crates/runtime/tool-host/src/embedded/runtime.rs b/crates/runtime/tool-host/src/embedded/runtime.rs
 index 8a7a455..9e7dd62 100644
 --- a/crates/runtime/tool-host/src/embedded/runtime.rs
@@ -144,3 +179,19 @@ index 01d16ce..ccf88c8 100644
      pub(super) fn extend(
          &mut self,
          tools: impl IntoIterator<Item = (Arc<dyn Tool>, ToolExposure)>,
+diff --git a/crates/runtime/tool-host/src/selection.rs b/crates/runtime/tool-host/src/selection.rs
+index c06349f..bab57fc 100644
+--- a/crates/runtime/tool-host/src/selection.rs
++++ b/crates/runtime/tool-host/src/selection.rs
+@@ -467,6 +467,11 @@ impl Tools {
+         self.embedded().is_some()
+     }
+ 
++    #[must_use]
++    pub fn has_direct_code_tools(&self) -> bool {
++        !self.direct_code_tools.is_empty()
++    }
++
+     pub(crate) fn embedded(&self) -> Option<&Arc<dyn crate::embedded::CodeModeHost>> {
+         self.embedded_host.as_ref().filter(|_| code_mode_hosts())
+     }

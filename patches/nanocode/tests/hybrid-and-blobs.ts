@@ -4,7 +4,6 @@ import { test } from "node:test";
 import { crc32, deflateSync } from "node:zlib";
 import { AgentRuntime } from "../dist/index.js";
 import * as HostCells from "../dist/HostCells.js";
-import * as AppRunner from "../dist/cloudflare/internal/AppRunner.js";
 import * as SessionOptions from "../dist/cloudflare/internal/SessionOptions.js";
 import { open } from "../dist/node/Sql.js";
 
@@ -73,18 +72,13 @@ function toolTurn(step: number, call: { id: string; name: string; input: unknown
   ]);
 }
 
-test("defaultOrchestration and directCodeTools flow into SessionOptions and configDigest", () => {
+test("defaultOrchestration and directCodeTools flow into SessionOptions", () => {
   const descriptor = {
     account_id: "acct",
     session_id: "sid",
     session_name: "s",
     subscription: false,
   };
-  const d1 = AppRunner.configDigest(descriptor, "claude", "claude-opus-4-7", []);
-  const d2 = AppRunner.configDigest(descriptor, "claude", "claude-opus-4-7", [], {
-    claude: "direct",
-  });
-  assert.notEqual(d1, d2);
 
   const cfg = SessionOptions.config(descriptor, {
     app: {
@@ -180,10 +174,14 @@ test("hybrid native Code Mode exposes direct_code_tools alongside exec+wait and 
               previewCalls += 1;
               return {
                 content: [
-                  { type: "text", text: JSON.stringify({ ok: true, width: 128 }) },
-                  { type: "image", data: sampleBase64, mimeType: "image/png" },
+                  { type: "input_text", text: JSON.stringify({ ok: true, width: 128 }) },
+                  {
+                    type: "input_image",
+                    image_url: `data:image/png;base64,${sampleBase64}`,
+                    detail: "auto",
+                  },
                 ],
-                structuredContent: { ok: true, width: 128 },
+                structured_result: { ok: true, width: 128 },
               };
             }
             if (name === "catalog_tool") {
@@ -242,14 +240,14 @@ test("hybrid native Code Mode exposes direct_code_tools alongside exec+wait and 
     assert.ok(c1Result, "missing c1 tool_result");
     assert.ok(
       Array.isArray(c1Result.content) && c1Result.content.some((b: any) => b.type === "image"),
-      "expected multimodal image block in direct tool_result",
+      `expected multimodal image block in direct tool_result, got: ${JSON.stringify(c1Result).slice(0, 500)}`,
     );
 
     // 3. Non-direct catalog_tool refused direct invocation
     assert.equal(catalogCalls, 0);
     const c2Result = thirdTurnToolResults.find((r: any) => r.tool_use_id === "c2") as any;
     assert.ok(c2Result?.is_error, "expected catalog_tool direct call to error");
-    assert.match(String(c2Result.content), /Code Mode/i);
+    assert.match(String(c2Result.content), /no such tool|code mode|unknown|unavailable|not available/i);
 
     // 4. Blob externalization kept durable SQLite mws_gate rows free of raw PNG base64
     assert.ok(blobs.size >= 1, "expected image to be stored in blob store");

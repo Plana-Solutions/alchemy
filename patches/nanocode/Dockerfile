@@ -26,15 +26,27 @@ ENV NANOCODE_REUSE_WASM=${NANOCODE_REUSE_WASM}
 ENV NANOCODE_CC=/usr/lib/llvm-22/bin/clang
 
 WORKDIR /build
-COPY . /build/patches/nanocode
+COPY build.sh /build/patches/nanocode/build.sh
+COPY nanocodex /build/patches/nanocode/nanocodex
+COPY nanocode-ts /build/patches/nanocode/nanocode-ts
 
 RUN --mount=type=cache,id=nanocode-cargo-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=nanocode-cargo-git,target=/usr/local/cargo/git \
     --mount=type=cache,id=nanocode-npm,target=/root/.npm \
     mkdir -p /out && \
-    bash /build/patches/nanocode/build.sh /out/nanocode-ts.tgz && \
+    NANOCODE_SKIP_PACKED_TESTS=1 bash /build/patches/nanocode/build.sh /out/nanocode-ts.tgz && \
     sha256sum /out/nanocode-ts.tgz | awk '{print $1 "  nanocode-ts.tgz"}' > /out/nanocode-ts.tgz.sha256
 
+FROM builder AS verify
+COPY tests /build/patches/nanocode/tests
+RUN --mount=type=cache,id=nanocode-npm,target=/root/.npm \
+    mkdir -p /tmp/verify-sdk && \
+    tar xzf /out/nanocode-ts.tgz -C /tmp/verify-sdk --strip-components=1 && \
+    npm --prefix /tmp/verify-sdk install --no-save --no-audit --no-fund --ignore-scripts sql.js pg @types/node && \
+    cp -r /build/patches/nanocode/tests /tmp/verify-sdk/tests && \
+    node --test /tmp/verify-sdk/tests/*.ts && \
+    rm -rf /tmp/verify-sdk
+
 FROM scratch AS export
-COPY --from=builder /out/nanocode-ts.tgz /nanocode-ts.tgz
-COPY --from=builder /out/nanocode-ts.tgz.sha256 /nanocode-ts.tgz.sha256
+COPY --from=verify /out/nanocode-ts.tgz /nanocode-ts.tgz
+COPY --from=verify /out/nanocode-ts.tgz.sha256 /nanocode-ts.tgz.sha256
