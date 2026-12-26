@@ -180,7 +180,8 @@ export const promptOf = (messages: ReadonlyArray<Message>, provider: string): Pr
         });
         break;
       }
-      case "toolResult":
+      case "toolResult": {
+        const hasMedia = message.content.some((part) => part.type !== "text");
         out.push({
           role: "tool",
           content: [
@@ -192,10 +193,20 @@ export const promptOf = (messages: ReadonlyArray<Message>, provider: string): Pr
               result: message.content
                 .map((part) => (part.type === "text" ? part.text : `[image ${part.mimeType}]`))
                 .join("\n"),
+              ...(hasMedia
+                ? {
+                    modelOutput: message.content.map((part) =>
+                      part.type === "text"
+                        ? { type: "text" as const, text: part.text }
+                        : { type: "file" as const, mediaType: part.mimeType, data: part.data },
+                    ),
+                  }
+                : {}),
             },
           ],
         });
         break;
+      }
     }
   }
   return out;

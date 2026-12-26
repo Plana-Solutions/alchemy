@@ -1,5 +1,5 @@
 import * as AI from "@alchemy.run/ai";
-import { currentSession, harness, nativeModel } from "@alchemy.run/nanocode";
+import { CodeModeNative, currentSession, harness, nativeModel } from "@alchemy.run/nanocode";
 import { SqliteStorage } from "@alchemy.run/nanocode/Bun";
 import * as BunServices from "@effect/platform-bun/BunServices";
 import { RuntimeContext } from "alchemy/RuntimeContext";
@@ -189,6 +189,7 @@ const live = Layer.mergeAll(
           },
   }),
   AI.DefaultModel(Model),
+  CodeModeNative,
   RuntimeContext.phantom,
 ).pipe(
   Layer.provideMerge(

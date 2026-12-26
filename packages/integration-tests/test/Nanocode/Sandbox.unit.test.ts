@@ -1,5 +1,5 @@
 import * as AI from "@alchemy.run/ai";
-import { CodingTools, HarnessLive, harness } from "@alchemy.run/nanocode";
+import { CodeModeNative, CodingTools, HarnessLive, harness } from "@alchemy.run/nanocode";
 import { SqliteStorage } from "@alchemy.run/nanocode/Bun";
 import { describe, expect, test } from "@alchemy.run/test";
 import * as BunServices from "@effect/platform-bun/BunServices";
@@ -28,6 +28,7 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
       const editor = Editor.toLayer({ description: "Count." })`Use ${AI.CodeMode(increment)}.`;
       const live = Layer.mergeAll(
         HarnessLive,
+        CodeModeNative,
         AI.DefaultModel(Scripted),
         RuntimeContext.phantom,
       ).pipe(
@@ -90,7 +91,12 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
             Effect.provide(
               lookup.pipe(
                 Layer.provideMerge(
-                  Layer.mergeAll(handler, AI.DefaultModel(Scripted), RuntimeContext.phantom).pipe(
+                  Layer.mergeAll(
+                    handler,
+                    CodeModeNative,
+                    AI.DefaultModel(Scripted),
+                    RuntimeContext.phantom,
+                  ).pipe(
                     Layer.provideMerge(Layer.mergeAll(script, SqliteStorage(":memory:"))),
                   ),
                 ),
@@ -121,6 +127,7 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
       `);
         const live = Layer.mergeAll(
           HarnessLive,
+          CodeModeNative,
           CodingTools,
           AI.DefaultModel(Scripted),
           RuntimeContext.phantom,
@@ -149,6 +156,7 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
         const sandboxes = localSandboxes(root, fs, path);
         const live = Layer.mergeAll(
           HarnessLive,
+          CodeModeNative,
           CodingTools,
           AI.DefaultModel(Scripted),
           RuntimeContext.phantom,

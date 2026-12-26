@@ -1,4 +1,3 @@
-import { CodeModeConvention } from "@alchemy.run/ai/CodeMode";
 import {
   HarnessError,
   makeHarness,
@@ -231,7 +230,7 @@ export const harness = (options: HarnessOptions = {}) =>
       );
       return makeHarness<Storage>("nanocode", (engine) => makeEngine(engine, options, pool));
     }),
-  ).pipe(Layer.merge(Layer.succeed(CodeModeConvention, { kind: "native", engine: "nanocode" })));
+  );
 
 async function denyCellFetch(): Promise<Response> {
   throw new Error("Cell fetch disabled");
@@ -491,7 +490,7 @@ function makeEngine(
         const { model, native } = yield* resolveModel(entry.model, entry);
         const { host, inbox, calls } = tables(entry.id);
         const acting = yield* storedAs(values, name);
-        const { specs, tools, codeMode, workspace } = yield* toolset(
+        const { specs, tools, codeMode, programsInstructions, workspace } = yield* toolset(
           options.tools,
           name,
           "nc-" + entry.id,
@@ -530,6 +529,7 @@ function makeEngine(
             { signal },
           );
         };
+        const nativeCodeMode = codeMode === "native";
         const config: Contracts.AgentConfiguration = {
           live_deltas: true,
           scope: name,
@@ -538,8 +538,8 @@ function makeEngine(
             endpoint: "https://api.anthropic.com",
             provider: "claude",
             subscription: false,
-            code_mode: codeMode,
-            claude_orchestration: codeMode ? "code_mode" : "direct",
+            code_mode: nativeCodeMode,
+            claude_orchestration: nativeCodeMode ? "code_mode" : "direct",
             subagents: false,
             web_search: false,
           }),
@@ -556,9 +556,14 @@ function makeEngine(
           config.code_mode ??= false;
         const orchestration =
           config.provider === "codex" ? config.codex_orchestration : config.claude_orchestration;
-        if (codeMode && (config.code_mode === false || orchestration === "direct"))
+        if (nativeCodeMode && (config.code_mode === false || orchestration === "direct"))
           return yield* refuse("AI.CodeMode requires Nanocode Code Mode orchestration");
-        if (codeMode) config.code_mode = true;
+        if (nativeCodeMode) config.code_mode = true;
+        if (codeMode === "shared") {
+          config.code_mode = false;
+          if (config.provider === "codex") config.codex_orchestration = "direct";
+          else if (config.provider === "claude") config.claude_orchestration = "direct";
+        }
         const lookupReceipt: typeof tools.recover = recover
           ? async (name, signal, context) => {
               const event = { type: "recovery" as const, name, callId: context.call_id };
@@ -590,10 +595,13 @@ function makeEngine(
               list: calls.list,
             }
           : undefined;
+        const instructions = programsInstructions
+          ? [options.instructions, programsInstructions].filter(Boolean).join("\n\n")
+          : options.instructions;
         const runtime: AgentRuntime.AgentRuntime = yield* openRuntime(
           config,
           {
-            instructions: options.instructions,
+            instructions,
             fetch,
             workspace: workspace?.host,
             mcp: services?.mcp,
@@ -1273,6 +1281,5 @@ function makeEngine(
  *
  * @layer
  * @provides AI.Harness
- * @provides AI.CodeModeConvention
  */
 export const HarnessLive = harness();

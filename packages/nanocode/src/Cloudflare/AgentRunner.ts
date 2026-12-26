@@ -132,6 +132,7 @@ async function started(bindings: Env, principal: App.Principal, name: string) {
 type Runner = ReturnType<typeof Split.create<Env>>;
 interface Catalog extends Pick<AgentSettings, "instructions" | "tools"> {
   limits?: Record<string, { maxTokens: number; contextWindow: number }>;
+  codeMode?: "none" | "native" | "shared";
 }
 function createRunner({ instructions, tools, limits }: Catalog): Runner {
   return Split.create<Env>({
@@ -210,20 +211,44 @@ function createRunner({ instructions, tools, limits }: Catalog): Runner {
 
 // Cache only a completed runner. Cloudflare promises tied to an in-flight
 // service binding request cannot be shared with another request.
-let cached: Runner | undefined;
+let cached: { readonly runner: Runner; readonly codeMode?: Catalog["codeMode"] } | undefined;
 async function runnerFor(bindings: Env) {
   if (cached) return cached;
-  if (!settings.process) return (cached = createRunner(settings));
+  if (!settings.process) return (cached = { runner: createRunner(settings) });
   const response = await bindings.TOOLS!.fetch(new Request("https://tools/declaration"));
   if (!response.ok) throw new Error("Cannot load Nanocode process declaration");
   const config: Catalog = await response.json();
-  return (cached ??= createRunner(config));
+  return (cached ??= { runner: createRunner(config), codeMode: config.codeMode });
+}
+
+function directTurnBody<T extends Record<string, unknown>>(body: T): T {
+  return {
+    web_search: false,
+    ...body,
+    ...(settings.provider === "claude"
+      ? { claude_orchestration: "direct" }
+      : settings.provider === "codex"
+        ? { codex_orchestration: "direct" }
+        : {}),
+  };
+}
+
+async function rewriteTurnRequest(request: Request): Promise<Request> {
+  const body = await request.clone().json().catch(() => undefined);
+  if (!body || typeof body !== "object" || Array.isArray(body)) return request;
+  const headers = new Headers(request.headers);
+  headers.delete("content-length");
+  return new Request(request.url, {
+    method: request.method,
+    headers,
+    body: JSON.stringify(directTurnBody(body as Record<string, unknown>)),
+  });
 }
 
 type Entry = InstanceType<Runner["SessionRunner"]>;
 export class SessionRunner extends WorkerEntrypoint<Env> {
   async #entry() {
-    const runner = await runnerFor(this.env);
+    const { runner } = await runnerFor(this.env);
     return new runner.SessionRunner(this.ctx, this.env);
   }
   async cancel(...args: Parameters<Entry["cancel"]>) {
@@ -251,7 +276,13 @@ export class SessionRunner extends WorkerEntrypoint<Env> {
     return (await this.#entry()).subagents(...args);
   }
   async turn(...args: Parameters<Entry["turn"]>) {
-    return (await this.#entry()).turn(...args);
+    const { runner, codeMode } = await runnerFor(this.env);
+    const entry = new runner.SessionRunner(this.ctx, this.env);
+    if (codeMode === "shared") {
+      const [call, req] = args;
+      return entry.turn(call, await rewriteTurnRequest(req));
+    }
+    return entry.turn(...args);
   }
   async warm(...args: Parameters<Entry["warm"]>) {
     return (await this.#entry()).warm(...args);
@@ -262,18 +293,24 @@ export class SessionRunner extends WorkerEntrypoint<Env> {
 }
 export default {
   async fetch(request: Request, bindings: Env, ctx: Parameters<Runner["fetch"]>[2]) {
-    const runner = await runnerFor(bindings);
+    const { runner, codeMode } = await runnerFor(bindings);
     const path = new URL(request.url).pathname;
     const state =
       (request.method === "POST" || request.method === "GET") &&
       /^\/sessions\/[^/]+\/alchemy$/.test(path);
     const readModel = state && request.method === "GET";
     if (!state && (request.method !== "DELETE" || !settings.deleteSessions)) {
+      const forwarded =
+        codeMode === "shared" &&
+        request.method === "POST" &&
+        /^\/sessions\/[^/]+\/turns$/.test(path)
+          ? await rewriteTurnRequest(request)
+          : request;
       try {
-        if (!bindings.AUTH) return await runner.fetch(request, bindings, ctx);
+        if (!bindings.AUTH) return await runner.fetch(forwarded, bindings, ctx);
         // The SDK validates hand tokens in the session without calling authenticate.
         const stream: NonNullable<Env["stream"]> = {};
-        const response = await runner.fetch(request, { ...bindings, stream }, ctx);
+        const response = await runner.fetch(forwarded, { ...bindings, stream }, ctx);
         return stream.principal ? guardEvents(response, stream.principal, bindings.AUTH) : response;
       } catch (error) {
         // RPC reads throw on deletion while the object fetch routes return 410.

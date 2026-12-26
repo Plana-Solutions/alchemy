@@ -31,10 +31,12 @@ import {
 } from "@alchemy.run/ai/ThreadState";
 import {
   callTool,
+  mcpToolResult,
   parametersJsonSchema,
   isToolTag,
   ToolCall,
   type AnyTool as AiTool,
+  type ToolContent,
   type ToolHandler,
   type ToolSpec,
   type ToolTagService,
@@ -401,7 +403,12 @@ interface Built {
     args: unknown,
     services: Context.Context<Sandbox | ToolCall | ThreadStateStore>,
   ) => Effect.Effect<
-    { readonly text: string; readonly structured?: unknown; readonly isError: boolean },
+    {
+      readonly text: string;
+      readonly content?: ReadonlyArray<ToolContent>;
+      readonly structured?: unknown;
+      readonly isError: boolean;
+    },
     never,
     RuntimeContext
   >;
@@ -808,15 +815,7 @@ export const Harness = <
               return Effect.succeed({ text: `No tool ${toolName} on ${server}`, isError: true });
             }
             return mcp.client.callTool({ tool, arguments: args as Record<string, unknown> }).pipe(
-              Effect.map((result) => ({
-                text: result.content
-                  .map((block) => (block.type === "text" ? block.text : JSON.stringify(block)))
-                  .join("\n"),
-                ...(result.isError !== true && result.structuredContent !== undefined
-                  ? { structured: result.structuredContent }
-                  : {}),
-                isError: result.isError === true,
-              })),
+              Effect.map(mcpToolResult),
               Effect.catchCause((cause) =>
                 Effect.succeed({
                   text: `MCP server ${server}: ${messageOf(cause.pipe(Cause.squash))}`,
@@ -961,8 +960,29 @@ export const Harness = <
                   );
                   // A thrown error is how OpenCode reports a failed call to the model.
                   if (result.isError) throw new Error(result.text);
+                  const content =
+                    result.content !== undefined && result.content.length > 0
+                      ? result.content.map((block) =>
+                          block.type === "text"
+                            ? { type: "text" as const, text: block.text }
+                            : block.type === "image"
+                              ? {
+                                  type: "file" as const,
+                                  uri: `data:${block.mediaType};base64,${block.data}`,
+                                  mime: block.mediaType,
+                                }
+                              : {
+                                  type: "file" as const,
+                                  uri: `data:${block.mediaType};base64,${block.data}`,
+                                  mime: block.mediaType,
+                                  ...(block.fileName === undefined
+                                    ? {}
+                                    : { name: block.fileName }),
+                                },
+                        )
+                      : result.text;
                   return {
-                    content: result.text,
+                    content,
                     ...(result.structured !== undefined ? { output: result.structured } : {}),
                   } as never;
                 },

@@ -17,7 +17,11 @@ import * as Stream from "effect/Stream";
 
 type ContentPart =
   | { readonly type: "text"; readonly text: string }
-  | { readonly type: "image_url"; readonly image_url: { readonly url: string } };
+  | { readonly type: "image_url"; readonly image_url: { readonly url: string } }
+  | {
+      readonly type: "file";
+      readonly file: { readonly file_data?: string; readonly filename?: string };
+    };
 
 interface ChatMessage {
   readonly role: "system" | "developer" | "user" | "assistant" | "tool";
@@ -69,6 +73,29 @@ const parse = (text: string): unknown => {
   }
 };
 
+const partsOf = (
+  content: ReadonlyArray<ContentPart>,
+): Array<Prompt.TextPartEncoded | Prompt.FilePartEncoded> =>
+  content.flatMap((part): Array<Prompt.TextPartEncoded | Prompt.FilePartEncoded> => {
+    if (part.type === "text") return [{ type: "text", text: part.text }];
+    if (part.type === "image_url") {
+      const data = /^data:([^;,]+);base64,(.*)$/.exec(part.image_url.url);
+      return data === null ? [] : [{ type: "file", mediaType: data[1]!, data: data[2]! }];
+    }
+    const raw = part.file.file_data ?? "";
+    const data = /^data:([^;,]+);base64,(.*)$/.exec(raw);
+    return data === null
+      ? []
+      : [
+          {
+            type: "file",
+            mediaType: data[1]!,
+            data: data[2]!,
+            ...(part.file.filename === undefined ? {} : { fileName: part.file.filename }),
+          },
+        ];
+  });
+
 const promptOf = (messages: ReadonlyArray<ChatMessage>): Prompt.RawInput => {
   const names = new Map<string, string>();
   const out: Array<Prompt.MessageEncoded> = [];
@@ -84,13 +111,7 @@ const promptOf = (messages: ReadonlyArray<ChatMessage>): Prompt.RawInput => {
           content:
             typeof message.content === "string"
               ? message.content
-              : (message.content ?? []).flatMap((part): Array<Prompt.UserMessagePartEncoded> => {
-                  if (part.type === "text") return [{ type: "text", text: part.text }];
-                  const data = /^data:([^;,]+);base64,(.*)$/.exec(part.image_url.url);
-                  return data === null
-                    ? []
-                    : [{ type: "file", mediaType: data[1]!, data: data[2]! }];
-                }),
+              : partsOf(message.content ?? []),
         });
         break;
       case "assistant": {
@@ -110,7 +131,11 @@ const promptOf = (messages: ReadonlyArray<ChatMessage>): Prompt.RawInput => {
         });
         break;
       }
-      case "tool":
+      case "tool": {
+        const media =
+          Array.isArray(message.content) && message.content.some((part) => part.type !== "text")
+            ? partsOf(message.content)
+            : undefined;
         out.push({
           role: "tool",
           content: [
@@ -120,10 +145,12 @@ const promptOf = (messages: ReadonlyArray<ChatMessage>): Prompt.RawInput => {
               name: names.get(message.tool_call_id ?? "") ?? "tool",
               isFailure: false,
               result: textOf(message.content),
+              ...(media !== undefined && media.length > 0 ? { modelOutput: media } : {}),
             },
           ],
         });
         break;
+      }
     }
   }
   return out;

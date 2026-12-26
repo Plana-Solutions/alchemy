@@ -36,7 +36,7 @@ import type { AnyModel, ModelService } from "../Model.ts";
 import { granting, Sandbox, Sandboxes, sandboxOf } from "../Sandbox.ts";
 import type { QueuedMessage, SessionEntry, SessionItem } from "../Session.ts";
 import { ThreadStateStore, threadStateStoreOf } from "../ThreadState.ts";
-import { ToolCall, type ToolTagClass } from "../Tool.ts";
+import { ToolCall, type ToolContent, type ToolTagClass } from "../Tool.ts";
 import { type RuntimeCommand, runtimeSessionSandbox } from "./internal/RuntimeSession.ts";
 import { HarnessStorage } from "./Storage.ts";
 
@@ -428,7 +428,18 @@ const engine = (invoke: Invoke, command: RuntimeCommand, options: EngineOptions)
               content: results.map(({ call, result }) => ({
                 toolResult: {
                   toolUseId: call.id,
-                  content: [{ text: Redacted.make(result.text) }],
+                  content:
+                    result.content !== undefined && result.content.length > 0
+                      ? result.content.map((block: ToolContent) => ({
+                          text: Redacted.make(
+                            block.type === "text"
+                              ? block.text
+                              : block.type === "image"
+                                ? `[image ${block.mediaType} omitted: AgentCore harness tool results support text/json only]`
+                                : `[file ${block.fileName ?? block.mediaType} (${block.mediaType}) omitted: AgentCore harness tool results support text/json only]`,
+                          ),
+                        }))
+                      : [{ text: Redacted.make(result.text) }],
                   status: result.isError ? "error" : "success",
                 },
               })),

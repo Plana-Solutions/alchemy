@@ -1,3 +1,4 @@
+import { mcpToolResult } from "@alchemy.run/ai/Tool";
 import type { JsonValue } from "@earendil-works/chord";
 import type { JsonObject, ToolExecutionResult, ToolRegistration } from "@earendil-works/pi-durable";
 import { messageOf } from "alchemy/Util/error";
@@ -5,6 +6,7 @@ import type { McpClient } from "effect/ai";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import { toPiOutput } from "../Tool.ts";
 
 /** A server's tool as the model names it: `mcp__<server>__<tool>`. */
 export const mcpToolName = (server: string, tool: string): string => `mcp__${server}__${tool}`;
@@ -42,17 +44,15 @@ export const mcpRegistrations = (
               context.abortSignal,
             );
             if (Exit.isSuccess(exit)) {
+              const result = mcpToolResult(exit.value);
               return {
-                ...(exit.value.isError === true ? { isError: true } : {}),
+                ...(result.isError ? { isError: true } : {}),
                 ...(tool.outputSchema !== undefined &&
-                exit.value.isError !== true &&
-                exit.value.structuredContent !== undefined
-                  ? { structuredOutput: exit.value.structuredContent as JsonValue }
+                !result.isError &&
+                result.structured !== undefined
+                  ? { structuredOutput: result.structured as JsonValue }
                   : {}),
-                output: exit.value.content.map((block) => ({
-                  type: "text" as const,
-                  text: block.type === "text" ? block.text : JSON.stringify(block),
-                })),
+                output: toPiOutput(result),
               };
             }
             const failure = exit.cause.reasons.find(Cause.isFailReason);

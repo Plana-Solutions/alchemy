@@ -28,9 +28,11 @@ import {
   callTool,
   isToolGroup,
   isToolTag,
+  mcpToolResult,
   parametersJsonSchema,
   type AnyToolTag,
   type ToolCall,
+  type ToolContent,
   type ToolHandler,
   type ToolSpec,
   type ToolTagService,
@@ -42,6 +44,7 @@ export const CODEMODE_TOOL = "codemode";
 /** What a tool call gave the model. */
 export interface HostResult {
   readonly text: string;
+  readonly content?: ReadonlyArray<ToolContent>;
   readonly structured?: unknown;
   readonly isError: boolean;
 }
@@ -228,15 +231,7 @@ export const resolveHostTools = (options: HostToolsOptions) =>
         },
         run: (args) =>
           client.callTool({ tool, arguments: args as Record<string, unknown> }).pipe(
-            Effect.map((result) => ({
-              text: result.content
-                .map((block) => (block.type === "text" ? block.text : JSON.stringify(block)))
-                .join("\n"),
-              ...(result.isError !== true && result.structuredContent !== undefined
-                ? { structured: result.structuredContent }
-                : {}),
-              isError: result.isError === true,
-            })),
+            Effect.map(mcpToolResult),
             Effect.catchCause(thrown(`MCP server ${server.serverName}: `)),
           ),
       }));

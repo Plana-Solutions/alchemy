@@ -135,7 +135,24 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
     fs.writeFileSync(path.join(asked, id + ".tmp"), JSON.stringify(call));
     fs.renameSync(path.join(asked, id + ".tmp"), path.join(asked, id + ".json"));
     const answer = await result(path.join(dir, "res", id + ".json"));
-    return reply({ content: [{ type: "text", text: answer.text }], isError: answer.isError === true });
+    const content =
+      Array.isArray(answer.content) && answer.content.length > 0
+        ? answer.content.map((block) =>
+            block.type === "text"
+              ? { type: "text", text: block.text }
+              : block.type === "image"
+                ? { type: "image", mimeType: block.mediaType, data: block.data }
+                : {
+                    type: "resource",
+                    resource: {
+                      uri: "file:///" + (block.fileName || "attachment"),
+                      mimeType: block.mediaType,
+                      blob: block.data,
+                    },
+                  },
+          )
+        : [{ type: "text", text: answer.text }];
+    return reply({ content, isError: answer.isError === true });
   }
   send({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "Method not found" } });
 });
@@ -474,7 +491,11 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
         yield* run(
           writing(
             `${HOST_DIR}/res/${call.id}.json`,
-            JSON.stringify({ text: result.text, isError: result.isError }),
+            JSON.stringify({
+              text: result.text,
+              ...(result.content === undefined ? {} : { content: result.content }),
+              isError: result.isError,
+            }),
           ),
         );
       });

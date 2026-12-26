@@ -1,3 +1,4 @@
+import { CodeModeConvention } from "@alchemy.run/ai/CodeMode";
 import { CodingTools } from "@alchemy.run/ai/CodingTools";
 import { isMcpServer } from "@alchemy.run/ai/McpServer";
 import { around, needsAs } from "@alchemy.run/ai/Middleware";
@@ -36,7 +37,19 @@ import { AuthorizationError, RecoveryError, storageError } from "../Errors.ts";
 import { Actor, type DeclaredProcess, wireModel } from "../internal/declaredProcess.ts";
 import { effectModel } from "../internal/effectModel.ts";
 import { geminiModel, httpsOnly } from "../internal/endpoints.ts";
-import { describe, hostTools, mixedTools, resolveHostTool } from "../internal/hostTools.ts";
+import {
+  CODEMODE_TOOL,
+  describe,
+  hostTools,
+  mixedTools,
+  nanocodeOutput,
+  namespaceOf,
+  resolveHostTool,
+  runSharedCodeMode,
+  sharedCodeModeInstructions,
+  sharedCodeModeSpec,
+  type ProgrammedTool,
+} from "../internal/hostTools.ts";
 import { pdfPagesClient } from "../internal/pdfPages.ts";
 import { sessionSandbox } from "../internal/sessionSandbox.ts";
 import { sessionObject, stateStore } from "../internal/sessionState.ts";
@@ -173,9 +186,61 @@ export function makeToolService<R>(
             message: "Provide external sandboxes for Nanocode process grants",
           }),
         );
-      const { listed, mixed } = hostTools(prepared?.tools ?? tools);
-      if (mixed) return yield* Effect.die(new ConfigurationError({ message: mixedTools }));
-      for (const tool of listed) {
+      const { listed, direct, programs, codeMode, mixed } = hostTools(prepared?.tools ?? tools);
+      let resolvedCodeMode: "none" | "native" | "shared" = "none";
+      let shared:
+        | {
+            readonly convention: Effect.Effect<
+              import("@alchemy.run/ai/CodeMode").Convention,
+              import("@alchemy.run/ai/CodeMode").CodeModeError
+            >;
+            readonly evaluator: import("@alchemy.run/ai/CodeMode").Evaluator;
+          }
+        | undefined;
+      if (codeMode) {
+        const given = Context.getOption(context, CodeModeConvention);
+        if (Option.isNone(given)) {
+          return yield* Effect.die(
+            new ConfigurationError({
+              message:
+                "Provide Nanocode.CodeModeNative, AI.CodeModeAsync, or AI.CodeModeEffect to use AI.CodeMode",
+            }),
+          );
+        }
+        if (given.value.kind === "native") {
+          if (given.value.engine !== "nanocode") {
+            return yield* Effect.die(
+              new ConfigurationError({
+                message: `Nanocode was given ${given.value.engine}'s code mode, which only runs on that harness. Provide Nanocode.CodeModeNative, AI.CodeModeAsync, or AI.CodeModeEffect.`,
+              }),
+            );
+          }
+          if (mixed) return yield* Effect.die(new ConfigurationError({ message: mixedTools }));
+          resolvedCodeMode = "native";
+        } else {
+          resolvedCodeMode = "shared";
+          shared = given.value;
+        }
+      }
+      const resolveSingle = (tool: unknown) =>
+        Effect.gen(function* () {
+          if (
+            isTool(tool) &&
+            !declaration?.actorKeys.length &&
+            needsAs(tool.spec.middleware, context)
+          )
+            return yield* Effect.die(
+              new ConfigurationError({
+                message: "Provide middleware for Nanocode tool " + tool.toolName,
+              }),
+            );
+          // Declared processes already guard their tools. Plain Workers have no process compiler.
+          return !prepared && isTool(tool)
+            ? yield* resolveTool(tool, context, Actor)
+            : yield* resolveHostTool(tool as AnyTool).pipe(Effect.orDie);
+        });
+      const directRefs = resolvedCodeMode === "shared" ? direct : listed;
+      for (const tool of directRefs) {
         if (isMcpServer(tool) && declaration?.mcp.includes(tool.serverName)) continue;
         if (!isTool(tool) && !isToolTag(tool))
           return yield* Effect.die(
@@ -191,24 +256,113 @@ export function makeToolService<R>(
           return yield* Effect.die(
             new ConfigurationError({ message: "Duplicate Nanocode tool name" }),
           );
-        if (
-          isTool(tool) &&
-          !declaration?.actorKeys.length &&
-          needsAs(tool.spec.middleware, context)
-        )
-          return yield* Effect.die(
-            new ConfigurationError({
-              message: "Provide middleware for Nanocode tool " + tool.toolName,
-            }),
-          );
-        // Declared processes already guard their tools. Plain Workers have no process compiler.
-        const handler =
-          !prepared && isTool(tool)
-            ? yield* resolveTool(tool, context, Actor)
-            : yield* resolveHostTool(tool).pipe(Effect.orDie);
-        handlers.set(tool.toolName, handler);
+        handlers.set(tool.toolName, yield* resolveSingle(tool));
       }
-      const catalog = Array.from(handlers, ([name, tool]) => describe(name, tool.spec));
+      let sharedRunner:
+        | {
+            readonly spec: Contracts.HostTool;
+            readonly instructions: string;
+            readonly run: (
+              input: unknown,
+              callId: string,
+              sandbox: Sandbox["Service"],
+              service: { readonly conversationId: string; readonly callId: string },
+              call: App.HostToolCall & { stateBinding?: string },
+              as: unknown,
+              workspace: { key: string; handle: Effect.Effect<any, any, any> } | undefined,
+              store: ThreadStateStore["Service"],
+            ) => Effect.Effect<{ readonly text: string; readonly isError: boolean }, never, RuntimeContext>;
+          }
+        | undefined;
+      if (resolvedCodeMode === "shared" && shared !== undefined && programs.size > 0) {
+        const convention = yield* shared.convention.pipe(
+          Effect.mapError((cause) => new ConfigurationError({ message: cause.message })),
+          Effect.orDie,
+        );
+        const programHandlers: Array<{
+          readonly name: string;
+          readonly spec: ToolSpec;
+          readonly handler: ToolHandler<ToolSpec>;
+        }> = [];
+        for (const tool of programs) {
+          if (isMcpServer(tool)) {
+            return yield* Effect.die(
+              new ConfigurationError({
+                message:
+                  "MCP server " +
+                  tool.serverName +
+                  " runs on the Nanocode runner and cannot be placed inside shared AI.CodeMode on AgentSessions. List it outside AI.CodeMode(...) or use Nanocode.CodeModeNative.",
+              }),
+            );
+          }
+          if (!isTool(tool) && !isToolTag(tool))
+            return yield* Effect.die(
+              new ConfigurationError({ message: "Unsupported Nanocode process tool" }),
+            );
+          const resolved = yield* resolveSingle(tool);
+          programHandlers.push({ name: tool.toolName, ...resolved });
+        }
+        const declared = convention.program(
+          namespaceOf(
+            programHandlers.map(({ name, spec }): ProgrammedTool => ({
+              callAs: name,
+              declared: {
+                name,
+                callAs: name,
+                description: spec.description,
+                parameters: spec.parameters,
+                success: spec.success,
+                ...(spec.failure === undefined ? {} : { failure: spec.failure }),
+              },
+              call: () => Effect.die("unused"),
+            })),
+          ),
+        );
+        if (handlers.has(CODEMODE_TOOL))
+          return yield* Effect.die(
+            new ConfigurationError({ message: "Duplicate Nanocode tool name" }),
+          );
+        const evaluator = shared.evaluator;
+        sharedRunner = {
+          spec: sharedCodeModeSpec(convention),
+          instructions: sharedCodeModeInstructions(convention, declared.declarations),
+          run: (input, callId, sandbox, service, call, as, workspace, store) => {
+            const programmed: ProgrammedTool[] = programHandlers.map(({ name, spec, handler }) => ({
+              callAs: name,
+              declared: {
+                name,
+                callAs: name,
+                description: spec.description,
+                parameters: spec.parameters,
+                success: spec.success,
+                ...(spec.failure === undefined ? {} : { failure: spec.failure }),
+              },
+              call: (args, nestedId) => {
+                const invoke = callTool(spec, handler, args).pipe(
+                  Effect.provideService(ToolCall, {
+                    conversationId: service.conversationId,
+                    callId: nestedId,
+                  }),
+                  Effect.provideService(ThreadStateStore, store),
+                  Effect.provideService(Caller, call),
+                  Effect.provideService(Actor, as as any),
+                  Effect.provideService(Sandbox, sandbox),
+                );
+                return workspace
+                  ? Effect.provideService(invoke, CurrentWorkspace, workspace as any)
+                  : invoke;
+              },
+            }));
+            return runSharedCodeMode(declared.wrap, evaluator, programmed, input, callId).pipe(
+              Effect.provideService(ThreadStateStore, store),
+            );
+          },
+        };
+      }
+      const catalog = [
+        ...Array.from(handlers, ([name, tool]) => describe(name, tool.spec)),
+        ...(sharedRunner ? [sharedRunner.spec] : []),
+      ];
       const convertPdf = pdfPagesClient(
         () => (env as { NANOCODE_PDF?: { fetch: typeof fetch } }).NANOCODE_PDF,
       );
@@ -300,12 +454,17 @@ export function makeToolService<R>(
             );
             return Response.empty({ status: 204 });
           }
-          if (prepared && path === "/declaration" && request.method === "GET")
+          if (prepared && path === "/declaration" && request.method === "GET") {
+            const baseInstructions = yield* prepared.instructions;
             return yield* Response.json({
-              instructions: yield* prepared.instructions,
+              instructions: sharedRunner
+                ? [baseInstructions, sharedRunner.instructions].filter(Boolean).join("\n\n")
+                : baseInstructions,
               tools: catalog,
               limits,
+              codeMode: resolvedCodeMode,
             });
+          }
           if (declaration && path === "/socket") return Response.fromWeb(httpsOnly());
           if (declaration && path === "/metrics") return yield* Response.json({ ok: true });
           if (declaration && (path === "/model" || path === "/warm"))
@@ -316,7 +475,8 @@ export function makeToolService<R>(
           if (declaration && call.stateBinding !== declaration.binding)
             return Response.empty({ status: 403 });
           const tool = handlers.get(call.name);
-          if (!tool) return Response.empty({ status: 404 });
+          const isSharedCodeMode = call.name === CODEMODE_TOOL && sharedRunner !== undefined;
+          if (!tool && !isSharedCodeMode) return Response.empty({ status: 404 });
           const { account_id, session_id, session_name } = call.authority;
           const as = yield* actorFor(call.authority);
           const service = { conversationId: session_id, callId: call.context.call_id };
@@ -333,7 +493,7 @@ export function makeToolService<R>(
             }),
           );
           if (path === "/recover") {
-            if (!options.recover) return Response.empty({ status: 404 });
+            if (!options.recover || !tool) return Response.empty({ status: 404 });
             const found = yield* options.recover(call).pipe(
               around(tool.spec.middleware, context, { name: call.name, as }),
               Effect.mapError((cause) =>
@@ -375,7 +535,21 @@ export function makeToolService<R>(
               Effect.provideService(CurrentWorkspace, workspace),
             );
           }
-          const invoke = callTool(tool.spec, tool.handler, call.input).pipe(
+          if (isSharedCodeMode) {
+            const result = yield* sharedRunner!.run(
+              call.input,
+              call.context.call_id,
+              sandbox,
+              service,
+              call,
+              as,
+              workspace,
+              store,
+            );
+            if (result.isError) return Response.text(result.text, { status: 422 });
+            return yield* Response.json(result.text);
+          }
+          const invoke = callTool(tool!.spec, tool!.handler, call.input).pipe(
             Effect.provideService(ToolCall, service),
             Effect.provideService(ThreadStateStore, store),
             Effect.provideService(Caller, call),
@@ -386,7 +560,7 @@ export function makeToolService<R>(
             ? Effect.provideService(invoke, CurrentWorkspace, workspace)
             : invoke;
           if (result.isError) return Response.text(result.text, { status: 422 });
-          return yield* Response.json("structured" in result ? result.structured : result.text);
+          return yield* Response.json(nanocodeOutput(tool!.spec, result));
         }).pipe(Effect.catchCause(() => Effect.succeed(Response.empty({ status: 500 })))),
       };
     }).pipe(
