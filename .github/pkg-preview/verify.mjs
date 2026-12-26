@@ -32,13 +32,17 @@ writeFileSync(
   }),
 );
 const check = `
+import { existsSync } from "node:fs";
 import * as Braintrust from "@alchemy.run/braintrust";
 import * as Agents from "@alchemy.run/braintrust/AgentTracing";
 import * as AI from "@alchemy.run/ai";
 for (const value of [Braintrust.Telemetry, Agents.Watcher, AI.withTraces]) {
   if (typeof value !== "function") throw Error("missing tracing export");
 }
-console.log("Tracing imports passed");`;
+for (const name of ["lib/AgentTracing/internal/watch.js", "lib/internal/redact.mjs", "src/AgentTracing/internal/watch.ts", "src/internal/redact.mjs", "examples/agents/alchemy.run.ts"]) {
+  if (!existsSync("node_modules/@alchemy.run/braintrust/" + name)) throw Error("Missing " + name);
+}
+console.log("Tracing imports and watcher assets passed");`;
 execFileSync("pnpm", ["install", "--ignore-scripts", "--no-frozen-lockfile"], {
   cwd: directory,
   stdio: "inherit",
