@@ -135,3 +135,19 @@ test("large tool outputs cannot block or partially expose a span", () => {
   expect(result.span_id).toBe(id);
   expect(result.metrics.tokens).toBe(42);
 });
+
+test("redaction fast paths still mask each credential format", () => {
+  for (const text of [
+    "bAsIc hidden",
+    "-----BEGIN PRIVATE KEY-----hidden",
+    "AKIAhidden123456789",
+    "AIzaHidden123456789",
+    "github_pat_hidden123456789",
+    "eyJhidden.abc.xyz",
+    "https://hidden@example.org",
+    "--token hidden",
+    "clientSecret:hidden",
+  ]) {
+    expect(redact({ output: text }).output.toLowerCase()).not.toContain("hidden");
+  }
+});

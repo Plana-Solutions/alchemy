@@ -8,24 +8,40 @@ function userText(text) {
   return text.replace(/^\[T3 Code: the agent in T3 thread [^\n]+\]\s*/, "");
 }
 
-const scrub = (text) =>
-  text
-    .replace(
+function scrub(text) {
+  // Avoid repeated full regex scans in bt's time-limited JS runtime.
+  if (text.length < 6) return text;
+  const lower = text.toLowerCase();
+  if (text.includes("-----BEGIN"))
+    text = text.replace(
       /-----BEGIN [\w ]*PRIVATE KEY-----[\s\S]*?(?:-----END [\w ]*PRIVATE KEY-----|$)/g,
       "[REDACTED]",
-    )
-    .replace(/\b(?:Bearer|Basic)\s+[\w.+/=~-]+/gi, "[REDACTED]")
-    .replace(
+    );
+  if (lower.includes("bearer") || lower.includes("basic"))
+    text = text.replace(/\b(?:Bearer|Basic)\s+[\w.+/=~-]+/gi, "[REDACTED]");
+  if (
+    text.includes("-") ||
+    text.includes("_") ||
+    text.includes("AKIA") ||
+    text.includes("ASIA") ||
+    text.includes("AIza")
+  )
+    text = text.replace(
       /\b(?:sk-|bt-st-|bt-ik-|btp_|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|ASIA|npm_|glpat-|AIza)[\w-]{12,}/g,
       "[REDACTED]",
-    )
-    .replace(/\beyJ[\w-]+\.[\w-]+\.[\w-]+/g, "[REDACTED]")
-    .replace(/(\b[a-z][\w+.-]{0,20}:\/\/)[^\s/@]+@/gi, "$1[REDACTED]@")
-    .replace(
+    );
+  if (text.includes("eyJ")) text = text.replace(/\beyJ[\w-]+\.[\w-]+\.[\w-]+/g, "[REDACTED]");
+  if (text.includes("://") && text.includes("@"))
+    text = text.replace(/(\b[a-z][\w+.-]{0,20}:\/\/)[^\s/@]+@/gi, "$1[REDACTED]@");
+  if (text.includes("=") || text.includes(":"))
+    text = text.replace(
       /((?:api[_-]?key|token|password|passwd|secret|authorization|cookie|credential|signature|private[_-]?key)[\w-]{0,32}["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s,;&}]+)/gi,
       '$1"[REDACTED]"',
-    )
-    .replace(/(--(?:api-key|token|password|secret)\s+)\S+/gi, "$1[REDACTED]");
+    );
+  if (text.includes("--"))
+    text = text.replace(/(--(?:api-key|token|password|secret)\s+)\S+/gi, "$1[REDACTED]");
+  return text;
+}
 
 // A native bt span transform. Leave span identity and parentage to bt.
 const privateField =
