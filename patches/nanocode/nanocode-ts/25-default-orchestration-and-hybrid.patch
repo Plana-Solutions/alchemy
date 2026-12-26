@@ -1,0 +1,201 @@
+diff --git a/src/Contracts.ts b/src/Contracts.ts
+index 03c7f2b..5b8931b 100644
+--- a/src/Contracts.ts
++++ b/src/Contracts.ts
+@@ -164,6 +164,7 @@ export type AgentConfiguration = {
+   cell_yield_ms?: number
+   claude_orchestration?: ClaudeOrchestration
+   codex_orchestration?: CodexOrchestration
++  direct_code_tools?: readonly string[]
+   deadline?: Deadline
+   refusal_fallback?: RefusalFallback
+   async_tool_yield_ms?: number
+diff --git a/src/cloudflare/App.ts b/src/cloudflare/App.ts
+index 1e36132..652535b 100644
+--- a/src/cloudflare/App.ts
++++ b/src/cloudflare/App.ts
+@@ -3886,6 +3886,11 @@ export declare namespace create {
+     codeMode?: {
+       fetch?(authority: SessionAuthority, env: E, subagent?: Contracts.Subagent): typeof fetch
+     }
++    defaultOrchestration?: {
++      readonly claude?: Contracts.ClaudeOrchestration
++      readonly codex?: Contracts.CodexOrchestration
++    }
++    directCodeTools?: readonly string[]
+     durableSubagents?: boolean
+     egress(env: E): PrivateBinding
+     github?: {
+diff --git a/src/cloudflare/internal/AppRunner.ts b/src/cloudflare/internal/AppRunner.ts
+index 6dc8598..10fd621 100644
+--- a/src/cloudflare/internal/AppRunner.ts
++++ b/src/cloudflare/internal/AppRunner.ts
+@@ -953,14 +953,18 @@ export function configDigest(
+   provider: Contracts.ModelProvider,
+   model: string | undefined,
+   attachedHands: readonly Lease.AttachedHand[],
++  defaults?: {
++    readonly claude?: Contracts.ClaudeOrchestration
++    readonly codex?: Contracts.CodexOrchestration
++  },
+ ): string {
+   return JSON.stringify([
+     provider,
+     model ?? '',
+     descriptor.subscription,
+     descriptor.codex_subscription,
+-    descriptor.claude_orchestration ?? 'code_mode',
+-    descriptor.codex_orchestration ?? 'code_mode',
++    descriptor.claude_orchestration ?? defaults?.claude ?? 'code_mode',
++    descriptor.codex_orchestration ?? defaults?.codex ?? 'code_mode',
+     descriptor.executor_id ?? '',
+     descriptor.hand ?? '',
+     descriptor.payer ?? '',
+@@ -990,6 +994,10 @@ export function configDigest(
+ 
+ export function create<E extends App.Env>(options: create.Options<E>): create.ReturnType<E> {
+   const app = options.app
++  const defaultClaudeOrch: Contracts.ClaudeOrchestration =
++    app.defaultOrchestration?.claude ?? 'code_mode'
++  const defaultCodexOrch: Contracts.CodexOrchestration =
++    app.defaultOrchestration?.codex ?? 'code_mode'
+   const valueLimit = options.valueLimit
+   const hasLocalWorkspace = app.workspace !== false && !app.workspace?.sandbox
+   const subscriptionCache = new Map<string, { at: number; value: boolean }>()
+@@ -3181,7 +3189,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+     descriptor.payer = (input.payer as Contracts.Payer | undefined) ?? boundPayer
+ 
+     const boundCodexOrch = (metadata.codex_orchestration ??
+-      (initialized ? 'code_mode' : undefined)) as Contracts.CodexOrchestration | undefined
++      (initialized ? defaultCodexOrch : undefined)) as Contracts.CodexOrchestration | undefined
+     if (
+       boundCodexOrch !== undefined &&
+       input.codex_orchestration !== undefined &&
+@@ -3192,7 +3200,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+       (input.codex_orchestration as Contracts.CodexOrchestration | undefined) ?? boundCodexOrch
+ 
+     const boundClaudeOrch = (metadata.claude_orchestration ??
+-      (initialized ? 'code_mode' : undefined)) as Contracts.ClaudeOrchestration | undefined
++      (initialized ? defaultClaudeOrch : undefined)) as Contracts.ClaudeOrchestration | undefined
+     if (
+       boundClaudeOrch !== undefined &&
+       input.claude_orchestration !== undefined &&
+@@ -3226,8 +3234,8 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+     })
+     const entries: Record<string, string> = {
+       authority: identity,
+-      [`claude_orchestration:${scope}`]: descriptor.claude_orchestration ?? 'code_mode',
+-      [`codex_orchestration:${scope}`]: descriptor.codex_orchestration ?? 'code_mode',
++      [`claude_orchestration:${scope}`]: descriptor.claude_orchestration ?? defaultClaudeOrch,
++      [`codex_orchestration:${scope}`]: descriptor.codex_orchestration ?? defaultCodexOrch,
+       [`executor:${scope}`]: descriptor.executor_id ?? '',
+       [`model_provider:${scope}`]: descriptor.provider ?? 'claude',
+     }
+@@ -3600,7 +3608,13 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+       const warmModel = descriptor.model ?? defaultModel(env, warmProvider)
+       if (
+         existing.configKey ===
+-        configDigest(descriptor, warmProvider, warmModel, existing.attachedHands)
++        configDigest(
++          descriptor,
++          warmProvider,
++          warmModel,
++          existing.attachedHands,
++          app.defaultOrchestration,
++        )
+       ) {
+         const warmSub = subscribing(descriptor, input, env)
+         await resolveSubscription(
+@@ -3862,6 +3876,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+             descriptor.provider ?? 'claude',
+             descriptor.model ?? defaultModel(env, descriptor.provider ?? 'claude'),
+             attachedHands,
++            app.defaultOrchestration,
+           )
+       ) {
+         existing.attachedHands = attachedHands
+@@ -3927,8 +3942,8 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+       const nextMeta: Record<string, string> = {
+         ...begun.metadata,
+         authority: identity,
+-        claude_orchestration: descriptor.claude_orchestration ?? 'code_mode',
+-        codex_orchestration: descriptor.codex_orchestration ?? 'code_mode',
++        claude_orchestration: descriptor.claude_orchestration ?? defaultClaudeOrch,
++        codex_orchestration: descriptor.codex_orchestration ?? defaultCodexOrch,
+         executor: descriptor.executor_id ?? '',
+         model_provider: descriptor.provider ?? 'claude',
+         ...(descriptor.max_output_tokens === undefined
+@@ -4214,6 +4229,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+           descriptor.provider ?? 'claude',
+           descriptor.model ?? defaultModel(env, descriptor.provider ?? 'claude'),
+           attachedHands,
++          app.defaultOrchestration,
+         ),
+         epoch: begun.epoch,
+         handVersion: ref.handVersion,
+@@ -5097,10 +5113,10 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+       ...descriptor,
+       claude_orchestration:
+         (meta.metadata.claude_orchestration as Contracts.ClaudeOrchestration | undefined) ??
+-        'code_mode',
++        defaultClaudeOrch,
+       codex_orchestration:
+         (meta.metadata.codex_orchestration as Contracts.CodexOrchestration | undefined) ??
+-        'code_mode',
++        defaultCodexOrch,
+       executor_id: meta.metadata.executor || undefined,
+       model: meta.metadata.model,
+       payer: meta.metadata.payer as Contracts.Payer | undefined,
+diff --git a/src/cloudflare/internal/SessionOptions.ts b/src/cloudflare/internal/SessionOptions.ts
+index 2c3dcbe..148cdc4 100644
+--- a/src/cloudflare/internal/SessionOptions.ts
++++ b/src/cloudflare/internal/SessionOptions.ts
+@@ -249,12 +249,19 @@ export function config<E extends App.Env>(
+     ...(app.cells || env.LOADER || HostCells.available() ? { host_cells: true } : {}),
+     cell_yield_ms:
+       app.cellYieldMs ?? Math.max(45_000, (app.recoveryDelayMs ?? recoveryDelayMs) + 15_000),
+-    ...(descriptor.claude_orchestration === undefined
++    ...((descriptor.claude_orchestration ?? app.defaultOrchestration?.claude) === undefined
+       ? {}
+-      : { claude_orchestration: descriptor.claude_orchestration }),
+-    ...(descriptor.codex_orchestration === undefined
++      : {
++          claude_orchestration:
++            descriptor.claude_orchestration ?? app.defaultOrchestration?.claude,
++        }),
++    ...((descriptor.codex_orchestration ?? app.defaultOrchestration?.codex) === undefined
+       ? {}
+-      : { codex_orchestration: descriptor.codex_orchestration }),
++      : {
++          codex_orchestration:
++            descriptor.codex_orchestration ?? app.defaultOrchestration?.codex,
++        }),
++    ...(app.directCodeTools?.length ? { direct_code_tools: app.directCodeTools } : {}),
+     ...(descriptor.codesign === false ? { codesign: false } : {}),
+     ...(descriptor.deadline === undefined ? {} : { deadline: descriptor.deadline }),
+     ...(descriptor.escalate === undefined ? {} : { escalate: descriptor.escalate }),
+diff --git a/src/wasm.rs b/src/wasm.rs
+index f4693ef..7eaa4a2 100644
+--- a/src/wasm.rs
++++ b/src/wasm.rs
+@@ -381,6 +381,8 @@ struct Configuration {
+     #[serde(default)]
+     claude_orchestration: ClaudeOrchestration,
+     #[serde(default)]
++    direct_code_tools: Vec<String>,
++    #[serde(default)]
+     deadline: Option<Box<RawValue>>,
+     #[serde(default)]
+     escalate: Option<Box<RawValue>>,
+@@ -2196,6 +2198,11 @@ async fn open(mut config: Configuration) -> Result<Session, Opening> {
+                 .into_builder()
+                 .effect_gate(log.gate())
+                 .tool_settings(settings);
++            let builder = if config.direct_code_tools.is_empty() {
++                builder
++            } else {
++                builder.direct_code_tools(config.direct_code_tools.iter().cloned())
++            };
+             match config.cell_yield_ms {
+                 Some(after) => builder.cell_yield(Duration::from_millis(after)),
+                 None => builder,

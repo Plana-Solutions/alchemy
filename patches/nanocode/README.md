@@ -54,6 +54,9 @@ then rebase the remaining patches and run their regression tests.
 | 22 | Move a long drive to a fresh runner between model calls from 9 minutes on, and resume at once instead of after 30 s |
 | 23 | Let a host describe its own shell, and check files outside the workspace in the sandbox |
 | 24 | Save every model reply, and hand a drive over when its memory passes the runtime budget |
+| 25 | Add `defaultOrchestration` and `directCodeTools` (`direct_code_tools`) for direct/hybrid native Code Mode |
+
+Rust patches 10–11 externalize base64 image payloads inside durable `structured_result` / nested Code Mode call records to the session blob store (without altering live in-memory `image(block)` values) and enable `direct_code_tools` on WASM `HostCells` so selected tools run directly alongside `exec` + `wait`.
 
 Alchemy binds Workers and buckets, scopes access to each session, manages
 sandbox lifetimes and supplies the durable journal. The application owns
