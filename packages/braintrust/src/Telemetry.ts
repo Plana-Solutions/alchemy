@@ -12,10 +12,10 @@ import { hostToken } from "./BraintrustBindings.ts";
 import { PROJECT_LOG_UPDATE } from "./internal/ProjectLogsHttp.ts";
 import type { Project } from "./Project.ts";
 
-export type TelemetryProps = (
+export type TelemetryProps<R = Project["Providers"]> = (
   | {
       /** Alchemy manages a per-host service account for this project. */
-      readonly project: Project;
+      readonly project: Project | Effect.Effect<Project, never, R>;
     }
   | {
       /** Existing project, with a dedicated token managed outside this stack. */
@@ -23,7 +23,7 @@ export type TelemetryProps = (
       /** Only grant this token Update on this project's traces. */
       readonly serviceToken: Config.Config<Redacted.Redacted<string>>;
       /** The Braintrust API origin for the existing project. */
-      readonly apiBaseUrl?: string;
+      readonly apiBaseUrl?: string | Config.Config<string>;
     }
 ) & {
   /** Defaults to the physical name of the deployed host. */
@@ -38,7 +38,7 @@ export type TelemetryProps = (
  * ### Trace a Worker or Function
  * **Example:** Provide the exporter on the host's initialization Effect
  * ```typescript
- * const project = yield* Braintrust.Project("Support", {});
+ * const project = Braintrust.Project("Support", {});
  * const live = Braintrust.Telemetry({ project });
  * ```
  *
@@ -59,7 +59,7 @@ export type TelemetryProps = (
  * @provides Alchemy.Telemetry
  * @product Observability
  */
-export const Telemetry = (props: TelemetryProps) =>
+export const Telemetry = <R = never>(props: TelemetryProps<R>) =>
   Layer.unwrap(
     Effect.gen(function* () {
       if (globalThis.__ALCHEMY_RUNTIME__) return layerOtlp({});
@@ -82,22 +82,25 @@ export const Telemetry = (props: TelemetryProps) =>
     }),
   );
 
-const destination = Effect.fnUntraced(function* (hostId: string, props: TelemetryProps) {
+const destination = Effect.fnUntraced(function* <R>(hostId: string, props: TelemetryProps<R>) {
   if ("serviceToken" in props) {
-    const id = typeof props.projectId === "string" ? props.projectId : yield* props.projectId;
-    if (!id.trim())
-      return yield* Effect.die(new Error("Braintrust.Telemetry requires a project ID"));
+    const id = (
+      typeof props.projectId === "string" ? props.projectId : yield* props.projectId
+    ).trim();
+    if (!id) return yield* Effect.die(new Error("Braintrust.Telemetry requires a project ID"));
     const token = yield* props.serviceToken;
     if (!Redacted.value(token).startsWith("bt-st-"))
       return yield* Effect.die(
         new Error("Braintrust.Telemetry requires a dedicated service token"),
       );
-    const { apiBaseUrl } = yield* check({ apiKey: token, apiBaseUrl: props.apiBaseUrl }).pipe(
-      orDieCredentialsUnavailable("Braintrust"),
-    );
+    const origin = props.apiBaseUrl;
+    const { apiBaseUrl } = yield* check({
+      apiKey: token,
+      apiBaseUrl: typeof origin === "string" || origin === undefined ? origin : yield* origin,
+    }).pipe(orDieCredentialsUnavailable("Braintrust"));
     return { origin: apiBaseUrl, key: Output.literal(token), projectId: Output.literal(id) };
   }
-  const { project } = props;
+  const project = Effect.isEffect(props.project) ? yield* props.project : props.project;
   const credentials = yield* Effect.serviceOption(Credentials);
   const origin = Option.isSome(credentials)
     ? (yield* credentials.value).apiBaseUrl

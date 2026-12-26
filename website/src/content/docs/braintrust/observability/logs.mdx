@@ -102,14 +102,24 @@ Alchemy gives the host's service account permission to update that project's log
 The exporter uses the token the host already gets for its Braintrust bindings.
 
 ```typescript
-const project = yield* Braintrust.Project("Support", {});
-const live = Braintrust.Telemetry({ project });
-const init = Effect.gen(function* () {
-  return {
-    fetch: () => Effect.succeed(new Response("ok")).pipe(Effect.withSpan("support")),
-  };
-}).pipe(Effect.provide(live));
+import * as Braintrust from "@alchemy.run/braintrust";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+const project = Braintrust.Project("Support", {});
+
+export default Cloudflare.Worker(
+  "Api",
+  { main: import.meta.url },
+  Effect.succeed({
+    fetch: Effect.succeed(HttpServerResponse.text("ok")).pipe(Effect.withSpan("support")),
+  }).pipe(Effect.provide(Braintrust.Telemetry({ project }))),
+);
 ```
+
+Provide both `Cloudflare.providers()` and `Braintrust.providers()` on the stack.
+The deployer needs a service token that can create accounts, manage grants and mint tokens.
 
 Alchemy flushes the spans when the request ends. Every span the host records can reach
 the project. Keep credentials and private text out of span attributes.
