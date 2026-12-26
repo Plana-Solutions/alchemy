@@ -2,14 +2,16 @@ import { CodeModeConvention } from "@alchemy.run/ai/CodeMode";
 import * as Layer from "effect/Layer";
 
 /**
- * Nanocode's own Code Mode: Nanocode runs programs in its own cells,
- * against its declarations of the tools.
+ * Nanocode's own Code Mode: Nanocode runs programs in its own durable `exec` +
+ * `wait` cells against its declarations of the tools.
  *
- * Nanocode's native Code Mode applies to the whole session, so list every
- * tool inside `AI.CodeMode(...)`. To mix direct tools with `AI.CodeMode(...)`,
- * provide `AI.CodeModeAsync` or `AI.CodeModeEffect` over an `AI.Eval` instead.
+ * Tools listed inside `AI.CodeMode(...)` are callable from `exec` cells; tools
+ * listed directly outside `AI.CodeMode(...)` are also exposed directly via
+ * `direct_code_tools` (hybrid native Code Mode). To run Code Mode inside
+ * Alchemy's shared evaluator instead, provide `AI.CodeModeAsync` or
+ * `AI.CodeModeEffect` over an `AI.Eval` layer.
  *
- * **Example:** All tools inside Nanocode's native Code Mode
+ * **Example:** Hybrid native Code Mode (direct visual tool + Code Mode catalog)
  * ```typescript
  * const Live = Layer.mergeAll(
  *   Nanocode.HarnessLive,

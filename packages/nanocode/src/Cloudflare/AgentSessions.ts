@@ -92,6 +92,10 @@ export function AgentSessions<
   const effectModels = provider === "effect";
   if (effectModels && (props.egress || props.gateway))
     throw new ConfigurationError({ message: "Effect models supply their own egress" });
+  if (effectModels && props.plans)
+    throw new ConfigurationError({
+      message: "Effect models supply their own egress and cannot use Nanocode plans",
+    });
   if (pdfPages && !effectModels)
     throw new ConfigurationError({ message: "PdfPages converts PDFs for Effect models only" });
   const models = new Map<string, AnyModel>([[model.modelName, model]]);

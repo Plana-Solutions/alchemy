@@ -56,7 +56,13 @@ then rebase the remaining patches and run their regression tests.
 | 24 | Save every model reply, and hand a drive over when its memory passes the runtime budget |
 | 25 | Add `defaultOrchestration` and `directCodeTools` (`direct_code_tools`) for direct/hybrid native Code Mode |
 
-Rust patches 10–11 externalize base64 image payloads inside durable `structured_result` / nested Code Mode call records to the session blob store (without altering live in-memory `image(block)` values) and enable `direct_code_tools` on WASM `HostCells` so selected tools run directly alongside `exec` + `wait`.
+### Tracked SDK Patch Registry (10, 11, 25)
+
+| Patch | Upstream deficiency | Consumer workaround eliminated | Regression test | Upstream shedding target |
+| --- | --- | --- | --- | --- |
+| [Rust 10](nanocodex/10-structured-result-blobs.patch) | `Fact::EffectResult.structured_result` & nested Code Mode call records kept raw inline image base64 in SQLite `mws_gate` | Caps on consumer screenshot size (`192 KB` / `1.5 MiB`) to stay under `eventPageDefaultBytes` | [hybrid-and-blobs.ts](tests/hybrid-and-blobs.ts) (`mws_gate < 16 KB`) | `nanocodexyz/nanocode` |
+| [Rust 11](nanocodex/11-wasm-direct-code-tools.patch) | WASM `HostCells` returned `CodeOnly`, ignoring `also_direct`, and Claude `runtime.rs` set `code_only(true)` when `HostServices::direct_code_tools()` was empty | Blocking mixed direct + `AI.CodeMode(...)` tools under `Nanocode.CodeModeNative` | [hybrid-and-blobs.ts](tests/hybrid-and-blobs.ts) | `nanocodexyz/nanocode` |
+| [TS 25](nanocode-ts/25-default-orchestration-and-hybrid.patch) | `App.create` / `Split.create` hardcoded `'code_mode'` default orchestration and did not forward `direct_code_tools` to `wasm.rs` | ~170 lines of HTTP/RPC `/turns` + `/warm` request-body rewriting in `AgentRunner.ts` | [hybrid-and-blobs.ts](tests/hybrid-and-blobs.ts) | `nanocodexyz/nanocode-ts` |
 
 Alchemy binds Workers and buckets, scopes access to each session, manages
 sandbox lifetimes and supplies the durable journal. The application owns

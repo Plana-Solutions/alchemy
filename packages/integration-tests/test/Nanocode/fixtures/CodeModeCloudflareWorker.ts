@@ -54,6 +54,7 @@ const InspectSwatchLive = InspectSwatch.make(({ slot }) => {
 });
 
 class NativeAgent extends AI.Process<NativeAgent>()("NativeAgent", {}) {}
+class HybridAgent extends AI.Process<HybridAgent>()("HybridAgent", {}) {}
 class SharedAgent extends AI.Process<SharedAgent>()("SharedAgent", {}) {}
 
 const BaseHarness = Nanocode.HarnessLive.pipe(Layer.provide(DurableObjectStorage()));
@@ -64,6 +65,17 @@ const NativeSessions = AICloudflare.DurableObjectSessions(
     description: "Uses Nanocode native Code Mode.",
   })`Use your code execution tool to call ${AI.CodeMode(Add)} and answer concisely.`.pipe(
     Layer.provide(Layer.mergeAll(BaseHarness, DefaultClaude, AddLive, Nanocode.CodeModeNative)),
+  ),
+);
+
+const HybridSessions = AICloudflare.DurableObjectSessions(
+  HybridAgent.toLayer({
+    description:
+      "Uses Nanocode hybrid native Code Mode (durable exec+wait alongside a direct multimodal tool).",
+  })`Use ${AI.CodeMode(Add)} inside code execution for arithmetic and call ${InspectSwatch} directly to view swatches.`.pipe(
+    Layer.provide(
+      Layer.mergeAll(BaseHarness, DefaultClaude, AddLive, InspectSwatchLive, Nanocode.CodeModeNative),
+    ),
   ),
 );
 
@@ -88,6 +100,7 @@ export default class CodeModeCloudflareWorker extends Cloudflare.Worker<CodeMode
   { main: import.meta.url },
   Effect.gen(function* () {
     const nativeAgent = yield* NativeAgent;
+    const hybridAgent = yield* HybridAgent;
     const sharedAgent = yield* SharedAgent;
     return {
       fetch: Effect.gen(function* () {
@@ -103,6 +116,20 @@ export default class CodeModeCloudflareWorker extends Cloudflare.Worker<CodeMode
           return yield* HttpServerResponse.json({
             reply: reply.text,
             items: history.items,
+          });
+        }
+        if (url.pathname === "/hybrid") {
+          const session = hybridAgent.get("hybrid-" + id);
+          const reply = yield* session.prompt(
+            'Do two things: (1) use exec to call tools.add({ a: 14, b: 28 }) and tools.add({ a: 200, b: 11 }); (2) call inspect_swatch directly (not inside exec) with { "slot": "beta" }. Reply with both sums and the exact visible color of the returned swatch image.',
+            { requestId: "hybrid-" + id },
+          );
+          const history = yield* session.history();
+          const serialized = JSON.stringify(history.items);
+          return yield* HttpServerResponse.json({
+            reply: reply.text,
+            items: history.items,
+            hasPngBase64InHistory: serialized.includes("iVBORw0KGgo"),
           });
         }
         if (url.pathname === "/shared") {
@@ -122,5 +149,5 @@ export default class CodeModeCloudflareWorker extends Cloudflare.Worker<CodeMode
         return HttpServerResponse.text("ok");
       }).pipe(Effect.orDie),
     };
-  }).pipe(Effect.provide(Layer.mergeAll(NativeSessions, SharedSessions))),
+  }).pipe(Effect.provide(Layer.mergeAll(NativeSessions, HybridSessions, SharedSessions))),
 ) {}
