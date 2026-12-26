@@ -116,6 +116,24 @@ describe("Nanocode Plans and Hybrid Code Mode guards", { tags: ["unit", "provide
         Layer.empty,
       ),
     ).toThrow(/RelayContainer/);
+
+    class GptModel extends AI.Model<GptModel>()("gpt-5") {}
+    class PiGptProcess extends AI.Process<PiGptProcess>()("PiGptProcess", {}) {}
+    const piGptLayer = PiGptProcess.toLayer({ description: "Pi GPT." })`Use ${Inspect}.`;
+    expect(() =>
+      AgentSessions(
+        "PiGptWithPlans",
+        piGptLayer,
+        {
+          main: import.meta.url,
+          provider: "pi",
+          model: GptModel,
+          token: Redacted.make("test-token"),
+          plans: { secret: Redacted.make("a".repeat(64)), payers: ["deployment", "plan"] },
+        },
+        Layer.empty,
+      ),
+    ).toThrow(/RelayContainer/);
   });
 
   test.effect(

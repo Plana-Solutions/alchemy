@@ -141,6 +141,7 @@ test("hybrid native Code Mode exposes direct_code_tools alongside exec+wait and 
   let catalogCalls = 0;
   let secondTurnToolResults: unknown[] = [];
   let thirdTurnToolResults: unknown[] = [];
+  let fourthTurnToolResults: unknown[] = [];
 
   try {
     await runtime.open(
@@ -227,10 +228,13 @@ test("hybrid native Code Mode exposes direct_code_tools alongside exec+wait and 
               id: "c3",
               name: "exec",
               input: {
-                code: "const cat = await tools.catalog_tool({}); const p = await tools.preview_tool({}); return { cat, width: p.structuredContent.width };",
+                code: "const cat = await tools.catalog_tool({}); const p = await tools.preview_tool({}); text(JSON.stringify({ cat, width: p.structuredContent.width }));",
               },
             });
           }
+          fourthTurnToolResults = parsed.messages
+            .flatMap((m) => (Array.isArray(m.content) ? m.content : []))
+            .filter((b: any) => b?.type === "tool_result");
           step += 1;
           return toolTurn(3, null);
         },
@@ -267,6 +271,10 @@ test("hybrid native Code Mode exposes direct_code_tools alongside exec+wait and 
     const c2Result = thirdTurnToolResults.find((r: any) => r.tool_use_id === "c2") as any;
     assert.ok(c2Result?.is_error, "expected catalog_tool direct call to error");
     assert.match(String(c2Result.content), /no such tool|code mode|unknown|unavailable|not available/i);
+    const c3Result = fourthTurnToolResults.find((r: any) => r.tool_use_id === "c3") as any;
+    assert.ok(c3Result && !c3Result.is_error, "expected exec cell c3 to succeed");
+    assert.match(JSON.stringify(c3Result.content), /42/);
+    assert.match(JSON.stringify(c3Result.content), /128/);
 
     // 4. Blob externalization kept durable SQLite mws_gate rows tiny AND decoded events free of raw PNG base64
     assert.ok(blobs.size >= 1, "expected image to be stored in blob store");

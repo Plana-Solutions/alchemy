@@ -160,11 +160,13 @@ Nanocode supports both Code Mode paths as opt-in Layers (matching
   route `AI.CodeMode(...)` groups through Alchemy's shared `codemode` tool, and
   mix direct tools or MCP servers alongside them.
 
-On Cloudflare `Agent` / `Split`, pass `plans: { secret, payers: ["deployment", "plan"] }`
+On Cloudflare `Agent`, pass `plans: { secret, payers: ["deployment", "plan"] }`
 to bind Nanocode's SQLite `PlanVault` Durable Object and expose `/plans/*` for
-native Claude Pro/Max subscription OAuth alongside deployment egress. (Codex
-subscription plans require a `RelayContainer` and are rejected by `Agent` until
-bound; `plans` cannot be combined with `AI.Model` middleware.)
+native Claude Pro/Max subscription OAuth alongside deployment egress. (`Split`
+accepts `plans: { secret }` to bind `PlanVault` + `PLANS` and leaves `plans` /
+`payers` setup to the custom runner's `Split.create` call. Codex subscription
+plans require a `RelayContainer` and are rejected by `Agent` until bound;
+`plans` cannot be combined with `AI.Model` middleware.)
 
 The harness denies cell HTTP requests by default. Supply `harness({ fetch })`
 to enforce your own outbound request policy. Direct tools with `content: true`

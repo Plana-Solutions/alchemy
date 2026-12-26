@@ -341,14 +341,14 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
       return yield* Effect.die(
         new ConfigurationError({ message: "Native subagents require Claude or Codex" }),
       );
-    if (plans && provider === "codex")
+    if (plans && (provider === "codex" || Contracts.wireProvider(provider, model) === "codex"))
       return yield* Effect.die(
         new ConfigurationError({
           message:
             "Nanocode Codex subscription plans require a RelayContainer, which Split does not bind yet; use Claude plans or deployment egress",
         }),
       );
-    if (plans && declaredTools && "declaration" in declaredTools && declaredTools.declaration?.models.some((m) => m.middleware.length > 0))
+    if (plans && guardModels)
       return yield* Effect.die(
         new ConfigurationError({
           message: "Nanocode plans cannot be combined with AI.Model middleware",
