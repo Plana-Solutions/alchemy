@@ -168,21 +168,30 @@ export const runSharedCodeMode = (
   Effect.gen(function* () {
     const context = yield* Effect.context<RuntimeContext | ThreadStateStore>();
     const code = (input as { readonly code?: unknown } | null)?.code;
+    const controller = new AbortController();
+    let step = 0;
     const callable = Object.fromEntries(
       programmed.map((tool) => [
         tool.callAs,
         async (args: unknown) => {
-          const result = await Effect.runPromiseWith(context)(tool.call(args ?? {}, callId));
+          if (controller.signal.aborted) throw new Error("Tool call aborted");
+          const nestedId = `${callId}:${++step}`;
+          const result = await Effect.runPromiseWith(context)(tool.call(args ?? {}, nestedId), {
+            signal: controller.signal,
+          });
           if (result.isError) throw new Error(result.text);
           return result.structured ?? result.text;
         },
       ]),
     );
     return renderEvaluation(
-      yield* evaluator.run(wrap(typeof code === "string" ? code : ""), callable),
+      yield* evaluator
+        .run(wrap(typeof code === "string" ? code : ""), callable)
+        .pipe(Effect.ensuring(Effect.sync(() => controller.abort()))),
     );
   }).pipe(
     Effect.catchCause((cause) => {
+      if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt;
       const squashed = Cause.squash(cause);
       const message =
         squashed !== null && typeof squashed === "object" && "message" in squashed

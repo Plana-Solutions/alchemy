@@ -8,12 +8,14 @@ import { describe, expect, test } from "@alchemy.run/test";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { LanguageModel, Response, type Prompt } from "effect/ai";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Request from "effect/http/HttpServerRequest";
 import * as HttpResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { runSharedCodeMode } from "../../../nanocode/src/internal/hostTools.ts";
 import { pixel, Vision, vision, draw } from "./fixtures/Vision.ts";
 
 const usage = Response.Usage.make({
@@ -397,6 +399,93 @@ describe("Nanocode multimodal tools and dual Code Mode", { tags: ["unit", "provi
         expect(reply.text).toBe("42");
       }).pipe(Effect.provide(live));
     },
+    { timeout: 15000 },
+  );
+
+  test.live(
+    "shared Code Mode assigns distinct nested callIds and interrupts nested tools on cancellation",
+    () =>
+      Effect.gen(function* () {
+        const codemode = yield* AI.CodeModeConvention;
+        if (codemode.kind !== "shared") return yield* Effect.die("expected shared");
+        const convention = yield* codemode.convention;
+        const seenIds: string[] = [];
+        let interrupted = false;
+        const declared = convention.program({
+          tools: [
+            {
+              name: "record",
+              description: "Record callId.",
+              parameters: Schema.Struct({ n: Schema.Number }),
+              success: Schema.String,
+            },
+            {
+              name: "hang",
+              description: "Wait until interrupted.",
+              parameters: Schema.Struct({}),
+              success: Schema.String,
+            },
+          ],
+        });
+        const programmed = [
+          {
+            callAs: "record",
+            declared: { name: "record", callAs: "record", description: "", parameters: Schema.Struct({ n: Schema.Number }), success: Schema.String },
+            call: (_args: unknown, id: string) =>
+              Effect.sync(() => {
+                seenIds.push(id);
+                return { text: id, structured: id, isError: false };
+              }),
+          },
+          {
+            callAs: "hang",
+            declared: { name: "hang", callAs: "hang", description: "", parameters: Schema.Struct({}), success: Schema.String },
+            call: () =>
+              Effect.never.pipe(
+                Effect.onInterrupt(() =>
+                  Effect.sync(() => {
+                    interrupted = true;
+                  }),
+                ),
+              ),
+          },
+        ];
+        const res = yield* runSharedCodeMode(
+          declared.wrap,
+          codemode.evaluator,
+          programmed,
+          { code: "const a = await tools.record({ n: 1 }); const b = await tools.record({ n: 2 }); export default [a, b];" },
+          "outer_1",
+        );
+        expect(res.isError).toBe(false);
+        expect(seenIds).toEqual(["outer_1:1", "outer_1:2"]);
+
+        const fiber = yield* Effect.forkChild(
+          runSharedCodeMode(
+            declared.wrap,
+            codemode.evaluator,
+            programmed,
+            { code: "export default await tools.hang({});" },
+            "outer_2",
+          ),
+        );
+        yield* Effect.sleep("50 millis");
+        yield* Fiber.interrupt(fiber);
+        yield* Effect.sleep("50 millis");
+        expect(interrupted).toBe(true);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            AI.CodeModeAsync.pipe(Layer.provide(AI.EvalQuickJS())),
+            Layer.succeed(AI.ThreadStateStore, {
+              get: () => Effect.succeed(undefined),
+              put: () => Effect.void,
+              delete: () => Effect.void,
+            }),
+            RuntimeContext.phantom,
+          ),
+        ),
+      ),
     { timeout: 15000 },
   );
 });
