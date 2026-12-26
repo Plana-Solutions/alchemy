@@ -236,6 +236,7 @@ export const toolset = Effect.fn(function* (
 
   // In native mode all listed tools go to Nanocode directly; in shared mode only non-CodeMode tools do.
   const directRefs = new Set(mode === "shared" ? directSet : listed);
+  const allCoding = CodingTools.tools.filter((tag) => listed.has(tag));
   const coding = CodingTools.tools.filter((tag) => directRefs.has(tag));
   const native = coding.filter((tag: Context.Key<unknown, ToolTagService>) => {
     const impl = Context.getUnsafe(context, tag);
@@ -243,7 +244,7 @@ export const toolset = Effect.fn(function* (
   });
   // A workspace exposes the backend's whole tool set, even with an explicit root.
   const full = native.length === CodingTools.tools.length;
-  const useWorkspace = full || (coding.length === 0 && !!root);
+  const useWorkspace = full || (allCoding.length === 0 && !!root);
   for (const tag of native) directRefs.delete(tag);
 
   const resolveTool = (ref: unknown) => resolveDirect(ref, session, sandbox, mcpCache);

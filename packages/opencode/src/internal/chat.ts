@@ -81,7 +81,7 @@ const partsOf = (
   content.flatMap((part): Array<Prompt.TextPartEncoded | Prompt.FilePartEncoded> => {
     if (part.type === "text") return [{ type: "text", text: part.text }];
     if (part.type === "image_url") {
-      const data = DATA_URL.exec(part.image_url.url);
+      const data = DATA_URL.exec(part.image_url?.url ?? "");
       return data === null ? [] : [{ type: "file", mediaType: data[1]!, data: data[2]! }];
     }
     if (part.type !== "file" || !part.file) return [];

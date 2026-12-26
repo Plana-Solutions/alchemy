@@ -240,17 +240,15 @@ export function makeToolService<R>(
             : yield* resolveHostTool(tool as AnyTool).pipe(Effect.orDie);
         });
       const directRefs = resolvedCodeMode === "shared" ? direct : listed;
+      const runnerWorkspace =
+        resolvedCodeMode === "shared" ? declaration?.sharedWorkspace : declaration?.nativeWorkspace;
       for (const tool of directRefs) {
         if (isMcpServer(tool) && declaration?.mcp.includes(tool.serverName)) continue;
         if (!isTool(tool) && !isToolTag(tool))
           return yield* Effect.die(
             new ConfigurationError({ message: "Unsupported Nanocode process tool" }),
           );
-        if (
-          isToolTag(tool) &&
-          declaration?.nativeWorkspace &&
-          CodingTools.tools.some((tag) => tag === tool)
-        )
+        if (isToolTag(tool) && runnerWorkspace && CodingTools.tools.some((tag) => tag === tool))
           continue;
         if (handlers.has(tool.toolName))
           return yield* Effect.die(

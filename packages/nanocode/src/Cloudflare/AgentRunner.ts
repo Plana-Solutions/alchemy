@@ -295,6 +295,28 @@ async function rewriteTurnRequest(
     try {
       body = JSON.parse(raw);
     } catch {
+      if (options?.allowEmpty) {
+        // AppRunner.handleWarm falls back to `{}` on invalid JSON; normalize it so shared orchestration stays direct.
+        body = {};
+      } else {
+        const headers = new Headers(request.headers);
+        headers.delete("content-length");
+        return {
+          ok: true,
+          request: new Request(request.url, {
+            method: request.method,
+            headers,
+            body: raw,
+            signal: request.signal,
+          }),
+        };
+      }
+    }
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    if (options?.allowEmpty) {
+      body = {};
+    } else {
       const headers = new Headers(request.headers);
       headers.delete("content-length");
       return {
@@ -307,19 +329,6 @@ async function rewriteTurnRequest(
         }),
       };
     }
-  }
-  if (!body || typeof body !== "object" || Array.isArray(body)) {
-    const headers = new Headers(request.headers);
-    headers.delete("content-length");
-    return {
-      ok: true,
-      request: new Request(request.url, {
-        method: request.method,
-        headers,
-        body: raw,
-        signal: request.signal,
-      }),
-    };
   }
   const encoded = JSON.stringify(directTurnBody(body as Record<string, unknown>));
   const headers = new Headers(request.headers);
@@ -405,7 +414,7 @@ export default {
       const turnOrWarm =
         codeMode === "shared" &&
         request.method === "POST" &&
-        /^\/sessions\/[^/]+\/(turns|warm)$/.exec(path);
+        /^\/sessions\/[^/]+\/(turns(?:\/[^/]+)?|warm)$/.exec(path);
       if (turnOrWarm) {
         const principal = await authenticate(request, bindings);
         if (principal) {

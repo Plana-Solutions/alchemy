@@ -15,6 +15,7 @@ type Block = { type?: string; text?: string };
 function formatBlocks(blocks: readonly Block[]): string {
   return blocks
     .map((block) => {
+      if (!block || typeof block !== "object") return "[image]";
       if (typeof block.text === "string") return block.text;
       if (block.type === "input_file" || block.type === "file" || block.type === "document")
         return "[file]";
