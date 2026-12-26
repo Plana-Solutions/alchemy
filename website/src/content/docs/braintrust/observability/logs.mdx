@@ -120,7 +120,9 @@ On macOS, the `@alchemy.run/braintrust/AgentTracing` entry point manages a login
 agent for Codex, Claude Code and Antigravity, including T3 sessions. It runs
 Braintrust's `bt trace import` with Bun. The watcher captures new requests,
 including prompts, replies and tool data. It masks common credentials, but other
-sensitive data can still leave the machine.
+sensitive data can still leave the machine. To stay within the bt plugin time limit,
+the watcher omits large fields that exceed a shared budget of 131,072 characters
+per span. Fields of 512 characters or fewer are always processed.
 
 ```typescript
 import * as AgentTracing from "@alchemy.run/braintrust/AgentTracing";
