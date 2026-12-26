@@ -8,8 +8,8 @@ function userText(text) {
   return text.replace(/^\[T3 Code: the agent in T3 thread [^\n]+\]\s*/, "");
 }
 
-export const scrub = (text) =>
-  userText(text)
+const scrub = (text) =>
+  text
     .replace(
       /-----BEGIN [\w ]*PRIVATE KEY-----[\s\S]*?(?:-----END [\w ]*PRIVATE KEY-----|$)/g,
       "[REDACTED]",
@@ -22,7 +22,7 @@ export const scrub = (text) =>
     .replace(/\beyJ[\w-]+\.[\w-]+\.[\w-]+/g, "[REDACTED]")
     .replace(/(\b[a-z][\w+.-]{0,20}:\/\/)[^\s/@]+@/gi, "$1[REDACTED]@")
     .replace(
-      /(\b(?:[\w-]{0,64}(?:api[_-]?key|token|password|passwd|secret|authorization|cookie|credential|signature|private[_-]?key)[\w-]{0,32})["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s,;&}]+)/gi,
+      /((?:api[_-]?key|token|password|passwd|secret|authorization|cookie|credential|signature|private[_-]?key)[\w-]{0,32}["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s,;&}]+)/gi,
       '$1"[REDACTED]"',
     )
     .replace(/(--(?:api-key|token|password|secret)\s+)\S+/gi, "$1[REDACTED]");
@@ -32,8 +32,17 @@ const privateField =
   /^(?:thinking|reasoning|encrypted_content|signature|system_prompt|instructions|username|transcript_path|cwd|attachments|origin|base64|image_url)$/i;
 const credential =
   /(?:(?:^|[_-])token|api[_-]?key|password|passwd|secret|access[_-]?token|refresh[_-]?token|authorization|cookie|private[_-]?key)$/i;
-function clean(value) {
-  if (typeof value === "string") return scrub(value);
+function clean(value, budget) {
+  if (typeof value === "string") {
+    const text = userText(value);
+    // bt interrupts the whole span after one second. Omit a large field
+    // intact, so a cut through a credential cannot expose its prefix.
+    if (text.length > 512) {
+      if (text.length > budget.remaining) return "[oversized content omitted]";
+      budget.remaining -= text.length;
+    }
+    return scrub(text);
+  }
   if (Array.isArray(value))
     return value
       .filter(
@@ -50,16 +59,16 @@ function clean(value) {
             "input_image",
           ].includes(part?.type),
       )
-      .map(clean);
+      .map((part) => clean(part, budget));
   if (!value || typeof value !== "object") return value;
   const result = Object.create(null);
   for (const [key, field] of Object.entries(value)) {
     if (privateField.test(key)) continue;
-    result[key] = credential.test(key) ? "[REDACTED]" : clean(field);
+    result[key] = credential.test(key) ? "[REDACTED]" : clean(field, budget);
   }
   return result;
 }
 
 export default function redact(span) {
-  return clean(span);
+  return clean(span, { remaining: 128 * 1024 });
 }

@@ -117,3 +117,21 @@ test("masks Braintrust keys and structured credentials while preserving usage", 
   expect(JSON.stringify(clean)).not.toContain("hidden");
   expect(clean.metrics.prompt_tokens).toBe(29);
 });
+
+test("large tool outputs cannot block or partially expose a span", () => {
+  const block = "word ".repeat(16000);
+  const result = redact({
+    input: 'command: "MY_API_TOKEN=hidden"',
+    output: ["hidden".repeat(200000), block, block, "password=hidden"],
+    span_id: id,
+    metrics: { tokens: 42 },
+  });
+  expect(result.output.slice(0, 3)).toEqual([
+    "[oversized content omitted]",
+    block,
+    "[oversized content omitted]",
+  ]);
+  expect(JSON.stringify(result)).not.toContain("hidden");
+  expect(result.span_id).toBe(id);
+  expect(result.metrics.tokens).toBe(42);
+});
