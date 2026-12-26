@@ -1,0 +1,40 @@
+# syntax=docker/dockerfile:1.7
+FROM ubuntu:24.04 AS toolchain
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV RUSTUP_HOME=/usr/local/rustup
+ENV CARGO_HOME=/usr/local/cargo
+ENV PATH=/usr/local/cargo/bin:/usr/lib/llvm-22/bin:$PATH
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl git gnupg lsb-release wget software-properties-common \
+    build-essential pkg-config libssl-dev python3 xz-utils \
+    && curl -fsSL https://deb.nodesource.com/setup_24.x | bash - \
+    && apt-get install -y --no-install-recommends nodejs \
+    && wget -qO /tmp/llvm.sh https://apt.llvm.org/llvm.sh \
+    && bash /tmp/llvm.sh 22 \
+    && rm -f /tmp/llvm.sh \
+    && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.97.1 \
+    && rustup target add wasm32-unknown-unknown \
+    && rm -rf /var/lib/apt/lists/* \
+    && node -v && rustc --version && /usr/lib/llvm-22/bin/clang --version
+
+FROM toolchain AS builder
+
+ARG NANOCODE_REUSE_WASM=0
+ENV NANOCODE_REUSE_WASM=${NANOCODE_REUSE_WASM}
+ENV NANOCODE_CC=/usr/lib/llvm-22/bin/clang
+
+WORKDIR /build
+COPY . /build/patches/nanocode
+
+RUN --mount=type=cache,id=nanocode-cargo-registry,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=nanocode-cargo-git,target=/usr/local/cargo/git \
+    --mount=type=cache,id=nanocode-npm,target=/root/.npm \
+    mkdir -p /out && \
+    bash /build/patches/nanocode/build.sh /out/nanocode-ts.tgz && \
+    sha256sum /out/nanocode-ts.tgz | awk '{print $1 "  nanocode-ts.tgz"}' > /out/nanocode-ts.tgz.sha256
+
+FROM scratch AS export
+COPY --from=builder /out/nanocode-ts.tgz /nanocode-ts.tgz
+COPY --from=builder /out/nanocode-ts.tgz.sha256 /nanocode-ts.tgz.sha256
