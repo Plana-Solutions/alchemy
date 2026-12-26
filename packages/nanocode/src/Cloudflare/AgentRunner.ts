@@ -36,7 +36,6 @@ type Env = App.Env &
     EGRESS?: App.PrivateBinding;
     TOOLS?: App.PrivateBinding;
     PLANS?: DurableObjectNamespace<PlanVault>;
-    PLAN_SECRET?: string;
     SANDBOX?: Service;
     WORKSPACE?: R2Bucket;
   };
@@ -287,8 +286,12 @@ export default {
     const state =
       (request.method === "POST" || request.method === "GET") &&
       /^\/sessions\/[^/]+\/alchemy$/.test(path);
+    const deleteSession =
+      !!settings.deleteSessions &&
+      request.method === "DELETE" &&
+      /^\/sessions\/[^/]+$/.test(path);
     const readModel = state && request.method === "GET";
-    if (!state && (request.method !== "DELETE" || !settings.deleteSessions)) {
+    if (!state && !deleteSession) {
       try {
         if (!bindings.AUTH) return await runner.fetch(request, bindings, ctx);
         // The SDK validates hand tokens in the session without calling authenticate.

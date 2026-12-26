@@ -162,7 +162,9 @@ Nanocode supports both Code Mode paths as opt-in Layers (matching
 
 On Cloudflare `Agent` / `Split`, pass `plans: { secret, payers: ["deployment", "plan"] }`
 to bind Nanocode's SQLite `PlanVault` Durable Object and expose `/plans/*` for
-native Claude Pro/Max / Codex subscription OAuth alongside deployment egress.
+native Claude Pro/Max subscription OAuth alongside deployment egress. (Codex
+subscription plans require a `RelayContainer` and are rejected by `Agent` until
+bound; `plans` cannot be combined with `AI.Model` middleware.)
 
 The harness denies cell HTTP requests by default. Supply `harness({ fetch })`
 to enforce your own outbound request policy. Direct tools with `content: true`

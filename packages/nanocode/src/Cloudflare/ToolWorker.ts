@@ -39,6 +39,7 @@ import { effectModel } from "../internal/effectModel.ts";
 import { geminiModel, httpsOnly } from "../internal/endpoints.ts";
 import {
   CODEMODE_TOOL,
+  NATIVE_WORKSPACE_TOOL_NAME,
   describe,
   hostTools,
   nanocodeOutput,
@@ -166,15 +167,6 @@ export function declareToolWorker(
   });
 }
 
-const NATIVE_WORKSPACE_TOOL_NAME: Record<string, string> = {
-  bash: "Bash",
-  read: "Read",
-  edit: "Edit",
-  write: "Write",
-  grep: "Grep",
-  glob: "Glob",
-};
-
 const nativeDirectToolName = (tool: unknown, runnerWorkspace: boolean | undefined) => {
   if (!isTool(tool) && !isToolTag(tool)) return undefined;
   if (isToolTag(tool) && runnerWorkspace && CodingTools.tools.some((tag) => tag === tool)) {
@@ -260,6 +252,13 @@ export function makeToolService<R>(
       const directCodeTools: string[] = [];
       if (resolvedCodeMode === "native" && mixed) {
         for (const tool of direct) {
+          if (isMcpServer(tool)) {
+            return yield* Effect.die(
+              new ConfigurationError({
+                message: `Direct MCP server "${tool.serverName}" cannot be mixed with AI.CodeMode under Nanocode.CodeModeNative on Cloudflare; place it inside AI.CodeMode(...) or use AI.CodeModeAsync`,
+              }),
+            );
+          }
           const name = nativeDirectToolName(tool, runnerWorkspace);
           if (name && !directCodeTools.includes(name)) directCodeTools.push(name);
         }

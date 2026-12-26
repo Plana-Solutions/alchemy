@@ -25,6 +25,7 @@ import type * as Scope from "effect/Scope";
 import type { Contracts } from "nanocode-ts";
 import { failure } from "../Runtime.ts";
 import {
+  NATIVE_WORKSPACE_TOOL_NAME,
   describe,
   hostTools,
   namespaceOf,
@@ -252,14 +253,6 @@ export const toolset = Effect.fn(function* (
   const direct = resolvedByRef.flatMap(({ resolved }) => resolved);
   const directCodeTools: string[] = [];
   if (mode === "native" && mixed) {
-    const NATIVE_WORKSPACE_TOOL_NAME: Record<string, string> = {
-      bash: "Bash",
-      read: "Read",
-      edit: "Edit",
-      write: "Write",
-      grep: "Grep",
-      glob: "Glob",
-    };
     for (const { ref, resolved } of resolvedByRef) {
       if (!directSet.has(ref)) continue;
       for (const tool of resolved) {

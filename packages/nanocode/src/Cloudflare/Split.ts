@@ -78,7 +78,6 @@ export const Split = (id: string, { authority, plans, ...props }: SplitProps) =>
         ...(plans
           ? {
               PLANS: DurableObject("PlanVault", { scriptName: objects.workerName }),
-              PLAN_SECRET: plans.secret,
             }
           : {}),
       },

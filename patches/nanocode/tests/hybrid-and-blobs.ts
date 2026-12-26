@@ -116,6 +116,7 @@ test("hybrid native Code Mode exposes direct_code_tools alongside exec+wait and 
   );
   const sql = open(":memory:");
   const blobs = new Map<string, Uint8Array>();
+  const publishedEvents: unknown[] = [];
   const runtime = await AgentRuntime.instantiate(module, sql, {
     blobs: {
       threshold: 1024,
@@ -126,7 +127,9 @@ test("hybrid native Code Mode exposes direct_code_tools alongside exec+wait and 
         return blobs.get(key) ?? null;
       },
     },
-    published() {},
+    published(events) {
+      publishedEvents.push(...events);
+    },
   });
   const samplePng = png(128);
   const sampleBase64 = samplePng.toString("base64");
@@ -181,12 +184,16 @@ test("hybrid native Code Mode exposes direct_code_tools alongside exec+wait and 
                     detail: "auto",
                   },
                 ],
-                structured_result: { ok: true, width: 128 },
+                structured_result: {
+                  ok: true,
+                  width: 128,
+                  preview: { type: "image", mimeType: "image/png", data: sampleBase64 },
+                },
               };
             }
             if (name === "catalog_tool") {
               catalogCalls += 1;
-              return { ok: true };
+              return { ok: true, count: 42 };
             }
             throw new Error(`unexpected tool ${name}`);
           },
@@ -209,11 +216,23 @@ test("hybrid native Code Mode exposes direct_code_tools alongside exec+wait and 
             // Attempt direct call to code-mode-only tool: must be refused without executing handler.
             return toolTurn(1, { id: "c2", name: "catalog_tool", input: {} });
           }
-          thirdTurnToolResults = parsed.messages
-            .flatMap((m) => (Array.isArray(m.content) ? m.content : []))
-            .filter((b: any) => b?.type === "tool_result");
+          if (step === 2) {
+            thirdTurnToolResults = parsed.messages
+              .flatMap((m) => (Array.isArray(m.content) ? m.content : []))
+              .filter((b: any) => b?.type === "tool_result");
+            step += 1;
+            // Invoke both catalog_tool and preview_tool inside a native exec cell to verify
+            // code-mode-only dispatch and nested structured_result image blobbing.
+            return toolTurn(2, {
+              id: "c3",
+              name: "exec",
+              input: {
+                code: "const cat = await tools.catalog_tool({}); const p = await tools.preview_tool({}); return { cat, width: p.structuredContent.width };",
+              },
+            });
+          }
           step += 1;
-          return toolTurn(2, null);
+          return toolTurn(3, null);
         },
       },
     );
@@ -234,8 +253,8 @@ test("hybrid native Code Mode exposes direct_code_tools alongside exec+wait and 
       `did not expect catalog_tool directly in ${advertisedTools}`,
     );
 
-    // 2. Direct preview_tool executed and delivered multimodal image to Claude
-    assert.equal(previewCalls, 1);
+    // 2. Direct preview_tool executed (plus 1 nested call inside exec) and delivered multimodal image to Claude
+    assert.equal(previewCalls, 2);
     const c1Result = secondTurnToolResults.find((r: any) => r.tool_use_id === "c1") as any;
     assert.ok(c1Result, "missing c1 tool_result");
     assert.ok(
@@ -243,26 +262,32 @@ test("hybrid native Code Mode exposes direct_code_tools alongside exec+wait and 
       `expected multimodal image block in direct tool_result, got: ${JSON.stringify(c1Result).slice(0, 500)}`,
     );
 
-    // 3. Non-direct catalog_tool refused direct invocation
-    assert.equal(catalogCalls, 0);
+    // 3. Non-direct catalog_tool refused direct invocation, then succeeded inside exec
+    assert.equal(catalogCalls, 1);
     const c2Result = thirdTurnToolResults.find((r: any) => r.tool_use_id === "c2") as any;
     assert.ok(c2Result?.is_error, "expected catalog_tool direct call to error");
     assert.match(String(c2Result.content), /no such tool|code mode|unknown|unavailable|not available/i);
 
-    // 4. Blob externalization kept durable SQLite mws_gate rows free of raw PNG base64
+    // 4. Blob externalization kept durable SQLite mws_gate rows tiny AND decoded events free of raw PNG base64
     assert.ok(blobs.size >= 1, "expected image to be stored in blob store");
     const gateRows = sql.transaction("check", "gates", [
-      ["SELECT length(body), CAST(body AS TEXT) FROM mws_gate"],
-    ])[0] as [number, string][];
+      ["SELECT length(body) FROM mws_gate"],
+    ])[0] as [number][];
     assert.ok(gateRows.length > 0, "expected durable gate rows");
     const maxGateBytes = Math.max(...gateRows.map(([len]) => len));
     assert.ok(
       maxGateBytes < 16_000,
       `expected durable mws_gate rows to be tiny after blob externalization, got ${maxGateBytes} bytes`,
     );
+    const decodedText = JSON.stringify(publishedEvents);
+    assert.ok(publishedEvents.length > 0, "expected published durable events");
     assert.ok(
-      !gateRows.some(([, text]) => text.includes(sampleBase64.slice(0, 128))),
-      "raw PNG base64 leaked into mws_gate",
+      !decodedText.includes(sampleBase64.slice(0, 128)),
+      "raw PNG base64 leaked into published durable events",
+    );
+    assert.ok(
+      decodedText.includes("nanocode-blob:image/png;"),
+      "expected nanocode-blob URL in published durable events",
     );
   } finally {
     await runtime.dispose();

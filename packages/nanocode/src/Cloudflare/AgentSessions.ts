@@ -96,6 +96,11 @@ export function AgentSessions<
     throw new ConfigurationError({
       message: "Effect models supply their own egress and cannot use Nanocode plans",
     });
+  if (props.plans && provider === "codex")
+    throw new ConfigurationError({
+      message:
+        "Nanocode Codex subscription plans require a RelayContainer, which Split does not bind yet; use Claude plans or deployment egress",
+    });
   if (pdfPages && !effectModels)
     throw new ConfigurationError({ message: "PdfPages converts PDFs for Effect models only" });
   const models = new Map<string, AnyModel>([[model.modelName, model]]);
@@ -121,6 +126,10 @@ export function AgentSessions<
       });
     models.set(ref.modelName, ref);
   }
+  if (props.plans && [...models.values()].some((m) => m.middleware.length > 0))
+    throw new ConfigurationError({
+      message: "Nanocode plans cannot be combined with AI.Model middleware",
+    });
   if (unused.size)
     throw new ConfigurationError({ message: "Undeclared MCP server: " + [...unused].join(", ") });
   if (self && props.authority)
