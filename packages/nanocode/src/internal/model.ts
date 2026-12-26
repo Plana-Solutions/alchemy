@@ -16,7 +16,7 @@ type Block =
   | { type: "image"; source: { type: "base64"; media_type: string; data: string } }
   | {
       type: "document";
-      source: { type: "base64"; media_type: string; data: string };
+      source: { type: "base64" | "text"; media_type: string; data: string };
       title?: string | null;
     }
   | { type: "tool_use"; id: string; name: string; input: unknown }
@@ -97,6 +97,10 @@ const promptOf = (request: RequestBody, accepts: Accepts, convert: ConvertPdf) =
       const attach = (block: Block) =>
         Effect.gen(function* () {
           if (block.type !== "image" && block.type !== "document") return;
+          if (block.type === "document" && block.source.type === "text") {
+            parts.push({ type: "text", text: block.source.data });
+            return;
+          }
           const { media_type, data } = block.source;
           if (block.type === "image" ? accepts.images : accepts.pdfs) {
             const fileName = (block.type === "document" && block.title) || undefined;

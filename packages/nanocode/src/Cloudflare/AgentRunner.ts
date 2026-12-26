@@ -24,6 +24,7 @@ type Env = App.Env &
     MCP_RESOLVER?: App.PrivateBinding;
     TOKEN?: string;
     AUTH?: App.PrivateBinding;
+    authenticated?: { principal: App.Principal | null };
     stream?: { principal?: App.Principal };
     TURN_EVENTS?: App.PrivateBinding;
     SETTINGS: string;
@@ -140,7 +141,9 @@ function createRunner({ instructions, tools, limits, codeMode }: Catalog): Runne
   return Split.create<Env>({
     hands: "attached",
     async authenticate(request, bindings) {
-      const principal = await authenticate(request, bindings);
+      const principal = bindings.authenticated
+        ? bindings.authenticated.principal
+        : await authenticate(request, bindings);
       if (
         principal &&
         settings.process &&
@@ -411,12 +414,14 @@ export default {
     const readModel = state && request.method === "GET";
     if (!state && (request.method !== "DELETE" || !settings.deleteSessions)) {
       let forwarded = request;
+      let authenticated: Env["authenticated"];
       const turnOrWarm =
         codeMode === "shared" &&
         request.method === "POST" &&
         /^\/sessions\/[^/]+\/(turns(?:\/[^/]+)?|warm)$/.exec(path);
       if (turnOrWarm) {
         const principal = await authenticate(request, bindings);
+        authenticated = { principal };
         if (principal) {
           const rewritten = await rewriteTurnRequest(request, {
             allowEmpty: turnOrWarm[1] === "warm",
@@ -426,10 +431,11 @@ export default {
         }
       }
       try {
-        if (!bindings.AUTH) return await runner.fetch(forwarded, bindings, ctx);
+        const nextBindings = authenticated ? { ...bindings, authenticated } : bindings;
+        if (!bindings.AUTH) return await runner.fetch(forwarded, nextBindings, ctx);
         // The SDK validates hand tokens in the session without calling authenticate.
         const stream: NonNullable<Env["stream"]> = {};
-        const response = await runner.fetch(forwarded, { ...bindings, stream }, ctx);
+        const response = await runner.fetch(forwarded, { ...nextBindings, stream }, ctx);
         return stream.principal ? guardEvents(response, stream.principal, bindings.AUTH) : response;
       } catch (error) {
         // RPC reads throw on deletion while the object fetch routes return 410.
