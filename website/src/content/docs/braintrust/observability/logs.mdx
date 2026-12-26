@@ -114,6 +114,21 @@ const init = Effect.gen(function* () {
 Alchemy flushes the spans when the request ends. Every span the host records can reach
 the project. Keep credentials and private text out of span attributes.
 
+If the deployer uses a user API key, Braintrust refuses to mint service tokens.
+You can supply a dedicated service token instead. Grant it only **Update** on
+**Traces** in the target project. Alchemy binds it as a secret. You own its
+rotation and revocation.
+
+```typescript
+import * as Config from "effect/Config";
+
+const live = Braintrust.Telemetry({
+  projectId: Config.String("BRAINTRUST_PROJECT_ID"),
+  serviceToken: Config.Redacted("BRAINTRUST_TRACE_API_KEY"),
+  apiBaseUrl: "https://api-eu.braintrust.dev", // Omit for US Cloud.
+});
+```
+
 ## Follow local coding sessions
 
 On macOS, the `@alchemy.run/braintrust/AgentTracing` entry point manages a login
