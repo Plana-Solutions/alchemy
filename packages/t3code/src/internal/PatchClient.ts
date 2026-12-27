@@ -1,7 +1,12 @@
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { patches } from "./ClientPatches.ts";
+
+export class ClientPatchError extends Data.TaggedError("T3Code.ClientPatchError")<{
+  readonly message: string;
+}> {}
 
 /** Apply the same checked edits to the client we ship and the source we test. */
 export const patchClient = Effect.fn(function* (web: string) {
@@ -14,9 +19,9 @@ export const patchClient = Effect.fn(function* (web: string) {
       const text = yield* fs.readFileString(file);
       const count = text.split(edit.find).length - 1;
       if (count !== 1) {
-        return yield* Effect.fail(
-          new Error(`${patch.id}: ${edit.file} has the anchor ${count} times:\n${edit.find}`),
-        );
+        return yield* new ClientPatchError({
+          message: `${patch.id}: ${edit.file} has the anchor ${count} times:\n${edit.find}`,
+        });
       }
       yield* fs.writeFileString(
         file,

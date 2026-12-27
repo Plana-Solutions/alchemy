@@ -1,13 +1,15 @@
-/** T3 0.1.17 seeds built-in instances in memory before project overrides.
- * Add ACP instances at the same point so existing settings stay authoritative.
- * Both the Kiro driver and the registry use T3's makeAcpAdapter. */
 import * as crypto from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import * as Data from "effect/Data";
 
 /** A patch could not be applied to the T3 Code source, or a spec was invalid. */
-export class ProviderError extends Error {
-  override readonly name = "T3Code.ProviderError";
+export class ProviderError extends Data.TaggedError("T3Code.ProviderError")<{
+  readonly message: string;
+}> {
+  constructor(message: string) {
+    super({ message });
+  }
 }
 
 // --- Validation, against the T3 Code 0.1.17 contracts ---------------------
@@ -195,7 +197,7 @@ async function writeAtomic(file: string, content: string): Promise<void> {
  * - Validates every provider against the T3 Code 0.1.17 contracts first, so a
  *   bad spec fails before any file is touched.
  * - No-op when `providers` is empty.
- * - Idempotent and atomic; safe to run on a checkout more than once.
+ * - Each file is replaced atomically. Applying the same configuration twice is safe.
  *
  * @param root Path to the T3 Code source checkout to patch.
  * @param providers The ACP agents to register, built with the `Provider` builders.

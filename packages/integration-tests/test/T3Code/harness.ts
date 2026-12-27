@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import type { Version } from "@alchemy.run/t3code";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -16,6 +17,7 @@ import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import { useRuntimeProbe } from "./fixtures/runtimeProbe.ts";
 import { echoSettings } from "./fixtures/settings.ts";
 
 const local = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
@@ -82,7 +84,7 @@ export const makeMachine = Effect.gen(function* () {
     const directory = path.join(root, "projects", project.toLowerCase());
     yield* fs.makeDirectory(directory, { recursive: true });
     yield* fs.writeFileString(path.join(directory, "README.md"), `# ${project}\n`);
-    yield* run("git", ["init", "--quiet"], directory);
+    yield* run("git", ["init", "--quiet", "-b", "main"], directory);
     yield* run("git", ["add", "."], directory);
     yield* run("git", ["commit", "--quiet", "--message", "init"], directory);
   }
@@ -165,6 +167,11 @@ export const install = Effect.fn(function* (
     if (["node_modules", ".alchemy", "tsconfig.json"].includes(entry)) continue;
     yield* fs.copy(path.join(source, entry), path.join(directory, entry));
   }
+  const probe = yield* Config.String("T3_RUNTIME_MANIFEST").pipe(Config.withDefault(""));
+  const log =
+    probe && example === "t3code-product" && version === "0.1.17"
+      ? yield* useRuntimeProbe(directory, probe)
+      : undefined;
   for (const entry of yield* fs.readDirectory(path.join(source, "node_modules"))) {
     if (entry.startsWith(".") || entry === "t3") continue;
     yield* fs.symlink(path.join(source, "node_modules", entry), path.join(modules, entry));
@@ -189,6 +196,7 @@ export const install = Effect.fn(function* (
     });
     const signIn = yield* cli.printed(/Sign in within an hour: (\S+)/);
     const url = yield* cli.printed(/\burl\s*:\s*['"]?(http[^\s'",]+)/);
+    if (log) expect(yield* fs.readFileString(log)).toContain(`start ${version}\n`);
     const homes = path.join(machine.env.ALCHEMY_HOME, "t3code");
     const entries = yield* fs.readDirectory(homes);
     const home = entries.find((entry) => entry !== "releases" && !entry.startsWith("."));

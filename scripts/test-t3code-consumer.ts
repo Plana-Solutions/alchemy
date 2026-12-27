@@ -17,6 +17,7 @@
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Argument, Command } from "effect/cli";
+import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -28,6 +29,7 @@ import { ChildProcess } from "effect/process";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { useRuntimeProbe } from "../packages/integration-tests/test/T3Code/fixtures/runtimeProbe.ts";
 
 class ConsumerFailed extends Data.TaggedError("ConsumerFailed")<{ readonly message: string }> {}
 
@@ -146,6 +148,7 @@ const command = Command.make(
     const path = yield* Path.Path;
     const root = path.resolve(import.meta.dirname, "..");
 
+    const probe = yield* Config.String("T3_RUNTIME_MANIFEST").pipe(Config.withDefault(""));
     const install = packages.length
       ? packages.map((spec) => (spec.endsWith(".tgz") ? path.resolve(spec) : spec))
       : yield* packed(root);
@@ -163,6 +166,8 @@ const command = Command.make(
         ? ["alchemy.run.ts", "icon.png", "src", "theme.json"]
         : ["alchemy.run.ts"])
         yield* fs.copy(path.join(example, entry), path.join(project, entry));
+
+      const log = probe && product ? yield* useRuntimeProbe(project, probe) : undefined;
 
       // The example's dependencies, with the versions the workspace has for `catalog:`.
       const manifest = yield* readJson(Example, path.join(example, "package.json"));
@@ -203,7 +208,8 @@ const command = Command.make(
         Supports,
         path.join(root, "packages", "t3code", "package.json"),
       );
-      for (const [index, version] of peerDependencies.t3.split(" || ").entries()) {
+      const versions = probe ? ["0.1.17"] : peerDependencies.t3.split(" || ");
+      for (const [index, version] of versions.entries()) {
         yield* npmInstall(project, [...(index === 0 ? install : []), `t3@${version}`]);
         const spawner = yield* ChildProcessSpawner;
         const code = yield* spawner.exitCode(
@@ -216,6 +222,12 @@ const command = Command.make(
         if (code !== 0)
           return yield* new ConsumerFailed({ message: `Consumer typecheck exited ${code}` });
         yield* check(project, version, product);
+        if (log) {
+          const events = yield* fs.readFileString(log);
+          if (!events.startsWith(`start ${version}\n`))
+            return yield* new ConsumerFailed({ message: "Custom runtime did not start" });
+          yield* Console.log("Foreman started the source-built runtime");
+        }
       }
     }
   }, Effect.scoped),

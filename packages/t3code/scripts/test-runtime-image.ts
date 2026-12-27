@@ -53,174 +53,163 @@ try {
   let thread = "";
   let wakes = 0;
   let sleeps = 0;
-  await Effect.runPromise(
-    Effect.scoped(
-      Effect.gen(function* () {
-        const workspaces = yield* Workspace.router((id) =>
-          Effect.acquireRelease(
-            Effect.promise(async () => {
-              const attempt = ++wakes;
-              assert.equal(id, name);
-              docker(
-                "run",
-                "-d",
-                "--name",
-                name,
-                "-p",
-                "127.0.0.1::3000",
-                "-v",
-                name + ":/data",
-                "-e",
-                "T3CODE_TELEMETRY_ENABLED=false",
-                "-e",
-                "T3_RUNTIME_PROBE=/data/probe.log",
-                name,
-              );
-              console.log("Started container", attempt);
-              const address = docker("port", name, "3000/tcp");
-              const deadline = Date.now() + 45000;
-              while (true) {
-                const response = await fetch("http://" + address, {
-                  signal: AbortSignal.timeout(2000),
-                }).catch(() => undefined);
-                if (response?.ok) {
-                  assert.match(await response.text(), /Runtime Probe/);
-                  break;
-                }
-                if (
-                  Date.now() >= deadline ||
-                  docker("inspect", "-f", "{{.State.Running}}", name) !== "true"
-                ) {
-                  const logs = docker("logs", "--tail", "12", name);
-                  throw new Error(
-                    "Runtime unavailable: " + logs.replace(/https?:\/\/\S+/g, "[url]"),
-                  );
-                }
-                await delay(500);
-              }
-              const log = docker("exec", name, "cat", "/data/probe.log");
-              assert.equal(
-                log.split("\n").filter((line) => line === "start 0.1.17").length,
-                attempt,
-              );
-              if (attempt === 1) {
-                cli("git", "init", "-b", "main", "/data/project");
-                cli(
-                  "git",
-                  "-C",
-                  "/data/project",
-                  "-c",
-                  "user.name=Probe",
-                  "-c",
-                  "user.email=probe@example.invalid",
-                  "commit",
-                  "--allow-empty",
-                  "-m",
-                  "initial",
-                );
-                cli(
-                  "/app/runtime/t3",
-                  "project",
-                  "add",
-                  "--base-dir",
-                  "/data",
-                  "/data/project",
-                  "--title",
-                  "Probe",
-                );
-              }
-              const token = docker(
-                "exec",
-                "--user",
-                "node",
-                name,
-                "/app/runtime/t3",
-                "auth",
-                "session",
-                "issue",
-                "--token-only",
-                "--ttl",
-                "5m",
-                "--label",
-                "probe",
-                "--scope",
-                "orchestration:read",
-                "--scope",
-                "orchestration:operate",
-                "--scope",
-                "providers:manage",
-              );
-              return { address, token };
-            }),
-            () =>
-              Effect.sync(() => {
-                docker("stop", name);
-                docker("rm", name);
-                sleeps++;
-              }),
-          ).pipe(
-            Effect.flatMap(({ address, token }) =>
-              remoteClient("http://" + address, Effect.succeed(token)),
-            ),
-          ),
-        );
-        for (let cycle = 1; cycle <= 2; cycle++) {
-          yield* Effect.scoped(
-            Effect.gen(function* () {
-              const clients = yield* Effect.all(
-                Array.from({ length: 5 }, () => workspaces.open(Workspace.remote(name))),
-                { concurrency: "unbounded" },
-              );
-              const projects = yield* Effect.all(
-                clients.map((client) => client.projects),
-                { concurrency: "unbounded" },
-              );
-              const project = projects[0]?.find((p) => p.path === "/data/project");
-              assert.ok(project, "Persisted project unavailable");
-              const client = clients[0]!;
-              if (cycle === 1) {
-                const models = yield* client.models.pipe(
-                  Effect.repeat({
-                    until: (models) => models.some((m) => m.instanceId === "echo"),
-                    times: 15,
-                    schedule: Schedule.spaced("1 second"),
-                  }),
-                );
-                assert.ok(
-                  models.some((m) => m.instanceId === "echo"),
-                  "Missing compiled ACP provider",
-                );
-                thread = yield* client.startThread({
-                  projectId: project.id,
-                  title: "Runtime check",
-                  prompt: marker,
-                  model: { instanceId: "echo", model: "echo" },
-                });
-                const finished = yield* client
-                  .waitForThread(thread)
-                  .pipe(Effect.timeout("45 seconds"));
-                assert.equal(finished.error, null);
-                assert.equal(
-                  cli("git", "-C", "/data/project", "worktree", "list", "--porcelain").match(
-                    /^worktree /gm,
-                  )?.length,
-                  2,
-                );
-              }
-              const messages = yield* client.messages(thread);
-              assert.equal(
-                messages.filter((m) => m.role === "assistant" && m.text.includes(marker)).length,
-                1,
-              );
-              console.log("Verified project, worktree and chat", cycle);
-            }),
+  const start = async (id: string) => {
+    const attempt = ++wakes;
+    assert.equal(id, name);
+    docker(
+      "run",
+      "-d",
+      "--name",
+      name,
+      "-p",
+      "127.0.0.1::3000",
+      "-v",
+      name + ":/data",
+      "-e",
+      "T3CODE_TELEMETRY_ENABLED=false",
+      "-e",
+      "T3_RUNTIME_PROBE=/data/probe.log",
+      name,
+    );
+    console.log("Started container", attempt);
+    const address = docker("port", name, "3000/tcp");
+    const deadline = Date.now() + 45000;
+    while (true) {
+      const response = await fetch("http://" + address, {
+        signal: AbortSignal.timeout(2000),
+      }).catch(() => undefined);
+      if (response?.ok) {
+        assert.match(await response.text(), /Runtime Probe/);
+        break;
+      }
+      if (
+        Date.now() >= deadline ||
+        docker("inspect", "-f", "{{.State.Running}}", name) !== "true"
+      ) {
+        const logs = docker("logs", "--tail", "12", name);
+        throw new Error("Runtime unavailable: " + logs.replace(/https?:\/\/\S+/g, "[url]"));
+      }
+      await delay(500);
+    }
+    const log = docker("exec", name, "cat", "/data/probe.log");
+    assert.equal(log.split("\n").filter((line) => line === "start 0.1.17").length, attempt);
+    if (attempt === 1) {
+      cli("git", "init", "-b", "main", "/data/project");
+      cli(
+        "git",
+        "-C",
+        "/data/project",
+        "-c",
+        "user.name=Probe",
+        "-c",
+        "user.email=probe@example.invalid",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "initial",
+      );
+      cli(
+        "/app/runtime/t3",
+        "project",
+        "add",
+        "--base-dir",
+        "/data",
+        "/data/project",
+        "--title",
+        "Probe",
+      );
+    }
+    const token = docker(
+      "exec",
+      "--user",
+      "node",
+      name,
+      "/app/runtime/t3",
+      "auth",
+      "session",
+      "issue",
+      "--token-only",
+      "--ttl",
+      "5m",
+      "--label",
+      "probe",
+      "--scope",
+      "orchestration:read",
+      "--scope",
+      "orchestration:operate",
+      "--scope",
+      "providers:manage",
+    );
+    return { address, token };
+  };
+  await Effect.gen(function* () {
+    const workspaces = yield* Workspace.router((id) =>
+      Effect.acquireRelease(
+        Effect.promise(() => start(id)),
+        () =>
+          Effect.sync(() => {
+            docker("stop", name);
+            docker("rm", name);
+            sleeps++;
+          }),
+      ).pipe(
+        Effect.flatMap(({ address, token }) =>
+          remoteClient("http://" + address, Effect.succeed(token)),
+        ),
+      ),
+    );
+    for (let cycle = 1; cycle <= 2; cycle++) {
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const clients = yield* Effect.all(
+            Array.from({ length: 5 }, () => workspaces.open(Workspace.remote(name))),
+            { concurrency: "unbounded" },
           );
-          assert.equal(wakes, cycle);
-          assert.equal(sleeps, cycle);
-        }
-      }),
-    ).pipe(Effect.provide(FetchHttpClient.layer)),
-  );
+          const projects = yield* Effect.forEach(clients, (client) => client.projects, {
+            concurrency: "unbounded",
+          });
+          const project = projects[0]?.find((p) => p.path === "/data/project");
+          assert.ok(project, "Persisted project unavailable");
+          const client = clients[0]!;
+          if (cycle === 1) {
+            const models = yield* client.models.pipe(
+              Effect.repeat({
+                until: (models) => models.some((m) => m.instanceId === "echo"),
+                times: 15,
+                schedule: Schedule.spaced("1 second"),
+              }),
+            );
+            assert.ok(
+              models.some((m) => m.instanceId === "echo"),
+              "Missing compiled ACP provider",
+            );
+            thread = yield* client.startThread({
+              projectId: project.id,
+              title: "Runtime check",
+              prompt: marker,
+              model: { instanceId: "echo", model: "echo" },
+            });
+            const finished = yield* client.waitForThread(thread).pipe(Effect.timeout("45 seconds"));
+            assert.equal(finished.error, null);
+            assert.equal(
+              cli("git", "-C", "/data/project", "worktree", "list", "--porcelain").match(
+                /^worktree /gm,
+              )?.length,
+              2,
+            );
+          }
+          const messages = yield* client.messages(thread);
+          assert.equal(
+            messages.filter((m) => m.role === "assistant" && m.text.includes(marker)).length,
+            1,
+          );
+          yield* Effect.logInfo("Verified project, worktree and chat", cycle);
+        }),
+      );
+      assert.equal(wakes, cycle);
+      assert.equal(sleeps, cycle);
+    }
+  }).pipe(Effect.scoped, Effect.provide(FetchHttpClient.layer), Effect.runPromise);
   console.log("Custom runtime served twice with the same volume", runtime.sha256);
 } finally {
   for (const args of [

@@ -218,3 +218,20 @@ node packages/t3code/scripts/test-runtime-image.ts "$output"/*.json
 ```
 
 The first probe builds the server and matching client, runs upstream's archive smoke test, then checks the branded page and extension lifecycle. The Docker probe supplies a local ACP fixture. Its test messages require no model account. Run T3's own adapter contract from the pinned T3 checkout with `vp test run --config vite.config.ts packages/provider-acp-registry/src/server/adapterContract.test.ts`. That contract uses an attached test runtime. A real model run needs separate evidence.
+
+To exercise the probe through the public SDK, keep the output directory from the build. The following commands run from the repository root. The consumer check installs a packed SDK in two fresh npm projects. Stock uses the official 0.1.17 server. Foreman loads the probe manifest and checks the extension's startup log.
+
+```sh
+pnpm -C packages/t3code build:package
+pnpm --filter @alchemy.run/t3code pack --out "$output/sdk.tgz"
+export T3_RUNTIME_MANIFEST=$(echo "$output"/*.tar.gz.json)
+node scripts/test-t3code-consumer.ts "$output/sdk.tgz" alchemy@2.0.0-beta.88
+```
+
+With the same variable set, run the browser and desktop checks from the T3 Code test directory. Install Chromium and set up `T3CODE_DESKTOP_APP`, the display and the keyring as described above. These checks configure the local echo fixture in the test profile so its executable resolves outside Docker.
+
+```sh
+cd packages/integration-tests/test/T3Code
+pnpm exec playwright test Products.spec.ts -g 'a chat on 0.1.17 catches up'
+test -x "$T3CODE_DESKTOP_APP" && pnpm exec playwright test Desktop.spec.ts
+```
