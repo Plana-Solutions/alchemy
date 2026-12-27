@@ -201,7 +201,15 @@ export const Harness = <
         const stored = yield* engine.values.get(configKey(name));
         if (requested?.model && !options.models.includes(requested.model))
           return yield* harnessError(new ModelUnavailable({ model: requested.model.modelName }));
-        if (requested?.tools?.some((tool) => !tools.includes(tool)))
+        // Avoid indexing the whole harness for small or sparse selections and early failures.
+        // Build per call because the supplied tools can change between session operations.
+        let listed: Set<Listed> | undefined;
+        if (
+          requested?.tools?.some((tool, index, selection) => {
+            if (index === 128 && selection.length >= tools.length / 4) listed = new Set(tools);
+            return !(listed ? listed.has(tool) : tools.includes(tool));
+          })
+        )
           return yield* new HarnessError({
             message: "Tool is not listed on this harness",
           });
