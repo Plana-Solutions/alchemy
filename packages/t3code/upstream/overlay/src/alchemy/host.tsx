@@ -199,6 +199,30 @@ function makeHost(router: AppRouter): Host {
     };
   };
 
+  // Every row in a given list is built above with the same keys and scalar values.
+  // Compare in sidebar order without serializing two complete snapshots on each update.
+  function sameRows<A extends object>(left: readonly A[], right: readonly A[]): boolean {
+    if (left.length !== right.length) return false;
+    for (let i = 0; i < left.length; i++) {
+      const row = left[i]!;
+      const other = right[i]!;
+      for (const key in row) {
+        if (row[key] !== other[key]) return false;
+      }
+    }
+    return true;
+  }
+
+  const unchanged = (next: Snapshot) =>
+    snapshot !== null &&
+    snapshot.ready === next.ready &&
+    snapshot.pathname === next.pathname &&
+    snapshot.activeThread?.environmentId === next.activeThread?.environmentId &&
+    snapshot.activeThread?.threadId === next.activeThread?.threadId &&
+    sameRows(snapshot.connections, next.connections) &&
+    sameRows(snapshot.projects, next.projects) &&
+    sameRows(snapshot.threads, next.threads);
+
   function schedule() {
     if (queued) return;
     queued = true;
@@ -206,7 +230,7 @@ function makeHost(router: AppRouter): Host {
       queued = false;
       if (listeners.size === 0) return;
       const next = compute();
-      if (snapshot && JSON.stringify(snapshot) === JSON.stringify(next)) return;
+      if (unchanged(next)) return;
       snapshot = next;
       for (const listener of [...listeners]) listener();
     });
@@ -241,7 +265,7 @@ function makeHost(router: AppRouter): Host {
       // Nothing keeps the last snapshot current while nobody subscribes.
       if (snapshot === null || listeners.size === 0) {
         const next = compute();
-        if (JSON.stringify(snapshot) !== JSON.stringify(next)) snapshot = next;
+        if (!unchanged(next)) snapshot = next;
       }
       return snapshot as Snapshot;
     },
