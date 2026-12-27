@@ -50,7 +50,7 @@ import {
   sharedCodeModeSpec,
   type ProgrammedTool,
 } from "../internal/hostTools.ts";
-import { pdfPagesClient } from "../internal/pdfPages.ts";
+import { pdfPagesClient, pdfPagesForPrompt } from "../internal/pdfPages.ts";
 import { sessionSandbox } from "../internal/sessionSandbox.ts";
 import { sessionObject, stateStore } from "../internal/sessionState.ts";
 import {
@@ -392,7 +392,7 @@ export function makeToolService<R>(
         ...Array.from(handlers, ([name, tool]) => describe(name, tool.spec)),
         ...(sharedRunner ? [sharedRunner.spec] : []),
       ];
-      const convertPdf = pdfPagesClient(
+      const pdfClient = pdfPagesClient(
         () => (env as { NANOCODE_PDF?: { fetch: typeof fetch } }).NANOCODE_PDF,
       );
       const limits = declaration?.effectModels
@@ -455,6 +455,7 @@ export function makeToolService<R>(
           if (!model) return Response.empty({ status: 403 });
           if (declaration.effectModels) {
             const service = Context.getUnsafe(context, model);
+            const convertPdf = pdfPagesForPrompt(pdfClient);
             return Response.fromWeb(
               yield* effectModel(raw, service, as, wireModel(model, true), convertPdf),
             );

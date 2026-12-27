@@ -25,6 +25,18 @@ export type ConvertPdf = (
   images: boolean,
 ) => Effect.Effect<PdfPages, PdfConversionError>;
 
+/** Repeated tool results can include the same PDF. Keep only the last success for one prompt. */
+export const pdfPagesForPrompt = (convert: ConvertPdf): ConvertPdf => {
+  let last: { data: string; images: boolean; pages: PdfPages } | undefined;
+  return (data, images) =>
+    Effect.gen(function* () {
+      if (last?.data === data && last.images === images) return last.pages;
+      const pages = yield* convert(data, images);
+      last = { data, images, pages };
+      return pages;
+    });
+};
+
 const decode = Schema.decodeUnknownEffect(PdfPages);
 
 /** Convert through the PdfPages Worker bound as `fetcher`, read when a PDF arrives. */

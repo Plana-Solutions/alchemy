@@ -173,7 +173,7 @@ describe("Split model forwarding", { tags: ["unit", "provider:nanocode"] }, () =
           return;
         }
         expect(bound?.calls ?? []).toEqual(
-          Array(bound ? 2 : 0).fill({
+          Array(!bound ? 0 : reason ? 2 : 1).fill({
             url: "https://pdf-pages/" + (options.images ? "?images=1" : ""),
             bytes: report.length,
           }),
@@ -202,6 +202,44 @@ describe("Split model forwarding", { tags: ["unit", "provider:nanocode"] }, () =
         );
       }).pipe(Effect.provide(RuntimeContext.phantom)),
     );
+
+  test.effect("reuses only the most recent successful PDF conversion within one prompt", () => {
+    const texts: string[] = [];
+    const live = vision((request) => {
+      for (const message of request.prompt.content)
+        if (message.role === "user")
+          for (const part of message.content) if (part.type === "text") texts.push(part.text);
+      return draw(request);
+    });
+    return Effect.gen(function* () {
+      const model = yield* Vision;
+      let calls = 0;
+      const { send, model: wired } = yield* forwarding(Layer.succeed(Gpt, model), {
+        NANOCODE_PDF: {
+          fetch: async () => {
+            calls++;
+            if (calls === 2) return globalThis.Response.json({ error: "busy" }, { status: 503 });
+            return globalThis.Response.json({ pageCount: 1, pages: [{ text: String(calls) }] });
+          },
+        },
+      });
+      const copy = { ...document, title: "copy.pdf" };
+      const other = { ...document, source: { ...document.source, data: btoa("other") } };
+      for (const content of [[document, other, copy, other, other, document], [document]]) {
+        const response = yield* send(
+          "model",
+          JSON.stringify({ model: wired, messages: [{ role: "user", content }] }),
+        );
+        yield* Effect.promise(() => response.text());
+      }
+      expect(calls).toBe(5);
+      expect(texts).toContain(notice("busy"));
+      expect(texts.some((text) => text.startsWith("[copy.pdf:"))).toBe(true);
+      expect(texts.filter((text) => text.startsWith("--- Page"))).toEqual(
+        [1, 1, 3, 3, 4, 5].map((n) => `--- Page 1 ---\n${n}`),
+      );
+    }).pipe(Effect.provide([live, RuntimeContext.phantom]));
+  });
 
   const failure = (reason: AiError.AiErrorReason) =>
     AiError.make({ module: "OpenAiLanguageModel", method: "streamText", reason });
