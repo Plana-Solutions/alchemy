@@ -60,6 +60,49 @@ export const Bash = AI.Bash.make(
   ),
 );
 
+const numberedPage = (text: string, first: number, limit: number) => {
+  // Preserve slice's relative end and fractional indices, including fractional labels.
+  if (!Number.isInteger(first) || !Number.isInteger(limit) || limit < 0) {
+    const all = text.split("\n");
+    const page = all.slice(first - 1, first - 1 + limit);
+    return {
+      content: tail(page.map((line, index) => `${first + index}\t${line}`).join("\n")),
+      lines: all.length,
+    };
+  }
+
+  // Every LF adds a line, even at EOF. Remember only the requested page's bounds.
+  let lines = 1;
+  let start = 0;
+  let end = text.length;
+  const last = first - 1 + limit;
+  for (let i = text.indexOf("\n"); i !== -1; i = text.indexOf("\n", i + 1)) {
+    if (lines === first - 1) start = i + 1;
+    if (lines === last) end = i;
+    lines++;
+  }
+  if (first > lines || limit === 0) return { content: "", lines };
+
+  // Numbering only adds characters, so the raw page's last MAX_CHARS suffice.
+  // Even if its first line is partial, that line's label will be cut off.
+  const final = Math.min(last, lines);
+  const page = text.slice(Math.max(start, end - MAX_CHARS), end).split("\n");
+  const from = final - page.length + 1;
+  const numbered = page.map((line, index) => `${from + index}\t${line}`).join("\n");
+  if (end - start <= MAX_CHARS) return { content: tail(numbered), lines };
+
+  // The full page already includes separators. Add a tab and one digit per
+  // line, then one extra digit for each power of ten its number reaches.
+  let length = end - start + 2 * (final - first + 1);
+  for (let power = 10; power <= final; power *= 10) {
+    length += final - Math.max(first, power) + 1;
+  }
+  return {
+    content: `[${length - MAX_CHARS} characters cut]\n${numbered.slice(-MAX_CHARS)}`,
+    lines,
+  };
+};
+
 /** `AI.Read`: a text file from the sandbox, with line numbers. */
 export const Read = AI.Read.make(
   {
@@ -85,17 +128,8 @@ export const Read = AI.Read.make(
   inSandbox(
     Effect.fn(function* ({ path, offset, limit }) {
       const sandbox = yield* Sandbox;
-      const all = (yield* sandbox.readTextFile(path)).split("\n");
-      const first = Math.max(1, offset ?? 1);
-      return {
-        content: tail(
-          all
-            .slice(first - 1, first - 1 + (limit ?? 2000))
-            .map((line, index) => `${first + index}\t${line}`)
-            .join("\n"),
-        ),
-        lines: all.length,
-      };
+      const text = yield* sandbox.readTextFile(path);
+      return numberedPage(text, Math.max(1, offset ?? 1), limit ?? 2000);
     }),
   ),
 );
