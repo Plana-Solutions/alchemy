@@ -262,6 +262,49 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       ),
     );
   });
+  test.effect("rechecks one empty page per gap without reopening the live stream", () => {
+    const messages = Array.from({ length: 4 }, (_, i) =>
+      logged(141 + i, "assistant.message", { text: String(i) }),
+    );
+    const pages = [running, [], messages.slice(0, 2), [], messages.slice(2)];
+    const reads: number[] = [];
+    const live: number[] = [];
+    return Effect.gen(function* () {
+      const session = (yield* Notes).get("one");
+      const subscription = yield* session.events({ after: 1 }).pipe(
+        Stream.takeUntil((event) => event.type === "status" && event.status === "idle"),
+        Stream.runCollect,
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("10 seconds");
+      const events = yield* Fiber.join(subscription);
+      expect(events.filter((event) => event.type === "item")).toMatchObject(
+        messages.map((_, i) => ({ seq: i + 2, item: { text: String(i) } })),
+      );
+      expect(reads).toEqual([0, 140, 140, 142, 142]);
+      expect(live).toEqual([140]);
+    }).pipe(
+      Effect.provide(
+        client(async (request) => {
+          const params = new URL(request.url).searchParams;
+          const after = Number(params.get("after"));
+          if (params.has("live")) {
+            live.push(after);
+            const frames = [messages[1], messages[3], logged(145, "run.completed")];
+            return sse(frames.map((frame) => "data: " + JSON.stringify(frame) + "\n\n").join(""));
+          }
+          reads.push(after);
+          const events = pages.shift() ?? [];
+          return Response.json({
+            events,
+            has_more: false,
+            next_cursor: events.at(-1)?.seq ?? after,
+          });
+        }),
+      ),
+      Effect.provide(TestClock.layer()),
+    );
+  });
   test.effect("keeps a sparse frame pending across short and stalled catch-up pages", () => {
     const first = logged(160, "assistant.message", { text: "first" });
     const missed = logged(179, "assistant.message", { text: "missed" });
@@ -318,9 +361,11 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
         Effect.flip,
         Effect.forkChild,
       );
+      yield* TestClock.adjust(1);
+      expect(reads).toEqual([140, 140]);
       yield* TestClock.adjust("60 seconds");
       expect((yield* Fiber.join(result)).message).toBe("Nanocode log cursor did not advance");
-      expect(reads).toEqual(Array(9).fill(140));
+      expect(reads).toEqual(Array(10).fill(140));
     }).pipe(
       Effect.provide(
         client(async (request) => {

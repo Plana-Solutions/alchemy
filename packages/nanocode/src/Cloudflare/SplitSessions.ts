@@ -316,7 +316,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           Stream.concat(Stream.fail(new HarnessError({ message: "Nanocode event stream ended" }))),
         );
 
-      const replay = (key: string, log: SplitLog, through = 0) =>
+      const replay = (key: string, log: SplitLog, through = 0, retryEmpty = false) =>
         Stream.paginate(log.cursor, (after) =>
           Effect.gen(function* () {
             const page = yield* remote(Remote.listEvents({ session: nameOf(key), after })).pipe(
@@ -325,6 +325,12 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
             const updates = page.events.flatMap((event) => log.accept(event));
             if (log.cursor >= through && (!page.has_more || Contracts.isChildSeq(page.next_cursor)))
               return [updates, Option.none<number>()] as const;
+            // A new frame may briefly lead the log. Recheck an empty tail once
+            // on this stream before falling back to reconnect and backoff.
+            if (retryEmpty && !page.has_more && !page.events.length && page.next_cursor === after) {
+              retryEmpty = false;
+              return [updates, Option.some(after)] as const;
+            }
             if (log.cursor <= after)
               return yield* new HarnessError({ message: "Nanocode log cursor did not advance" });
             return [updates, Option.some(log.cursor)] as const;
@@ -596,9 +602,10 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
               let gap: Contracts.LoggedEvent | undefined;
               const catchUp = (event = gap) => {
                 if (!event) return replay(key, log);
+                const newGap = !gap;
                 gap = event;
                 return Stream.concat(
-                  replay(key, log, event.seq - 1),
+                  replay(key, log, event.seq - 1, newGap),
                   Stream.suspend(() => {
                     gap = undefined;
                     return Stream.fromArray(log.accept(event));
