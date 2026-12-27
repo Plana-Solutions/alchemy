@@ -9,6 +9,16 @@ const compile = async () =>
     await readFile(new URL(import.meta.resolve("nanocode-ts/nanocode_wasm.wasm"))),
   );
 
+let compiled: Promise<WebAssembly.Module> | undefined;
+const loadModule = () => {
+  // Reusing the compiled module on Bun changes the GateLog key on reopen.
+  if (process.versions.bun) return compile();
+  return (compiled ??= compile().catch((error) => {
+    compiled = undefined;
+    throw error;
+  }));
+};
+
 /**
  * Keep sessions in a SQLite file owned by one Node process. Pass `:memory:` for tests.
  *
@@ -24,7 +34,7 @@ export const SqliteStorage = (path: string) =>
   Layer.effect(
     Storage,
     Effect.gen(function* () {
-      const module = yield* Effect.tryPromise({ try: compile, catch: failure });
+      const module = yield* Effect.tryPromise({ try: loadModule, catch: failure });
       const sql = yield* Effect.acquireRelease(
         Effect.try({ try: () => Sql.open(path), catch: failure }),
         (db) => Effect.sync(() => db.close()),
