@@ -355,6 +355,64 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
     { timeout: 10000 },
   );
   test.effect(
+    "the newest history page reads saved rows only when it needs them",
+    () =>
+      Effect.gen(function* () {
+        const storage = yield* Storage;
+        const host = Effect.isEffect(storage.sql) ? yield* storage.sql : storage.sql;
+        const reading = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        let calls = 0;
+        let reads = 0;
+        const wait = Effect.gen(function* () {
+          if (++calls === 2) {
+            yield* Deferred.succeed(reading, undefined);
+            yield* Deferred.await(resume);
+          }
+        });
+        const live = Layer.mergeAll(
+          HarnessLive,
+          AI.DefaultModel(Canned),
+          RuntimeContext.phantom,
+        ).pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              cannedLive(wait),
+              Layer.succeed(Storage, {
+                ...storage,
+                sql: {
+                  ...host,
+                  transaction: (kind, op, ...args) => {
+                    if (op === "history") reads++;
+                    return host.transaction(kind, op, ...args);
+                  },
+                },
+              }),
+            ),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const session = (yield* Notes).get("latest");
+          yield* session.prompt("previous");
+          yield* session.send("first-marker", { requestId: "active" });
+          yield* Deferred.await(reading);
+          yield* session.steer("correction");
+          yield* session.steer("second-marker");
+          const page = yield* session.history({ order: "desc", take: 2 });
+          expect(page.items.map(({ seq }) => seq)).toEqual([5, 4]);
+          expect(page.next).toBe(4);
+          expect(reads).toBe(0);
+          const crossing = yield* session.history({ order: "desc", take: 4 });
+          expect(crossing.items.map(({ seq }) => seq)).toEqual([5, 4, 3, 2]);
+          expect(crossing.next).toBe(2);
+          expect(reads).toBe(1);
+          yield* Deferred.succeed(resume, undefined);
+          yield* session.prompt("first-marker", { requestId: "active" });
+        }).pipe(Effect.ensuring(Deferred.succeed(resume, undefined)), Effect.provide(live));
+      }).pipe(Effect.provide(SqliteStorage(":memory:"))),
+    { timeout: 10000 },
+  );
+  test.effect(
     "a steer is stored once when the active turn consumes it",
     () =>
       Effect.gen(function* () {

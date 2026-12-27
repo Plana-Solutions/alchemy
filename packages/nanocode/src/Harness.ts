@@ -988,6 +988,24 @@ function makeEngine(
         const runtime = yield* resume;
         const entry = current;
         if (!entry) return [];
+        // The live transcript follows every saved row. For the newest page, read
+        // only the missing suffix from storage, including the cursor lookahead.
+        if (
+          desc &&
+          after === undefined &&
+          runtime &&
+          entry.active &&
+          entry.size > 0 &&
+          Number.isSafeInteger(limit) &&
+          limit > 1
+        ) {
+          const newest = (yield* transcript(runtime, name, entry.active, entry.size)).reverse();
+          if (newest.length >= limit) return newest.slice(0, limit);
+          const older = yield* attempt(() =>
+            tables(entry.id).history.page(undefined, limit - newest.length, true),
+          );
+          return newest.concat(older);
+        }
         const saved = entry.size
           ? yield* attempt(() => tables(entry.id).history.page(after, limit, desc))
           : [];
