@@ -91,41 +91,41 @@ export const makeReports = Effect.gen(function* () {
   );
 
   const warn = (error: unknown) => Effect.logWarning("Couldn't save a report", error);
-  const readAnswer = (thread: T3Code.ServerThread) =>
+  const readAnswer = (thread: T3Code.ServerThread, index = 0) =>
     Effect.gen(function* () {
       // Also an answer from while the program restarted, but none twice.
       const known = (yield* SubscriptionRef.get(reports))[thread.id];
       if (!thread.finishedAt || thread.finishedAt <= (known?.at ?? "")) return;
       const answer = (yield* t3.messages(thread.id)).findLast(({ role }) => role === "assistant");
       const text = thread.error ?? answer?.text;
-      if (text) return { threadId: thread.id, text, at: thread.finishedAt };
+      if (text) return { threadId: thread.id, text, at: thread.finishedAt, index };
     }).pipe(Effect.catch(warn));
 
+  const saveAnswer = (answer: Update) => save([answer], "answer").pipe(Effect.catch(warn));
   const saveAnswers = (answers: readonly Update[]) =>
-    save(answers, "answer").pipe(
-      Effect.catch((error) =>
-        answers.length === 1
-          ? warn(error)
-          : // Isolate a failed write so one bad report can't discard the rest.
-            Effect.forEach(answers, (answer) => save([answer], "answer").pipe(Effect.catch(warn)), {
-              discard: true,
-            }),
-      ),
-    );
+    answers.length === 1
+      ? saveAnswer(answers[0])
+      : save(answers, "answer").pipe(
+          // Retry a transient failure as a batch before isolating individual reports.
+          Effect.retry({ times: 1 }),
+          Effect.catch(() => Effect.forEach(answers, saveAnswer, { discard: true })),
+        );
 
   const catchUp = Effect.fnUntraced(function* (threads: T3Code.ServerThread[]) {
     if (threads.length === 1) {
       const answer = yield* readAnswer(threads[0]);
-      if (answer) yield* saveAnswers([answer]);
+      if (answer) yield* saveAnswer(answer);
       return;
     }
     yield* Stream.fromArray(threads).pipe(
-      Stream.mapEffect(readAnswer, { concurrency: 8, unordered: true }),
-      Stream.filter((answer): answer is Update => !!answer),
-      // Drain only answers already available. Never wait for a full batch or
-      // hold the file lock while reading a slow chat.
-      Stream.buffer({ capacity: 32 }),
-      Stream.runForEachArray(saveAnswers),
+      Stream.mapEffect(readAnswer, { concurrency: 4, unordered: true }),
+      Stream.filter((answer): answer is Update & { index: number } => !!answer),
+      // Restore input order among ready answers without waiting for a slow chat.
+      // Limit how many reports a failed write can send through individual retries.
+      Stream.buffer({ capacity: 16 }),
+      Stream.runForEachArray((answers) =>
+        saveAnswers(answers.toSorted((a, b) => a.index - b.index)),
+      ),
     );
   });
 
