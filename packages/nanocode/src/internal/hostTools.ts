@@ -149,8 +149,8 @@ const parameterShape = (root: AST): string | undefined => {
   return visit(root) ? JSON.stringify(parts) : undefined;
 };
 
-// A string keeps the cache independent of every host's mutable parameter graph.
-const parameterSchemas = new WeakMap<Schema.Top, { shape: string; json: string }>();
+// null marks a successful first use. Only repeated bindings need a snapshot.
+const parameterSchemas = new WeakMap<Schema.Top, { shape: string; json: string } | null>();
 
 const hostParameters = (spec: ToolSpec): Contracts.HostTool["parameters"] => {
   const schema: Schema.Top | undefined = Object.getOwnPropertyDescriptor(spec, "parameters")?.value;
@@ -158,10 +158,18 @@ const hostParameters = (spec: ToolSpec): Contracts.HostTool["parameters"] => {
   if (!schema || ast?._tag !== "Objects" || ast.propertySignatures.length === 0) {
     return { ...parametersJsonSchema(spec) };
   }
-  const shape = parameterShape(ast);
-  if (shape === undefined) return { ...parametersJsonSchema(spec) };
   const cached = parameterSchemas.get(schema);
-  if (cached?.shape === shape) return JSON.parse(cached.json);
+  if (cached === undefined) {
+    const parameters = { ...parametersJsonSchema(spec) };
+    parameterSchemas.set(schema, null);
+    return parameters;
+  }
+  const shape = parameterShape(ast);
+  if (shape === undefined || (cached && cached.shape !== shape)) {
+    parameterSchemas.delete(schema);
+    return { ...parametersJsonSchema(spec) };
+  }
+  if (cached) return JSON.parse(cached.json);
   const parameters = { ...parametersJsonSchema(spec) };
   parameterSchemas.set(schema, { shape, json: JSON.stringify(parameters) });
   return parameters;
