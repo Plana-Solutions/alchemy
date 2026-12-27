@@ -211,19 +211,21 @@ export async function routed<B extends keyof Operations>(
   for (const name of ["authorization", "x-api-key", "api-key", "content-length", "host"])
     headers.delete(name);
   const body = await normalized(wire, backend, headers, request);
+  const undici = typeof process !== "undefined" && !!process.versions?.undici;
   return {
     // `destination` admitted only these paths.
     path: request.url.pathname.slice("/v1/".length) as Operations[B],
     headers: Object.fromEntries(headers),
-    // SDK byte views and Worker request buffers already contain the wire bytes.
+    // Undici makes several intermediate copies when reading bytes via Response.
     // Take one private copy, including for a Buffer slice with a nonzero offset.
     body:
+      undici &&
       body instanceof Uint8Array &&
       ArrayBuffer.isView(body) &&
       body.buffer instanceof ArrayBuffer &&
       body.byteLength > 0
         ? new Uint8Array(body)
-        : body instanceof ArrayBuffer && body.byteLength > 0
+        : undici && body instanceof ArrayBuffer && body.byteLength > 0
           ? new Uint8Array(body).slice()
           : new Uint8Array(await new Response(body).arrayBuffer()),
   };
