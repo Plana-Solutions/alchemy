@@ -67,33 +67,55 @@ export const nanocodeOutput = (spec: ToolSpec, result: ToolResult): unknown => {
   return "structured" in result ? result.structured : result.text;
 };
 
-// Custom checks can supply a dynamic toJsonSchema callback. Only reuse plain
-// data schemas, including the built-in integer check, with static metadata.
-const hasStaticParameters = (root: AST): boolean => {
+// Recheck the JSON-relevant parts on every binding. Field names and literal
+// values occupy their own slots, and child counts delimit objects and unions.
+// Fall back to Effect for custom checks, accessors and richer annotations.
+const parameterShape = (root: AST): string | undefined => {
+  const parts: Array<string | number> = [];
   const seen = new Set<AST>();
   const visit = (ast: AST): boolean => {
-    if (seen.has(ast)) return true;
-    seen.add(ast);
-    if (ast.encoding || (ast.checks && ast.checks !== Schema.Int.ast.checks)) return false;
-    if (ast.context?.annotations) return false;
-    if (
-      ast.annotations &&
-      Object.keys(ast.annotations).some(
-        (key) => key !== "description" && key !== "title" && key !== "identifier",
-      )
-    ) {
-      return false;
+    if (ast.encoding || ast.context?.annotations) return false;
+    if (ast.checks && ast.checks !== Schema.Int.ast.checks) return false;
+    const annotations = Object.getOwnPropertyDescriptor(ast, "annotations");
+    if (!annotations || !("value" in annotations)) return false;
+    if (annotations.value) {
+      const description = Object.getOwnPropertyDescriptor(annotations.value, "description")?.value;
+      if (typeof description !== "string" || Reflect.ownKeys(annotations.value).length !== 1) {
+        return false;
+      }
+      parts.push("description", description);
+    }
+    if (ast.context?.isOptional) parts.push("optional");
+    if (ast.checks) parts.push("integer");
+    parts.push(ast._tag);
+    // Avoid expanding shared subtrees repeatedly.
+    if (ast._tag === "Objects" || ast._tag === "Arrays" || ast._tag === "Union") {
+      if (seen.has(ast)) return false;
+      seen.add(ast);
     }
     switch (ast._tag) {
       case "Objects":
-        return (
-          ast.indexSignatures.length === 0 && ast.propertySignatures.every((p) => visit(p.type))
-        );
+        if (ast.indexSignatures.length) return false;
+        parts.push(ast.propertySignatures.length);
+        return ast.propertySignatures.every((field) => {
+          const name = Object.getOwnPropertyDescriptor(field, "name")?.value;
+          const type = Object.getOwnPropertyDescriptor(field, "type")?.value;
+          if (typeof name !== "string" || !type) return false;
+          parts.push(name);
+          return visit(type);
+        });
       case "Arrays":
-        return ast.elements.every(visit) && ast.rest.every(visit);
+        return ast.elements.length === 0 && ast.rest.length === 1 && visit(ast.rest[0]);
       case "Union":
-        return ast.types.every(visit);
-      case "Literal":
+        parts.push(ast.types.length);
+        return !ast.options && ast.types.every(visit);
+      case "Literal": {
+        // Only string literals, since JSON loses the sign of negative zero.
+        const literal = Object.getOwnPropertyDescriptor(ast, "literal")?.value;
+        if (typeof literal !== "string") return false;
+        parts.push(literal);
+        return true;
+      }
       case "String":
       case "Number":
       case "Boolean":
@@ -104,32 +126,24 @@ const hasStaticParameters = (root: AST): boolean => {
         return false;
     }
   };
-  return visit(root);
+  return visit(root) ? JSON.stringify(parts) : undefined;
 };
 
-// A first use records only the schema identity. Keep a private template once
-// it recurs, and give every host its own mutable graph, including nested fields.
-const parameterSchemas = new WeakMap<Schema.Top, Contracts.HostTool["parameters"] | null>();
+// A string keeps the cache independent of every host's mutable parameter graph.
+const parameterSchemas = new WeakMap<Schema.Top, { shape: string; json: string }>();
 
 const hostParameters = (spec: ToolSpec): Contracts.HostTool["parameters"] => {
-  // Empty structs are already cheap. Accessors can vary between reads.
-  if (!Object.getOwnPropertyDescriptor(spec, "parameters")?.value) {
+  const schema: Schema.Top | undefined = Object.getOwnPropertyDescriptor(spec, "parameters")?.value;
+  const ast: AST | undefined = schema && Object.getOwnPropertyDescriptor(schema, "ast")?.value;
+  if (!schema || ast?._tag !== "Objects" || ast.propertySignatures.length === 0) {
     return { ...parametersJsonSchema(spec) };
   }
-  const schema = spec.parameters;
-  const ast: AST | undefined = Object.getOwnPropertyDescriptor(schema, "ast")?.value;
-  if (ast?._tag !== "Objects" || ast.propertySignatures.length === 0) {
-    return { ...parametersJsonSchema(spec) };
-  }
+  const shape = parameterShape(ast);
+  if (shape === undefined) return { ...parametersJsonSchema(spec) };
   const cached = parameterSchemas.get(schema);
-  if (cached) return structuredClone(cached);
+  if (cached?.shape === shape) return JSON.parse(cached.json);
   const parameters = { ...parametersJsonSchema(spec) };
-  if (cached === null) {
-    const copy = structuredClone(parameters);
-    parameterSchemas.set(schema, parameters);
-    return copy;
-  }
-  if (hasStaticParameters(ast)) parameterSchemas.set(schema, null);
+  parameterSchemas.set(schema, { shape, json: JSON.stringify(parameters) });
   return parameters;
 };
 

@@ -58,4 +58,52 @@ describe("Nanocode host tool descriptions", { tags: ["unit", "provider:nanocode"
     minimum = 0;
     expect(read).toThrow("Missing minimum");
   });
+
+  test("a warm schema reflects changes to field metadata and the parameter AST", () => {
+    const query = Schema.String.annotate({ description: "First" });
+    const parameters = Schema.Struct({ query });
+    const spec = { description: "Search", parameters, success: Schema.String };
+    const check = () => {
+      expect(describeTool("search", spec).parameters).toEqual(parametersJsonSchema(spec));
+    };
+    check();
+    check();
+    Object.assign(query.ast.annotations!, { description: "Second" });
+    check();
+    let description = "Third";
+    Object.defineProperty(query.ast.annotations!, "description", { get: () => description });
+    check();
+    description = "Fourth";
+    check();
+    Object.assign(parameters, { ast: Schema.Struct({ limit: Schema.Int }).ast });
+    check();
+  });
+
+  test("accessors select the current schema even if a previous selection was cached", () => {
+    const text = Schema.Struct({ query: Schema.String });
+    const limit = Schema.Struct({ limit: Schema.Int });
+    const parameters = Schema.Struct({ query: Schema.String });
+    const spec = { description: "Search", parameters, success: Schema.String };
+    describeTool("search", spec);
+    describeTool("search", spec);
+    let current: Schema.Top = text;
+    Object.defineProperty(parameters, "ast", { get: () => current.ast });
+    for (current of [limit, text]) {
+      expect(describeTool("search", spec).parameters).toEqual(parametersJsonSchema(spec));
+    }
+    Object.defineProperty(spec, "parameters", { get: () => current });
+    for (current of [limit, text]) {
+      expect(describeTool("search", spec).parameters).toEqual(parametersJsonSchema(spec));
+    }
+  });
+
+  test("a negative zero literal survives repeated bindings", () => {
+    const parameters = Schema.Struct({ value: Schema.Literal(-0) });
+    const spec = { description: "Sign", parameters, success: Schema.String };
+    for (let i = 0; i < 4; i++) {
+      const { properties } = describeTool("sign", spec).parameters;
+      const { value } = properties as { value: { enum: number[] } };
+      expect(Object.is(value.enum[0], -0)).toBe(true);
+    }
+  });
 });
