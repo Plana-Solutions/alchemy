@@ -75,14 +75,15 @@ export const effectModel = (
   as: Stored | undefined,
   name: string,
   convert?: ConvertPdf,
+  parsedBody?: unknown,
 ): Effect.Effect<Response, never, RuntimeContext> =>
   Effect.gen(function* () {
     const path = new URL(request.url).pathname;
     if (path === "/warm") return new Response(null, { status: 204 });
     if (path !== "/model" || request.method !== "POST") return invalid(404, "not_found");
-    const body = yield* Effect.tryPromise(() => request.json()).pipe(
-      Effect.orElseSucceed(() => undefined),
-    );
+    const body =
+      parsedBody ??
+      (yield* Effect.tryPromise(() => request.json()).pipe(Effect.orElseSucceed(() => undefined)));
     if (!isMessages(body, name)) return invalid(400, "invalid model request");
     return yield* messagesStream(model, as, body, request.signal, convert);
   });
