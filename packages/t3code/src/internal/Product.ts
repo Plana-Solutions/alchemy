@@ -261,3 +261,61 @@ export const writeFiles = Effect.fn(function* (
       : fs.writeFile(target, content);
   }
 });
+
+/** Only for a fresh build context that won't be visible until the rename. */
+export const stageFiles = Effect.fn(function* (directory: string, files: Files) {
+  // Keep the sequential writer for paths with possible aliases, including
+  // dot segments, alternate separators and Unicode normalization.
+  for (const file of files.keys()) {
+    if (file.split("/").some((part) => !/^[\w.-]+$/.test(part) || part.endsWith("."))) {
+      return yield* writeFiles(directory, files);
+    }
+  }
+
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const created = new Set<string>();
+  const batch = new Map<string, ReturnType<typeof fs.writeFile>>();
+  let textLength = 0;
+  const flush = Effect.fnUntraced(function* () {
+    // Let every started write settle, then report the first failure in input order.
+    const exits = yield* Effect.forEach(batch.values(), (write) => Effect.exit(write), {
+      concurrency: batch.size,
+    });
+    for (const exit of exits) yield* exit;
+    batch.clear();
+    textLength = 0;
+  });
+
+  let parent: string | undefined;
+  for (const [file, content] of files) {
+    const target = path.join(directory, file);
+    const dir = path.dirname(target);
+    const key = file.toLowerCase();
+    const length = typeof content === "string" ? content.length : 0;
+    // Only overlap distinct siblings, even on a case-insensitive filesystem.
+    // Limit simultaneous UTF-8 encodings. Larger strings get a batch of their own.
+    if (
+      batch.size &&
+      (batch.size === 12 ||
+        dir !== parent ||
+        batch.has(key) ||
+        textLength + length > 2 * 1024 * 1024)
+    ) {
+      yield* flush();
+    }
+    if (!created.has(dir)) {
+      yield* fs.makeDirectory(dir, { recursive: true });
+      created.add(dir);
+    }
+    parent = dir;
+    textLength += length;
+    batch.set(
+      key,
+      typeof content === "string"
+        ? fs.writeFileString(target, content)
+        : fs.writeFile(target, content),
+    );
+  }
+  if (batch.size) yield* flush();
+});

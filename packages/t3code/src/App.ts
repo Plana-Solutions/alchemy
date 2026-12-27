@@ -22,7 +22,7 @@ import {
   buildFiles,
   environmentOf,
   resolveProduct,
-  writeFiles,
+  stageFiles,
 } from "./internal/Product.ts";
 import type { Version } from "./internal/Releases.ts";
 import type { Providers } from "./Providers.ts";
@@ -339,7 +339,7 @@ export const LiveAppProvider = () =>
             // Renamed into place, so an interrupted deploy leaves no half a context behind.
             const next = `${directory}.next`;
             yield* fs.remove(next, { recursive: true, force: true });
-            yield* writeFiles(next, files);
+            yield* stageFiles(next, files);
             yield* fs.rename(next, directory);
           }
           // Older contexts, but not the bundles or the development data.
