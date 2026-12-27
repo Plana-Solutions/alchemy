@@ -175,6 +175,8 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
     () =>
       Effect.gen(function* () {
         const storage = yield* Storage;
+        const host = Effect.isEffect(storage.sql) ? yield* storage.sql : storage.sql;
+        const historyRows: number[] = [];
         const metrics: SessionMetric[] = [];
         let opens = 0;
         const live = Layer.mergeAll(
@@ -193,6 +195,14 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
               cannedLive(Effect.void),
               Layer.succeed(Storage, {
                 ...storage,
+                sql: {
+                  ...host,
+                  transaction: async (kind, op, ...args) => {
+                    const rows = await host.transaction(kind, op, ...args);
+                    if (op === "history") historyRows.push(rows[0]!.length);
+                    return rows;
+                  },
+                },
                 module: () => {
                   opens++;
                   return storage.module();
@@ -219,11 +229,13 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         yield* Effect.gen(function* () {
           const session = (yield* Notes).get("metered");
           expect((yield* session.status).status).toBe("idle");
-          expect(
-            (yield* session.history({ after: 4, take: 2, order: "desc" })).items.map(
-              (item) => item.seq,
-            ),
-          ).toEqual([3, 2]);
+          const page = yield* session.history({ after: 4, take: 2, order: "desc" });
+          expect(page.items.map((item) => item.seq)).toEqual([3, 2]);
+          expect(page.next).toBe(2);
+          const last = yield* session.history({ after: page.next, take: 1, order: "desc" });
+          expect(last.items.map((item) => item.seq)).toEqual([1]);
+          expect(last.next).toBeUndefined();
+          expect(historyRows).toEqual([2, 1]);
           expect((yield* session.history({ after: 2, take: 1 })).next).toBe(3);
           expect(opens).toBe(1);
         }).pipe(Effect.provide(live));
