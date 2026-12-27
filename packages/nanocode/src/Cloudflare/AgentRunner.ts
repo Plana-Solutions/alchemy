@@ -284,7 +284,6 @@ export class SessionRunner extends WorkerEntrypoint<Env> {
 }
 export default {
   async fetch(request: Request, bindings: Env, ctx: Parameters<Runner["fetch"]>[2]) {
-    const runner = await runnerFor(bindings);
     const path = new URL(request.url).pathname;
     const state =
       (request.method === "POST" || request.method === "GET") &&
@@ -295,6 +294,7 @@ export default {
       /^\/sessions\/[^/]+$/.test(path);
     const readModel = state && request.method === "GET";
     if (!state && !deleteSession) {
+      const runner = await runnerFor(bindings);
       try {
         if (!bindings.AUTH) return await runner.fetch(request, bindings, ctx);
         // The SDK validates hand tokens in the session without calling authenticate.
@@ -328,6 +328,7 @@ export default {
       if (readModel && url.searchParams.has("exists"))
         return Response.json({ exists: !!(await stub.alchemySessionId()) });
       if (readModel && url.searchParams.has("history")) {
+        const runner = await runnerFor(bindings);
         const take = Number(url.searchParams.get("take") ?? 50);
         const after = url.searchParams.has("after")
           ? Number(url.searchParams.get("after"))
@@ -377,11 +378,14 @@ export default {
         !settings.models.includes(action.model)
       )
         return new Response(null, { status: 422 });
+      // Metadata reads need only the session object. Writes still require a valid declaration.
+      if (action.op !== "model" && action.op !== "get") await runnerFor(bindings);
       const result = await stub.alchemyState(action);
       return Response.json({ result });
     }
     if (settings.process && !name.startsWith(settings.process.name + "/"))
       return new Response(null, { status: 403 });
+    const runner = await runnerFor(bindings);
     if (settings.process?.externalSandbox) {
       const session_id = await sessionObject(
         bindings.SESSIONS,
