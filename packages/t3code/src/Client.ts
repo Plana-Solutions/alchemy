@@ -158,6 +158,18 @@ export class Client extends Context.Service<
   }
 >()("T3Code.Client") {}
 
+interface ShellState {
+  readonly threads: Map<string, ShellThread>;
+  /** Absent until the first full projection on this connection. */
+  readonly hiddenParents?: ReadonlySet<string>;
+}
+
+interface Projection {
+  /** Undefined replaces the whole list. A single id with no threads removes it. */
+  readonly changedId: string | undefined;
+  readonly threads: ReadonlyArray<ServerThread>;
+}
+
 /** Whether T3 lists the chat itself, not only inside the one it belongs to. */
 const isListed = ({ archivedAt, deletedAt, lineage }: ShellThread) =>
   !archivedAt &&
@@ -275,18 +287,6 @@ const toError = (cause: { readonly message: string }) =>
 
 const noChat = (threadId: string) =>
   ClientError.make({ message: `No chat has the id ${threadId}` });
-
-interface ShellState {
-  readonly threads: Map<string, ShellThread>;
-  /** Absent until the first full projection on this connection. */
-  readonly hiddenParents?: ReadonlySet<string>;
-}
-
-interface Projection {
-  /** Undefined replaces the whole list. A single id with no threads removes it. */
-  readonly changedId: string | undefined;
-  readonly threads: ReadonlyArray<ServerThread>;
-}
 
 /** Connects to the T3 Code the launcher started this program beside. */
 export const ClientLive = Layer.effect(

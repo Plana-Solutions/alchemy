@@ -1006,25 +1006,30 @@ describe("T3Code.Client", { tags: ["local", "provider:t3code"] }, () => {
   test(
     "canceling one subscription leaves the other subscriber's chat state intact",
     Effect.gen(function* () {
-      const approval = yield* Deferred.make<Schema.Json>();
-      let title = "first";
+      const stopped = yield* Deferred.make<Schema.Json>();
+      const parent = chat("a", { title: "first" });
+      const child = chat("child", { pendingRuntimeRequest: { kind: "user_input" } }, inside("a"));
+      let threads = [parent, child];
       const client = yield* subscribing(
         Stream.suspend(() => {
-          const snapshot = { projects: [], threads: [chat("a", { title })] };
+          const snapshot = { projects: [], threads };
           return Stream.make({ kind: "snapshot", snapshot }).pipe(
-            Stream.concat(Stream.fromEffect(Deferred.await(approval))),
+            Stream.concat(Stream.fromEffect(Deferred.await(stopped))),
           );
         }),
       );
       const pull = yield* Stream.toPull(client.threadChanges);
       const [first] = yield* pull;
-      title = "second";
+      expect(first.thread).toMatchObject({ title: "first", status: "working" });
+
+      // Cancel partway through a snapshot without the first subscriber's hidden child.
+      threads = [chat("a", { title: "second" }), chat("unread")];
       const [second] = yield* client.threadChanges.pipe(Stream.take(1), Stream.runCollect);
       expect(second.thread.title).toBe("second");
       expect(second.previous).toBeUndefined();
 
-      const child = chat("child", { pendingRuntimeRequest: { kind: "command" } }, inside("a"));
-      yield* Deferred.succeed(approval, update(child));
+      // The parent stops answering its child, so the question now needs a person.
+      yield* Deferred.succeed(stopped, update({ ...parent, activeRunId: null }));
       const [changed] = yield* pull;
       expect(changed.previous).toEqual(first.thread);
       expect(changed.thread).toMatchObject({ title: "first", status: "needs-input" });
