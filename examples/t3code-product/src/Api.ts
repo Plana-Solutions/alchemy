@@ -28,6 +28,12 @@ export const Reports = Schema.Record(
 );
 export type Reports = typeof Reports.Type;
 
+// A snapshot is always a record. A delta is a pair of changed reports and removed chat ids.
+const ReportDelta = Schema.Tuple([Reports, Schema.Array(Schema.String)]);
+export type ReportDelta = typeof ReportDelta.Type;
+export const isReportDelta = (event: Reports | ReportDelta): event is ReportDelta =>
+  Array.isArray(event);
+
 export class TaskRefused extends Schema.TaggedError<TaskRefused>()(
   "TaskRefused",
   { message: Schema.String },
@@ -51,7 +57,11 @@ export const Api = HttpApi.make("Foreman").add(
       error: ReadOnly,
     }),
     HttpApiEndpoint.get("reports", "/reports", {
-      success: HttpApiSchema.StreamSse({ data: Reports, keepAlive: "20 seconds" }),
+      query: { deltas: Schema.optionalKey(Schema.Literal("1")) },
+      success: HttpApiSchema.StreamSse({
+        data: Schema.Union([Reports, ReportDelta]),
+        keepAlive: "20 seconds",
+      }),
     }),
     HttpApiEndpoint.post("startTask", "/tasks", {
       payload: Schema.Struct({ projectId: Schema.String, task: Schema.String }),

@@ -6,7 +6,14 @@ import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { Api, defaults, type Preferences, type PreferencesChange, type Reports } from "./Api.ts";
+import {
+  Api,
+  defaults,
+  isReportDelta,
+  type Preferences,
+  type PreferencesChange,
+  type Reports,
+} from "./Api.ts";
 
 const make = Effect.gen(function* () {
   const t3 = yield* UI.Client;
@@ -20,14 +27,23 @@ const make = Effect.gen(function* () {
   );
   const reports = yield* SubscriptionRef.make<Reports>({});
   // Opened again when the program restarts or the connection drops.
-  yield* api
-    .reports()
-    .pipe(
-      Effect.flatMap(Stream.runForEach((latest) => SubscriptionRef.set(reports, latest))),
-      Effect.ignore,
-      Effect.repeat(Schedule.spaced("2 seconds")),
-      Effect.forkScoped,
-    );
+  yield* api.reports({ query: { deltas: "1" } }).pipe(
+    Effect.flatMap(
+      Stream.runForEach((event) => {
+        // Each connection starts with a snapshot. Older servers send one every time.
+        if (!isReportDelta(event)) return SubscriptionRef.set(reports, event);
+        const [changed, removed] = event;
+        return SubscriptionRef.update(reports, (current) => {
+          const next = { ...current, ...changed };
+          for (const id of removed) delete next[id];
+          return next;
+        });
+      }),
+    ),
+    Effect.ignore,
+    Effect.repeat(Schedule.spaced("2 seconds")),
+    Effect.forkScoped,
+  );
   return {
     /** What each agent last said about its work, as it says it. */
     reports: SubscriptionRef.changes(reports) as Stream.Stream<Reports>,

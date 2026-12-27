@@ -6,14 +6,42 @@ import * as Etag from "effect/http/Etag";
 import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { Api, defaults, Preferences, ReadOnly, TaskRefused } from "./Api.ts";
+import * as Stream from "effect/Stream";
+import {
+  Api,
+  defaults,
+  Preferences,
+  ReadOnly,
+  type ReportDelta,
+  type Reports,
+  TaskRefused,
+} from "./Api.ts";
 import { makeReports } from "./Reports.ts";
 import { writeWhole } from "./writeWhole.ts";
 
 const PreferencesFile = Schema.fromJsonString(Preferences);
+
+const reportUpdate = (previous: Reports, current: Reports): Reports | ReportDelta => {
+  const changed: Record<string, Reports[string]> = Object.create(null);
+  let hasUnchanged = false;
+  for (const id of Object.keys(current)) {
+    const before = previous[id];
+    const after = current[id];
+    if (before === after || (before && before.at === after.at && before.text === after.text)) {
+      hasUnchanged = true;
+    } else {
+      changed[id] = after;
+    }
+  }
+  // When nothing carries over, a snapshot also clears any removals for free.
+  if (!hasUnchanged) return current;
+  const removed = Object.keys(previous).filter((id) => !Object.hasOwn(current, id));
+  return [changed, removed];
+};
 
 /** T3 Code can sign in browsers that may only look, and they reach this program too. */
 const mayOperate = Effect.flatMap(T3Code.session, ({ permissions }) =>
@@ -46,6 +74,13 @@ export default class Foreman extends T3Code.App<Foreman>()(
     );
 
     const reports = yield* makeReports;
+    // Each subscriber compares against its own last snapshot, including after a reconnect.
+    const deltas = reports.pipe(
+      Stream.zipWithPrevious,
+      Stream.map(([previous, current]) =>
+        Option.isNone(previous) ? current : reportUpdate(previous.value, current),
+      ),
+    );
     const writing = yield* Semaphore.make(1);
 
     const handlers = HttpApiBuilder.group(Api, "foreman", (handlers) =>
@@ -60,7 +95,7 @@ export default class Foreman extends T3Code.App<Foreman>()(
             Effect.andThen(mayOperate, change),
           ),
         )
-        .handle("reports", () => Effect.succeed(reports))
+        .handle("reports", ({ query }) => Effect.succeed(query.deltas ? deltas : reports))
         .handle("startTask", ({ payload: { projectId, task } }) =>
           Effect.gen(function* () {
             const { instructions } = yield* read;
