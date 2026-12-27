@@ -178,9 +178,13 @@ export class Progress {
           next = { ...tool, status: isError ? "failed" : "completed", output: output.slice(-4096) };
         }
         if (frame.type === "tool_start" || frame.type === "tool_end") timed?.(next);
-        const tools = previous
-          ? live.tools.map((t) => (t === previous ? next : t))
-          : [...live.tools, next];
+        if (!previous) return { ...live, tools: [...live.tools, next] };
+        if (live.tools.length === 1) return { ...live, tools: [next] };
+        // Copy once so earlier live snapshots keep their original tool objects.
+        const tools = live.tools.slice();
+        for (let i = tools.indexOf(previous); i !== -1; i = tools.indexOf(previous, i + 1)) {
+          tools[i] = next;
+        }
         return { ...live, tools };
       }
     }
