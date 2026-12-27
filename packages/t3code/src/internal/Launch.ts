@@ -467,7 +467,8 @@ const serve = Effect.fn(function* (app: string, releases: string) {
       Effect.catch(({ message }) =>
         Effect.andThen(
           Effect.logError(`The server program stopped, so it starts again. ${message}`),
-          Effect.sleep("1 second"),
+          // A rebuild can fix the crash. Consume its signal before starting the new child.
+          Effect.raceFirst(Effect.sleep("1 second"), Queue.take(reload)),
         ),
       ),
       Effect.ensuring(Deferred.succeed(synced, undefined)),
