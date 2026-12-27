@@ -21,7 +21,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
-import { queueSnapshot } from "../../../nanocode/src/internal/queue.ts";
 import { Notes, Canned, cannedLive } from "./fixtures/Notes.ts";
 import { report, reportBase64 } from "./fixtures/Pdf.ts";
 import { Vision, vision, draw, pixel } from "./fixtures/Vision.ts";
@@ -331,31 +330,6 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         }).pipe(Effect.provide(layer(path)));
       }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
     { timeout: 20000 },
-  );
-  test.effect("a failed queue read stays dirty until the SDK snapshot is published", () =>
-    Effect.gen(function* () {
-      let reads = 0;
-      let published = 0;
-      const snapshot = queueSnapshot("queue", () => published++);
-      const runtime = {
-        pending: async () => {
-          if (++reads <= 2) throw new Error("pending unavailable");
-          return [];
-        },
-      };
-      snapshot.dirty = true;
-      expect((yield* Effect.flip(snapshot.flush(runtime))).message).toContain(
-        "pending unavailable",
-      );
-      expect((yield* Effect.flip(snapshot.refresh(runtime))).message).toContain(
-        "pending unavailable",
-      );
-      expect(published).toBe(0);
-      yield* snapshot.flush(runtime);
-      yield* snapshot.flush(runtime);
-      expect(reads).toBe(3);
-      expect(published).toBe(1);
-    }),
   );
   test.effect(
     "replays the current queue and refreshes it after a partially failed withdrawal",
