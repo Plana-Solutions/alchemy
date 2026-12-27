@@ -61,14 +61,40 @@ const escapeHtml = (text: string) =>
 
 /** Puts the product's name where T3 Code's is, except in `officialTexts`. */
 const renamer = (name: string, officialTexts: ReadonlyArray<string> = []) => {
+  const brand = /T3[ -]Code/g;
+  const replace = (match: string) => {
+    if (match === "T3 Code") return name;
+    // German compounds hyphenate the name.
+    return match === "T3-Code" ? name.replaceAll(" ", "-") : match;
+  };
+  if (officialTexts.length === 0) return (text: string) => text.replace(brand, replace);
+
   const escaped = officialTexts.map((text) => text.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"));
-  const pattern = new RegExp([...escaped, "T3 Code", "T3-Code"].join("|"), "g");
-  return (text: string) =>
-    text.replace(pattern, (match) => {
-      if (match === "T3 Code") return name;
-      // German compounds hyphenate the name.
-      return match === "T3-Code" ? name.replaceAll(" ", "-") : match;
-    });
+  const pattern = new RegExp([...escaped, brand.source].join("|"), "g");
+
+  // Skip to the earliest possible start of an official text around each brand.
+  // A brandless alternative could consume part of a brand, so keep the full scan then.
+  let prefix = 0;
+  for (const text of officialTexts) {
+    const index = text.search(brand);
+    if (index < 0) return (text: string) => text.replace(pattern, replace);
+    prefix = Math.max(prefix, index);
+  }
+  return (text: string) => {
+    const parts: Array<string> = [];
+    let end = 0;
+    for (let i = text.indexOf("T3"); i !== -1; i = text.indexOf("T3", i + 2)) {
+      // An earlier official text can cover several brands.
+      if (i < end || (!text.startsWith("T3 Code", i) && !text.startsWith("T3-Code", i))) continue;
+      pattern.lastIndex = Math.max(end, i - prefix);
+      const match = pattern.exec(text)!;
+      parts.push(text.slice(end, match.index), replace(match[0]));
+      end = pattern.lastIndex;
+    }
+    if (end === 0) return text;
+    parts.push(text.slice(end));
+    return parts.join("");
+  };
 };
 
 const indexHtml = (html: string, name: string, ui: boolean, theme: Theme | undefined) => {
