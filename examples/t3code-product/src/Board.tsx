@@ -1,6 +1,6 @@
 import * as UI from "@alchemy.run/t3code/UI";
 import * as Effect from "effect/Effect";
-import { useState } from "react";
+import { memo, useState } from "react";
 import { defaults } from "./Api.ts";
 import { askForUpdate } from "./Chat.tsx";
 import { Desk } from "./Desk.ts";
@@ -23,32 +23,61 @@ const useNavigate = () =>
 /** The board and each project, with how many chats wait for a person. */
 export function BoardNavigation() {
   const { projects, threads, pathname } = UI.useSnapshot();
-  const navigate = useNavigate();
-  const waiting = threads.filter(needsYou);
-  return (
-    <UI.SidebarSection title="Boards">
-      <UI.SidebarItem
-        active={pathname === boardPath()}
-        badge={waiting.length || undefined}
-        onClick={() => navigate.run(boardPath())}
-      >
-        All work
-      </UI.SidebarItem>
-      {projects
-        .filter((project) => !project.archived)
-        .map((project) => (
-          <UI.SidebarItem
-            key={project.key}
-            active={pathname === boardPath(project)}
-            badge={waiting.filter((t) => t.projectKey === project.key).length || undefined}
-            onClick={() => navigate.run(boardPath(project))}
-          >
-            {project.title}
-          </UI.SidebarItem>
-        ))}
-    </UI.SidebarSection>
-  );
+  const waiting = threads.filter(needsYou).map((thread) => thread.projectKey);
+  return <BoardLinks projects={projects} pathname={pathname} waiting={waiting} />;
 }
+
+// Snapshots rebuild the project list even when only a chat's title changed.
+const BoardLinks = memo(
+  function BoardLinks({
+    projects,
+    pathname,
+    waiting,
+  }: {
+    projects: readonly UI.Project[];
+    pathname: string;
+    waiting: readonly string[];
+  }) {
+    const navigate = useNavigate();
+    return (
+      <UI.SidebarSection title="Boards">
+        <UI.SidebarItem
+          active={pathname === boardPath()}
+          badge={waiting.length || undefined}
+          onClick={() => navigate.run(boardPath())}
+        >
+          All work
+        </UI.SidebarItem>
+        {projects
+          .filter((project) => !project.archived)
+          .map((project) => (
+            <UI.SidebarItem
+              key={project.key}
+              active={pathname === boardPath(project)}
+              badge={waiting.filter((key) => key === project.key).length || undefined}
+              onClick={() => navigate.run(boardPath(project))}
+            >
+              {project.title}
+            </UI.SidebarItem>
+          ))}
+      </UI.SidebarSection>
+    );
+  },
+  (a, b) =>
+    a.pathname === b.pathname &&
+    a.projects.length === b.projects.length &&
+    a.waiting.length === b.waiting.length &&
+    a.waiting.every((key, index) => key === b.waiting[index]) &&
+    a.projects.every((project, index) => {
+      const next = b.projects[index]!;
+      return (
+        project.key === next.key &&
+        project.projectId === next.projectId &&
+        project.title === next.title &&
+        project.archived === next.archived
+      );
+    }),
+);
 
 function Card({
   thread,
