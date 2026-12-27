@@ -51,7 +51,7 @@ export const makeReports = Effect.gen(function* () {
     const size = group.size;
     const next = { ...current, ...Object.fromEntries(group) };
     // Stage as in writeWhole, but discard this snapshot if a peer cancelled
-    // during encoding or writing. The remaining callers save individually.
+    // during encoding or writing.
     yield* fs.writeFileString(`${file}.next`, yield* Schema.encodeEffect(ReportsFile)(next));
     if (group.size !== size) return;
     yield* fs.rename(`${file}.next`, file);
@@ -72,6 +72,9 @@ export const makeReports = Effect.gen(function* () {
       if (current[threadId] === report) return Option.none();
       if (group && group.size > 1) {
         const saved = yield* writeGroup(current, group).pipe(
+          // A cancellation can leave dozens of callers. Restage the smaller
+          // group once before falling back to their individual turns.
+          Effect.repeat({ times: 1, while: (next) => !next && group.size > 1 }),
           Effect.orElseSucceed(() => undefined),
           Effect.ensuring(Effect.sync(() => group.clear())),
         );
