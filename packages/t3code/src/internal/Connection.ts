@@ -191,23 +191,24 @@ export const connect = Effect.fnUntraced(function* <E, R>(
   origin: string,
   token: Effect.Effect<string, E, R>,
 ) {
-  const http = yield* HttpClient.HttpClient;
-
-  const request = (request: HttpClientRequest.HttpClientRequest) =>
-    Effect.flatMap(token, (token) =>
-      http
-        .pipe(HttpClient.filterStatusOk)
-        .execute(
-          request.pipe(
-            HttpClientRequest.prependUrl(origin),
-            HttpClientRequest.bearerToken(token),
-            HttpClientRequest.setHeader("x-t3-orchestration-protocol", ORCHESTRATION_PROTOCOL),
-          ),
-        ),
+  const http = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
+  const prepare = (request: HttpClientRequest.HttpClientRequest) =>
+    Effect.map(token, (token) =>
+      request.pipe(
+        HttpClientRequest.prependUrl(origin),
+        HttpClientRequest.bearerToken(token),
+        HttpClientRequest.setHeader("x-t3-orchestration-protocol", ORCHESTRATION_PROTOCOL),
+      ),
     );
+  const request = (request: HttpClientRequest.HttpClientRequest) =>
+    Effect.flatMap(prepare(request), http.execute);
 
-  const shell = request(HttpClientRequest.get("/api/orchestration/shell")).pipe(
+  // A rejected status leaves its body unread. Close it when the shell lookup
+  // ends, even if the server is still sending the error response.
+  const shell = prepare(HttpClientRequest.get("/api/orchestration/shell")).pipe(
+    Effect.flatMap(HttpClient.withScope(http).execute),
     Effect.flatMap(HttpClientResponse.schemaBodyJson(Shell)),
+    Effect.scoped,
   );
 
   /** A client on a WebSocket of its own, which closes with the scope. */
