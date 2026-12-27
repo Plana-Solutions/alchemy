@@ -838,6 +838,16 @@ describe("T3Code.App with a UI", { tags: ["local", "provider:t3code"] }, () => {
 
 describe("T3Code.Client", { tags: ["local", "provider:t3code"] }, () => {
   const at = "2026-01-01T00:00:00.000Z";
+  const later = "2026-01-01T00:01:00.000Z";
+  const inside = (parentThreadId: string) => ({
+    parentThreadId,
+    relationshipToParent: "subagent",
+  });
+  const update = (thread: Schema.Json) => ({
+    kind: "thread.updated",
+    location: "active",
+    thread,
+  });
   const chat = (id: string, fields: object = {}, lineage: object = {}) => ({
     id,
     projectId: "project",
@@ -951,17 +961,7 @@ describe("T3Code.Client", { tags: ["local", "provider:t3code"] }, () => {
   test(
     "batched changes keep independent histories and propagate a hidden chat's request",
     Effect.gen(function* () {
-      const later = "2026-01-01T00:01:00.000Z";
-      const update = (thread: Schema.Json) => ({
-        kind: "thread.updated",
-        location: "active",
-        thread,
-      });
-      const child = chat(
-        "child",
-        { pendingRuntimeRequest: { kind: "user_input" } },
-        { parentThreadId: "a", relationshipToParent: "subagent" },
-      );
+      const child = chat("child", { pendingRuntimeRequest: { kind: "user_input" } }, inside("a"));
       const client = yield* subscribing(
         Stream.make(
           { kind: "snapshot", snapshot: { projects: [], threads: [chat("a"), chat("b"), child] } },
@@ -997,28 +997,68 @@ describe("T3Code.Client", { tags: ["local", "provider:t3code"] }, () => {
   );
 
   test(
-    "a new connection skips unchanged chats and remembers their latest timestamps",
+    "moving a subagent transfers its child's approval request to the new chat",
     Effect.gen(function* () {
-      const later = "2026-01-01T00:01:00.000Z";
+      const parent = (id: string) => chat("parent", {}, inside(id));
+      const child = chat("child", { pendingRuntimeRequest: { kind: "command" } }, inside("parent"));
+      const threads = [chat("a"), chat("b"), parent("a"), child];
+      const client = yield* subscribing(
+        Stream.make(
+          { kind: "snapshot", snapshot: { projects: [], threads } },
+          update(chat("b", { updatedAt: later })),
+          update(parent("b")),
+          update(chat("b", { title: "renamed", updatedAt: later })),
+          { kind: "thread.removed", threadId: "child" },
+        ),
+      );
+      const changes = yield* client.threadChanges.pipe(Stream.take(6), Stream.runCollect);
+      expect(
+        changes.map(({ thread, previous }) => [thread.title, thread.status, previous?.updatedAt]),
+      ).toEqual([
+        ["a", "needs-input", undefined],
+        ["b", "working", undefined],
+        ["a", "working", at],
+        ["b", "needs-input", later],
+        ["renamed", "needs-input", later],
+        ["renamed", "working", later],
+      ]);
+    }).pipe(Effect.scoped),
+    { timeout: 30_000 },
+  );
+
+  test(
+    "reconnecting reports a finish once and remembers a silent timestamp change",
+    Effect.gen(function* () {
       let opens = 0;
       const client = yield* subscribing(
         Stream.suspend(() => {
-          const thread = chat("a", { updatedAt: opens++ === 0 ? at : later });
-          const snapshot = { kind: "snapshot", snapshot: { projects: [], threads: [thread] } };
-          return opens === 1
+          const first = opens++ === 0;
+          const thread = chat("a", { updatedAt: first ? at : later });
+          const other = first
+            ? chat("b")
+            : chat("b", { activeRunId: null, status: "completed", latestRunCompletedAt: later });
+          const snapshot = {
+            kind: "snapshot",
+            snapshot: { projects: [], threads: [thread, other] },
+          };
+          return first
             ? Stream.make(snapshot)
-            : Stream.make(snapshot, {
-                kind: "thread.updated",
-                location: "active",
-                thread: { ...thread, title: "renamed" },
-              });
+            : Stream.make(snapshot, update({ ...thread, title: "renamed" }));
         }),
       );
-      const changes = yield* client.threadChanges.pipe(Stream.take(2), Stream.runCollect);
+      const changes = yield* client.threadChanges.pipe(Stream.take(4), Stream.runCollect);
       expect(opens).toBe(2);
-      expect(changes.map(({ thread, previous }) => [thread.title, previous?.updatedAt])).toEqual([
-        ["a", undefined],
-        ["renamed", later],
+      expect(
+        changes.map(({ thread, previous }) => [
+          thread.title,
+          thread.finishedAt,
+          previous?.updatedAt,
+        ]),
+      ).toEqual([
+        ["a", null, undefined],
+        ["b", null, undefined],
+        ["b", later, at],
+        ["renamed", null, later],
       ]);
     }).pipe(Effect.scoped),
     { timeout: 30_000 },
@@ -1027,10 +1067,6 @@ describe("T3Code.Client", { tags: ["local", "provider:t3code"] }, () => {
   test(
     "a chat needs input when it, or a chat inside it, waits for a person",
     Effect.gen(function* () {
-      const inside = (parentThreadId: string) => ({
-        parentThreadId,
-        relationshipToParent: "subagent",
-      });
       const request = (kind: string, more: object = {}) => ({
         pendingRuntimeRequest: { kind, ...more },
       });
