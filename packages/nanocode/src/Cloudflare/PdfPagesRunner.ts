@@ -29,11 +29,16 @@ const png = (width: number, height: number, rgba: Uint8Array) =>
   Effect.gen(function* () {
     const stride = width * 3 + 1;
     const raw = new Uint8Array(height * stride);
-    for (let y = 0; y < height; y++)
+    let from = 0;
+    for (let y = 0; y < height; y++) {
+      let to = y * stride + 1; // Leave the PNG filter byte at zero.
       for (let x = 0; x < width; x++) {
-        const from = (y * width + x) * 4;
-        raw.set(rgba.subarray(from, from + 3), y * stride + 1 + x * 3);
+        raw[to++] = rgba[from]!;
+        raw[to++] = rgba[from + 1]!;
+        raw[to++] = rgba[from + 2]!;
+        from += 4;
       }
+    }
     const deflated = yield* Effect.promise(() =>
       new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream("deflate"))).bytes(),
     );
