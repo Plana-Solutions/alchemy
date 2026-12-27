@@ -77,8 +77,9 @@ export const makeReports = Effect.gen(function* () {
         // Also an answer from while the program restarted, but none twice.
         const known = (yield* SubscriptionRef.get(reports))[thread.id];
         if (!thread.finishedAt || thread.finishedAt <= (known?.at ?? "")) return;
-        const answer = (yield* t3.messages(thread.id)).findLast(({ role }) => role === "assistant");
-        const text = thread.error ?? answer?.text;
+        const text =
+          thread.error ??
+          (yield* t3.messages(thread.id)).findLast(({ role }) => role === "assistant")?.text;
         if (text) yield* save(thread.id, text, thread.finishedAt);
       }).pipe(Effect.catch((error) => Effect.logWarning("Couldn't save a report", error))),
     ),
