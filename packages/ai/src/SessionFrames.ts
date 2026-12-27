@@ -1,16 +1,5 @@
 import type { SessionEntry, SessionEvent } from "./Session.ts";
 
-// A copied options object safely opts out. No extra fields cross the session API.
-const socketReaders = new WeakSet<object>();
-
-export function socketCursor(after: number) {
-  const options = { after };
-  socketReaders.add(options);
-  return options;
-}
-
-export const isSocketCursor = (options: object) => socketReaders.has(options);
-
 // Only the two plain objects we create here are safe to inspect. A replacement
 // item, or an arbitrary harness event, could be a Proxy.
 const originals = new WeakMap<SessionEvent, WeakSet<object>>();

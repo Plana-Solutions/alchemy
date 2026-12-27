@@ -42,7 +42,7 @@ import {
   type Session,
 } from "./Process.ts";
 import { SessionRequest, SessionSocket, type SessionFrame } from "./Session.ts";
-import { sessionFrames, socketCursor } from "./SessionFrames.ts";
+import { sessionFrames } from "./SessionFrames.ts";
 
 /** A value that crosses from a session's instance to its callers. */
 type Wire = unknown;
@@ -443,7 +443,7 @@ const socketsOf = (instance: Instance) =>
           let rested = yield* Deferred.make<void>();
           const events = instance
             .session(kept.key)
-            .events(socketCursor(kept.after))
+            .events({ after: kept.after })
             .pipe(
               Stream.runForEach((event) =>
                 Effect.gen(function* () {
