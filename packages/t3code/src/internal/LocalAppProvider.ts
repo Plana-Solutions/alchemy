@@ -175,17 +175,25 @@ export const LocalAppProvider = () =>
                     () => Effect.void,
                   ),
                 );
-                if (!current) {
-                  // Restore earlier chunks too if the client lost its UI directory.
-                  yield* fs.copy(from, to, { overwrite: true });
-                } else if (current.type !== "SymbolicLink") {
-                  // After a failed first build, placeUi links directly to the files just written.
-                  // For a copy, leave earlier chunks in place for tabs that still import them.
-                  for (const file of output.files) {
-                    const target = path.join(to, file.path);
-                    const parent = path.dirname(target);
-                    if (parent !== to) yield* fs.makeDirectory(parent, { recursive: true });
-                    yield* fs.copyFile(path.join(from, file.path), target);
+                // After a failed first build, placeUi links directly to the files just written.
+                if (!current || current.type !== "SymbolicLink") {
+                  const directory = path.dirname(to);
+                  if (!current) yield* fs.makeDirectory(directory, { recursive: true });
+                  const work = yield* fs.makeTempDirectoryScoped({ directory, prefix: ".ui-" });
+                  const next = path.join(work, "next");
+                  if (!current) {
+                    // A failed restore must leave the tree missing so the next edit retries it.
+                    yield* fs.copy(from, next, { overwrite: true });
+                    yield* fs.rename(next, to);
+                  } else {
+                    // BundleOutput puts the entry first. Publish it last, once its imports exist.
+                    for (const file of output.files.toReversed()) {
+                      const target = path.join(to, file.path);
+                      const parent = path.dirname(target);
+                      if (parent !== to) yield* fs.makeDirectory(parent, { recursive: true });
+                      yield* fs.copyFile(path.join(from, file.path), next);
+                      yield* fs.rename(next, target);
+                    }
                   }
                 }
                 // T3 Code's desktop app reloads a custom frontend when this file is written.
@@ -193,7 +201,7 @@ export const LocalAppProvider = () =>
                 yield* fs.writeFile(`${index}.next`, yield* fs.readFile(index));
                 yield* fs.rename(`${index}.next`, index);
                 yield* Effect.logInfo("Rebuilt the UI. Reload the page to see it.");
-              }),
+              }, Effect.scoped),
             );
           }
           if (product.main) {
