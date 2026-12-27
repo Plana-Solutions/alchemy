@@ -251,19 +251,21 @@ export const toolset = Effect.fn(function* (
     Effect.map(resolveTool(ref), (resolved) => ({ ref, resolved })),
   );
   const direct = resolvedByRef.flatMap(({ resolved }) => resolved);
-  const directCodeTools: string[] = [];
+  let directCodeTools: string[] = [];
   if (mode === "native" && mixed) {
+    const names = new Set<string>();
     for (const { ref, resolved } of resolvedByRef) {
       if (!directSet.has(ref)) continue;
       for (const tool of resolved) {
-        if (!directCodeTools.includes(tool.spec.name)) directCodeTools.push(tool.spec.name);
+        names.add(tool.spec.name);
       }
     }
     for (const tag of native) {
       if (!directSet.has(tag)) continue;
       const name = full ? (NATIVE_WORKSPACE_TOOL_NAME[tag.toolName] ?? tag.toolName) : tag.toolName;
-      if (!directCodeTools.includes(name)) directCodeTools.push(name);
+      names.add(name);
     }
+    directCodeTools = [...names];
   }
   if (native.length && !full) {
     if (!sandboxes) return yield* failure("Provide AI.Sandboxes to use coding tools");
