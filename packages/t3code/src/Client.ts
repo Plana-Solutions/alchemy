@@ -1,7 +1,6 @@
 import * as crypto from "node:crypto";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import { isHttpClientError } from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -236,8 +235,27 @@ const toServerThreads = (threads: ReadonlyArray<ShellThread>): ReadonlyArray<Ser
   });
 };
 
+// Compare every field except updatedAt without copying each chat twice on reconnect.
 const isSame = (a: ServerThread, b: ServerThread) =>
-  Equal.equals({ ...a, updatedAt: null }, { ...b, updatedAt: null });
+  a.id === b.id &&
+  a.projectId === b.projectId &&
+  a.title === b.title &&
+  a.status === b.status &&
+  a.finishedAt === b.finishedAt &&
+  a.error === b.error &&
+  a.createdAt === b.createdAt &&
+  a.model.instanceId === b.model.instanceId &&
+  a.model.model === b.model.model;
+
+// Revisit isSame when either the public fields or the decoded model grows.
+type AssertNever<T extends never> = T;
+type _UncomparedFields = AssertNever<
+  | Exclude<
+      keyof Omit<ServerThread, "updatedAt">,
+      "id" | "projectId" | "title" | "model" | "status" | "finishedAt" | "error" | "createdAt"
+    >
+  | Exclude<keyof Model | keyof ShellThread["modelSelection"], "instanceId" | "model">
+>;
 
 const isMessage = Schema.Literals(["user_message", "assistant_message"]);
 
