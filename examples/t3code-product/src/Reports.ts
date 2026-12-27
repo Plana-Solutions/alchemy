@@ -132,7 +132,7 @@ export const makeReports = Effect.gen(function* () {
   const keepAnswers = t3.threadChanges.pipe(
     Stream.runForEachArray((changes) =>
       Effect.gen(function* () {
-        const current = yield* SubscriptionRef.get(reports);
+        let current = yield* SubscriptionRef.get(reports);
         const pending = new Map<string, T3Code.ServerThread>();
         for (const { thread } of changes) {
           if (!thread.finishedAt || thread.finishedAt <= (current[thread.id]?.at ?? "")) continue;
@@ -140,6 +140,10 @@ export const makeReports = Effect.gen(function* () {
           if (pending.has(thread.id)) {
             yield* catchUp([...pending.values()]);
             pending.clear();
+            // The previous answer or a progress call may now cover this change.
+            // Only keep it pending if it still needs a report.
+            current = yield* SubscriptionRef.get(reports);
+            if (thread.finishedAt <= (current[thread.id]?.at ?? "")) continue;
           }
           pending.set(thread.id, thread);
         }
