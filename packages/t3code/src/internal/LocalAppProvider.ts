@@ -137,7 +137,9 @@ export const LocalAppProvider = () =>
           const watch = Effect.fnUntraced(function* (
             directory: string,
             bundle: BundleOptions,
-            onChange: (output: Bundle.BundleOutput) => Effect.Effect<unknown, PlatformError>,
+            onChange: (
+              output: Bundle.BundleOutput,
+            ) => Effect.Effect<unknown, PlatformError, FileSystem.FileSystem | Path.Path>,
           ) {
             const first = yield* Deferred.make<void>();
             yield* Bundle.watch(...outputTo(root, directory, bundle)).pipe(
@@ -145,8 +147,9 @@ export const LocalAppProvider = () =>
                 Effect.gen(function* () {
                   if (event._tag === "Start") return;
                   if (event._tag === "Error") return yield* event.error;
+                  if (yield* Deferred.isDone(first)) return yield* onChange(event.output);
                   yield* writeFiles(app, inDirectory(directory, event.output));
-                  if (!(yield* Deferred.succeed(first, undefined))) yield* onChange(event.output);
+                  yield* Deferred.succeed(first, undefined);
                 }).pipe(
                   Effect.catchCause((cause) =>
                     Effect.andThen(
@@ -175,25 +178,34 @@ export const LocalAppProvider = () =>
                     () => Effect.void,
                   ),
                 );
-                // After a failed first build, placeUi links directly to the files just written.
-                if (!current || current.type !== "SymbolicLink") {
-                  const directory = path.dirname(to);
-                  if (!current) yield* fs.makeDirectory(directory, { recursive: true });
-                  const work = yield* fs.makeTempDirectoryScoped({ directory, prefix: ".ui-" });
-                  const next = path.join(work, "next");
-                  if (!current) {
-                    // A failed restore must leave the tree missing so the next edit retries it.
-                    yield* fs.copy(from, next, { overwrite: true });
-                    yield* fs.rename(next, to);
-                  } else {
-                    // BundleOutput puts the entry first. Publish it last, once its imports exist.
-                    for (const file of output.files.toReversed()) {
-                      const target = path.join(to, file.path);
-                      const parent = path.dirname(target);
-                      if (parent !== to) yield* fs.makeDirectory(parent, { recursive: true });
+                // After a failed first build, placeUi links to app/ui. Those writes are live too.
+                const linked = current && current.type === "SymbolicLink";
+                if (linked) yield* fs.makeDirectory(from, { recursive: true });
+                else yield* writeFiles(app, inDirectory(UI_DIR, output));
+                const destination = linked ? from : to;
+                const directory = path.dirname(destination);
+                if (!current) yield* fs.makeDirectory(directory, { recursive: true });
+                const work = yield* fs.makeTempDirectoryScoped({ directory, prefix: ".ui-" });
+                const next = path.join(work, "next");
+                if (!current) {
+                  // A failed restore must leave the tree missing so the next edit retries it.
+                  yield* fs.copy(from, next, { overwrite: true });
+                  yield* fs.rename(next, to);
+                } else {
+                  // BundleOutput puts the entry first. Publish it last, once its imports exist.
+                  for (const file of output.files.toReversed()) {
+                    const target = path.join(destination, file.path);
+                    const parent = path.dirname(target);
+                    if (parent !== destination)
+                      yield* fs.makeDirectory(parent, { recursive: true });
+                    if (linked) {
+                      yield* typeof file.content === "string"
+                        ? fs.writeFileString(next, file.content)
+                        : fs.writeFile(next, file.content);
+                    } else {
                       yield* fs.copyFile(path.join(from, file.path), next);
-                      yield* fs.rename(next, target);
                     }
+                    yield* fs.rename(next, target);
                   }
                 }
                 // T3 Code's desktop app reloads a custom frontend when this file is written.
@@ -205,11 +217,14 @@ export const LocalAppProvider = () =>
             );
           }
           if (product.main) {
-            yield* watch(PROGRAM_DIR, yield* programBundle(product.main), () =>
-              Effect.andThen(
-                Queue.offer(reload, `${RELOAD}\n`),
-                Effect.logInfo("Rebuilt the server program, which starts again."),
-              ),
+            yield* watch(
+              PROGRAM_DIR,
+              yield* programBundle(product.main),
+              Effect.fnUntraced(function* (output: Bundle.BundleOutput) {
+                yield* writeFiles(app, inDirectory(PROGRAM_DIR, output));
+                yield* Queue.offer(reload, `${RELOAD}\n`);
+                yield* Effect.logInfo("Rebuilt the server program, which starts again.");
+              }),
             );
           }
 
