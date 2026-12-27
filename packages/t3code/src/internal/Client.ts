@@ -116,12 +116,30 @@ const listFiles = Effect.fn(function* (root: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const entries = yield* fs.readDirectory(root, { recursive: true });
-  const files = yield* Effect.filter(
-    entries,
-    (entry) => Effect.map(fs.stat(path.join(root, entry)), (info) => info.type === "File"),
-    { concurrency: 32 },
+  // Keep the recursive listing's order for the manifest. A typed listing lets
+  // us recognize regular files in bulk, but doesn't follow symbolic links.
+  const files = new Set<string>();
+  yield* Effect.forEach(
+    new Set(entries.map(path.dirname)),
+    Effect.fnUntraced(function* (directory) {
+      const children = yield* fs.readDirectoryEntries(path.join(root, directory)).pipe(
+        // If the extra listing fails, use the original stat checks.
+        Effect.orElseSucceed(() => []),
+      );
+      for (const { name, type } of children) {
+        if (type === "File") files.add(path.join(directory, name));
+      }
+    }),
+    { concurrency: 32, discard: true },
   );
-  return files.map((file) => file.replaceAll("\\", "/"));
+  yield* Effect.forEach(
+    entries.filter((entry) => !files.has(entry)),
+    Effect.fnUntraced(function* (entry) {
+      if ((yield* fs.stat(path.join(root, entry))).type === "File") files.add(entry);
+    }),
+    { concurrency: 32, discard: true },
+  );
+  return entries.filter((entry) => files.has(entry)).map((file) => file.replaceAll("\\", "/"));
 });
 
 /**
@@ -167,13 +185,22 @@ export const assembleClient = Effect.fn(function* (options: {
   const assets = `${ASSETS}${key}/`;
   const move = mover(sources.keys(), assets);
   const kept: Array<string> = [];
+  const directories = new Set<string>();
+  const targets = Array.from(sources, ([file, source]) => {
+    const moved = file.startsWith(ASSETS) ? assets + file.slice(ASSETS.length) : file;
+    if (moved !== file) kept.push(moved);
+    const target = path.join(out, moved);
+    directories.add(path.dirname(target));
+    return { file, source, target };
+  });
   yield* Effect.forEach(
-    sources,
-    Effect.fnUntraced(function* ([file, source]) {
-      const moved = file.startsWith(ASSETS) ? assets + file.slice(ASSETS.length) : file;
-      if (moved !== file) kept.push(moved);
-      const target = path.join(out, moved);
-      yield* fs.makeDirectory(path.dirname(target), { recursive: true });
+    directories,
+    (directory) => fs.makeDirectory(directory, { recursive: true }),
+    { concurrency: 32, discard: true },
+  );
+  yield* Effect.forEach(
+    targets,
+    Effect.fnUntraced(function* ({ file, source, target }) {
       if (ICONS.includes(file)) return yield* fs.writeFile(target, icon);
       if (TEXT.test(file)) {
         const text = yield* fs.readFileString(source);
