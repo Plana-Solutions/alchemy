@@ -1193,13 +1193,20 @@ function makeEngine(
             return state;
           }),
         ),
-        history: ({ after, take = 50, order }: HistoryOptions = {}) =>
-          task(
-            Effect.map(read(after, take + 1, order === "desc"), (all) => {
-              const items = all.slice(0, take);
-              return { items, next: all.length > take ? items.at(-1)?.seq : undefined };
+        history: ({ after, take = 50, order }: HistoryOptions = {}) => {
+          const desc = order === "desc";
+          // Saved and active items are numbered consecutively from 1, so a descending
+          // page can tell whether an older item exists without loading its body.
+          const bySeq = desc && Number.isSafeInteger(take) && take > 0;
+          return task(
+            Effect.map(read(after, bySeq ? take : take + 1, desc), (all) => {
+              const items = bySeq ? all : all.slice(0, take);
+              const last = items.at(-1)?.seq;
+              const more = bySeq ? items.length === take && (last ?? 0) > 1 : all.length > take;
+              return { items, next: more ? last : undefined };
             }),
-          ),
+          );
+        },
         events: ({ after = 0 } = {}) =>
           Stream.callback((queue) =>
             Effect.acquireRelease(
