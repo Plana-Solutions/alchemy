@@ -339,6 +339,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
             return { log: new SplitLog(size, checkpoint), entries, next };
           }
           const log = new SplitLog(size);
+          log.itemsOnly = true;
           const entries: SessionEntry[] = [];
           yield* replay(key, log).pipe(
             Stream.runForEach((update) =>
@@ -570,6 +571,8 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
                 entries.push(...page.entries);
               }
               const log = page.log;
+              // A subscriber resumes this log with full status and live events.
+              log.itemsOnly = false;
               const initial: SessionEvent[] = [log.status()];
               for (const entry of entries)
                 if (entry.seq > after) initial.push({ type: "item", ...entry });

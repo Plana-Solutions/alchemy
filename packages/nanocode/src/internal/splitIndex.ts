@@ -34,6 +34,7 @@ export function index(storage: NativeDurableObjectState["storage"], append?: App
     if (append && generation !== append.head.generation)
       throw new Error("Nanocode session was deleted");
     const log = new SplitLog(undefined, saved?.checkpoint);
+    log.itemsOnly = true;
     const previous = log.cursor;
     const finished = new Map<string, boolean>();
     for (const event of append?.events ?? []) {
