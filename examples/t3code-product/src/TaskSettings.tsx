@@ -1,13 +1,13 @@
 import * as UI from "@alchemy.run/t3code/UI";
 import * as Effect from "effect/Effect";
 import { useState } from "react";
-import { defaults, type PreferencesChange } from "./Api.ts";
+import type { PreferencesChange } from "./Api.ts";
 import { Desk } from "./Desk.ts";
 
 export const TaskSettings = Effect.gen(function* () {
   const desk = yield* Desk;
   return function TaskSettings() {
-    const saved = UI.useStream(desk.preferences) ?? defaults;
+    const saved = UI.useStream(desk.preferences) ?? desk.currentPreferences();
     const [draft, setDraft] = useState<string>();
     const save = UI.useAction((change: PreferencesChange) => desk.change(change));
     const instructions = draft ?? saved.instructions;
