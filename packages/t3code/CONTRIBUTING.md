@@ -50,6 +50,8 @@ pnpm test:integration test/T3Code --retry 0 --sequential
 
 The bundle's evidence directory includes per-scenario results and screenshots. Keep strict results separate from fixture adaptations. A failure on both Foreman and the official binary establishes a shared failure in this setup. It does not by itself identify an upstream bug.
 
+For the separate [0.1.17 development comparison](evidence/0.1.17-dev/README.md), both clients use upstream’s TypeScript server and Vite. The archived workflows, original outcomes and fresh reruns are independent of the release bundle.
+
 ## See a release coming
 
 T3 Code's main branch is far ahead of its latest release. This tells in a few seconds whether the edits still fit it, or any other branch, tag or commit, without building anything:
