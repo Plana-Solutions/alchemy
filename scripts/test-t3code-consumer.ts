@@ -1,4 +1,4 @@
-// Runs the T3 Code product example the way a user of the published packages
+// Runs the stock and product examples the way a user of the published packages
 // does: in a new project outside the workspace, with `@alchemy.run/t3code` and
 // `alchemy` installed by npm. It then upgrades T3 Code through every supported
 // release by installing the next `t3`, and nothing else.
@@ -76,7 +76,7 @@ const packed = Effect.fn(function* (root: string) {
 });
 
 /** Runs `alchemy dev` until the app is up, checks what it serves and stops it. */
-const check = Effect.fn(function* (project: string, version: string) {
+const check = Effect.fn(function* (project: string, version: string, product: boolean) {
   const path = yield* Path.Path;
   const child = yield* ChildProcess.make("npx", ["alchemy", "dev", "--stage", "consumer"], {
     cwd: project,
@@ -95,13 +95,17 @@ const check = Effect.fn(function* (project: string, version: string) {
   let output = "";
   const url = yield* child.stdout.pipe(
     Stream.decodeText,
-    Stream.tap((text) => Console.log(text.trimEnd())),
     Stream.map((text) => /\burl\s*:\s*['"]?(http[^\s'",]+)/.exec((output += text))?.[1]),
     Stream.filter((found) => found !== undefined),
     Stream.runHead,
     Effect.flatMap(Effect.fromOption),
     Effect.timeout("3 minutes"),
-    Effect.mapError(() => new ConsumerFailed({ message: "alchemy dev did not start the app" })),
+    Effect.mapError(() => {
+      const tail = output
+        .replace(/(?:Sign in within an hour|Pairing URL|Token): .*/gi, "[redacted]")
+        .slice(-4000);
+      return new ConsumerFailed({ message: `alchemy dev did not start the app\n${tail}` });
+    }),
   );
 
   const client = yield* HttpClient.HttpClient;
@@ -110,19 +114,23 @@ const check = Effect.fn(function* (project: string, version: string) {
     client.get(`${url}/.well-known/t3/environment`),
     (response) => response.json,
   ).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Environment)));
-  const api = yield* client.get(`${url}/_x/api/tasks`);
+  const api = product ? yield* client.get(`${url}/_x/api/tasks`) : undefined;
   const seen = {
-    branded: page.includes("<title>Foreman</title>"),
+    title: page.match(/<title>([^<]+)<\/title>/)?.[1],
     release: environment.serverVersion,
     // Its server program answers, and asks for a sign-in.
-    api: api.status,
+    api: api?.status,
   };
-  const expected = { branded: true, release: version, api: 401 };
+  const expected = {
+    title: product ? "Foreman" : "T3 Code (Beta)",
+    release: version,
+    api: product ? 401 : undefined,
+  };
   if (JSON.stringify(seen) !== JSON.stringify(expected))
     return yield* new ConsumerFailed({
       message: `Expected ${JSON.stringify(expected)} at ${url}, got ${JSON.stringify(seen)}`,
     });
-  yield* Console.log(`T3 Code ${version} serves the product at ${url}`);
+  yield* Console.log(`T3 Code ${version} serves ${seen.title} at ${url}`);
 }, Effect.scoped);
 
 const command = Command.make(
@@ -137,7 +145,6 @@ const command = Command.make(
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const root = path.resolve(import.meta.dirname, "..");
-    const example = path.join(root, "examples", "t3code-product");
 
     const install = packages.length
       ? packages.map((spec) => (spec.endsWith(".tgz") ? path.resolve(spec) : spec))
@@ -147,34 +154,69 @@ const command = Command.make(
         "No packed @alchemy.run/t3code to install: name the packages, or run `pkg pack` first.",
       );
 
-    // Nothing above a temporary directory has a `node_modules`, so only what
-    // is installed here resolves.
-    const project = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-t3code-consumer-" });
-    for (const entry of ["alchemy.run.ts", "icon.png", "src", "theme.json"])
-      yield* fs.copy(path.join(example, entry), path.join(project, entry));
+    for (const product of [false, true]) {
+      const example = path.join(root, "examples", product ? "t3code-product" : "t3code-stock");
+      // Nothing above a temporary directory has a `node_modules`, so only what
+      // is installed here resolves.
+      const project = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-t3code-consumer-" });
+      for (const entry of product
+        ? ["alchemy.run.ts", "icon.png", "src", "theme.json"]
+        : ["alchemy.run.ts"])
+        yield* fs.copy(path.join(example, entry), path.join(project, entry));
 
-    // The example's dependencies, with the versions the workspace has for `catalog:`.
-    const manifest = yield* readJson(Example, path.join(example, "package.json"));
-    const dependencies: Record<string, string> = {};
-    for (const [name, spec] of Object.entries(manifest.dependencies))
-      if (spec.startsWith("catalog:"))
-        dependencies[name] = (yield* readJson(
+      // The example's dependencies, with the versions the workspace has for `catalog:`.
+      const manifest = yield* readJson(Example, path.join(example, "package.json"));
+      const dependencies: Record<string, string> = {};
+      for (const [name, spec] of Object.entries(manifest.dependencies))
+        if (spec.startsWith("catalog:"))
+          dependencies[name] = (yield* readJson(
+            Versioned,
+            path.join(example, "node_modules", name, "package.json"),
+          )).version;
+      if (product)
+        dependencies["@types/react"] = (yield* readJson(
           Versioned,
-          path.join(example, "node_modules", name, "package.json"),
+          path.join(example, "node_modules/@types/react/package.json"),
         )).version;
-    yield* fs.writeFileString(
-      path.join(project, "package.json"),
-      JSON.stringify({ name: "t3code-consumer", private: true, type: "module", dependencies }),
-    );
+      yield* fs.writeFileString(
+        path.join(project, "tsconfig.json"),
+        JSON.stringify({
+          compilerOptions: {
+            noEmit: true,
+            strict: true,
+            skipLibCheck: true,
+            module: "Preserve",
+            target: "ESNext",
+            jsx: "react-jsx",
+            allowImportingTsExtensions: true,
+          },
+          include: product ? ["alchemy.run.ts", "src"] : ["alchemy.run.ts"],
+        }),
+      );
+      yield* fs.writeFileString(
+        path.join(project, "package.json"),
+        JSON.stringify({ name: "t3code-consumer", private: true, type: "module", dependencies }),
+      );
 
-    // The range names each release, oldest first: "0.1.16 || 0.1.17".
-    const { peerDependencies } = yield* readJson(
-      Supports,
-      path.join(root, "packages", "t3code", "package.json"),
-    );
-    for (const [index, version] of peerDependencies.t3.split(" || ").entries()) {
-      yield* npmInstall(project, [...(index === 0 ? install : []), `t3@${version}`]);
-      yield* check(project, version);
+      // The range names each release, oldest first: "0.1.16 || 0.1.17".
+      const { peerDependencies } = yield* readJson(
+        Supports,
+        path.join(root, "packages", "t3code", "package.json"),
+      );
+      for (const [index, version] of peerDependencies.t3.split(" || ").entries()) {
+        yield* npmInstall(project, [...(index === 0 ? install : []), `t3@${version}`]);
+        const spawner = yield* ChildProcessSpawner;
+        const code = yield* spawner.exitCode(
+          ChildProcess.make(
+            "node",
+            [path.join(root, "node_modules/typescript/bin/tsc"), "--project", project],
+            { cwd: project, stdout: "inherit", stderr: "inherit" },
+          ),
+        );
+        if (code !== 0)
+          return yield* new ConsumerFailed({ message: `Consumer typecheck exited ${code}` });
+        yield* check(project, version, product);
+      }
     }
   }, Effect.scoped),
 );

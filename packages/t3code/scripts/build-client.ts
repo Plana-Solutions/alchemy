@@ -20,8 +20,9 @@ import * as Path from "effect/Path";
 import { ChildProcess } from "effect/process";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 import { archiveUrl, isVersion, releases, versions } from "../src/internal/Releases.ts";
-import { officialMessages, patches } from "../upstream/patches.ts";
+import { officialMessages } from "../upstream/patches.ts";
 import { clientInputs } from "../upstream/record.ts";
+import { patchClient } from "./patch-client.ts";
 
 class BuildError extends Data.TaggedError("BuildError")<{ readonly message: string }> {}
 const fail = (message: string) => Effect.fail(new BuildError({ message }));
@@ -185,27 +186,7 @@ const program = Effect.gen(function* () {
   if (head !== release.commit) return yield* fail(`v${version} is ${head}, not ${release.commit}`);
 
   const web = path.join(source, "apps", "web");
-  for (const patch of patches) {
-    for (const edit of patch.edits) {
-      const file = path.join(web, "src", edit.file);
-      const text = yield* fs.readFileString(file);
-      const count = text.split(edit.find).length - 1;
-      if (count !== 1) {
-        return yield* fail(
-          `${patch.id}: ${edit.file} has the anchor ${count} times:\n${edit.find}`,
-        );
-      }
-      yield* fs.writeFileString(
-        file,
-        text.replace(edit.find, () => edit.replace),
-      );
-    }
-  }
-  yield* fs.copy(path.join(root, "upstream", "overlay"), web, { overwrite: true });
-  yield* fs.copyFile(
-    path.join(root, "src", "internal", "Protocol.ts"),
-    path.join(web, "src", "alchemy", "protocol.ts"),
-  );
+  yield* patchClient(web);
 
   const manifest = JSON.parse(yield* fs.readFileString(path.join(source, "package.json"))) as {
     readonly packageManager: string;

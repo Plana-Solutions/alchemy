@@ -266,6 +266,7 @@ const createRuntimeContext = (id: string): AppRuntimeContext => {
  *   environment: app.environment,
  *   ports: [{ external: 3000, internal: app.port }],
  *   volumes: [{ hostPath: data.name, containerPath: "/data" }],
+ *   stopTimeout: "30 seconds",
  *   init: true,
  *   restart: "unless-stopped",
  *   start: true,

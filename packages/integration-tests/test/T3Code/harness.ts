@@ -116,13 +116,15 @@ export const spawn = Effect.fn(function* (
     killSignal: "SIGINT",
     forceKillAfter: "20 seconds",
   });
+  // Keep the pairing link available to the browser, never in CI logs.
+  const diagnostic = () =>
+    output.replace(/(?:Sign in within an hour|Pairing URL|Token): .*/gi, "[redacted]").slice(-4000);
   for (const stream of [child.stdout, child.stderr]) {
     yield* stream.pipe(
       Stream.decodeText,
       Stream.runForEach((chunk) =>
-        Effect.gen(function* () {
+        Effect.sync(() => {
           output += chunk;
-          yield* Effect.log(chunk.trimEnd());
         }),
       ),
       Effect.ignore,
@@ -138,11 +140,11 @@ export const spawn = Effect.fn(function* (
         Effect.gen(function* () {
           const match = pattern.exec(output)?.[1];
           if (match === undefined && (output.includes(FAILED) || !(yield* child.isRunning))) {
-            return yield* Effect.die(new Error(`${command} failed:\n${output.slice(-4000)}`));
+            return yield* Effect.die(new Error(`${command} failed:\n${diagnostic()}`));
           }
           return match;
         }),
-      ).pipe(Effect.mapError(({ message }) => new Error(`${message}:\n${output.slice(-4000)}`))),
+      ).pipe(Effect.mapError(({ message }) => new Error(`${message}:\n${diagnostic()}`))),
   };
 });
 
@@ -253,8 +255,10 @@ export const visible = (page: Page, text: string | RegExp) =>
 /** Follows the link the app printed and waits for the projects. */
 export const signIn = Effect.fn(function* (context: BrowserContext, link: string) {
   const page = yield* play(() => context.newPage());
-  yield* Effect.log(`Signing in at ${link}`);
-  yield* play(() => page.goto(link));
+  yield* Effect.log(`Signing in at ${new URL(link).origin}`);
+  yield* play(() => page.goto(link, { waitUntil: "domcontentloaded" })).pipe(
+    Effect.mapError(() => new Error(`Could not open the sign-in link at ${new URL(link).origin}`)),
+  );
   yield* play(() => page.waitForURL((url) => !url.pathname.startsWith("/pair")));
   return page;
 });
@@ -263,7 +267,8 @@ const messageBox = (page: Page) => page.locator('[contenteditable="true"]').last
 
 /** Opens T3 Code's start page, which offers a new chat in the newest project. */
 export const openHome = Effect.fn(function* (page: Page, url: string) {
-  yield* play(() => page.goto(url));
+  // The composer is ready independently of the page’s remaining assets.
+  yield* play(() => page.goto(url, { waitUntil: "domcontentloaded" }));
   yield* play(() => messageBox(page).waitFor());
 });
 

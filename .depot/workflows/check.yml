@@ -54,7 +54,9 @@ jobs:
         run: pnpm lint
 
       - name: Check T3 Code patches
-        run: node packages/t3code/scripts/patch-record.ts --check
+        run: |
+          node packages/t3code/scripts/patch-record.ts --check
+          node --test packages/t3code/scripts/scenario-shards.test.ts
 
       - name: Run Node Utils tests
         run: pnpm -C packages/node-utils test

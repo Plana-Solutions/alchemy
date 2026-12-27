@@ -312,7 +312,7 @@ test("a product keeps its UI, chats and sign-in across a T3 Code upgrade, and le
 
       /** What the product adds, used the same way on every release. */
       const useProduct = Effect.fn(function* (page: Page, url: string, version: Version) {
-        yield* play(() => page.goto(url));
+        yield* play(() => page.goto(url, { waitUntil: "domcontentloaded" }));
         yield* visible(page, "Boards");
         expect(yield* play(() => page.title())).toContain("Foreman");
         expect(yield* play(() => page.title())).not.toContain("T3 Code");

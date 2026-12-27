@@ -59,6 +59,7 @@ export const clientInputs = (root: string, version: Version): string => {
     hash.update(file).update(fs.readFileSync(path.join(overlay, file)));
   hash.update(fs.readFileSync(path.join(root, "src", "internal", "Protocol.ts")));
   hash.update(fs.readFileSync(path.join(root, "scripts", "build-client.ts")));
+  hash.update(fs.readFileSync(path.join(root, "scripts", "patch-client.ts")));
   return hash.digest("hex");
 };
 

@@ -150,6 +150,7 @@ for (const version of ["0.1.16", RELEASE] as const) {
                 environment: app.environment,
                 ports: [{ external: 0, internal: app.port }],
                 volumes: [{ hostPath: data.name, containerPath: "/data" }],
+                stopTimeout: "30 seconds",
                 start: true,
               });
               return { name: container.name, hash: app.hash, ports: container.ports };
@@ -212,12 +213,12 @@ for (const version of ["0.1.16", RELEASE] as const) {
         fs.writeFileSync(file, JSON.stringify(settings));`,
         );
         yield* inside(...["/app/runtime/t3", "project", "add", "/data/home", "--title", "Home"]);
-        const send = (request: HttpClientRequest.HttpClientRequest) =>
+        const send = (request: HttpClientRequest.HttpClientRequest, origin = url) =>
           http
             .pipe(HttpClient.filterStatusOk)
             .execute(
               request.pipe(
-                HttpClientRequest.prependUrl(`${url}/_x/api`),
+                HttpClientRequest.prependUrl(`${origin}/_x/api`),
                 HttpClientRequest.bearerToken(token.trim()),
               ),
             )
@@ -240,6 +241,8 @@ for (const version of ["0.1.16", RELEASE] as const) {
         yield* signInLink(second.name);
         const moved = `http://127.0.0.1:${second.ports["3000/tcp"]}`;
         expect((yield* ask(moved)).status).toBe(200);
+        const restored = yield* send(HttpClientRequest.get(`/chats/${threadId}/answer`), moved);
+        expect(JSON.parse(restored).messages).toEqual(said.messages);
 
         yield* stack.destroy();
       }),
