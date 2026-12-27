@@ -10,6 +10,7 @@ import {
   Api,
   defaults,
   isReportDelta,
+  isReportFrame,
   type Preferences,
   type PreferencesChange,
   type Reports,
@@ -26,11 +27,17 @@ const make = Effect.gen(function* () {
     Effect.forkScoped,
   );
   const reports = yield* SubscriptionRef.make<Reports>({});
+  const gap = Symbol("Report sequence gap");
   // Opened again when the program restarts or the connection drops.
-  yield* api.reports({ query: { deltas: "1" } }).pipe(
-    Effect.flatMap(
-      Stream.runForEach((event) => {
-        // Each connection starts with a snapshot. Older servers send one every time.
+  yield* api.reports({ query: { sequenced: "1" } }).pipe(
+    Effect.flatMap((events) =>
+      Stream.runForEach(Stream.zipWithIndex(events), ([frame, expected]) => {
+        // Older servers ignore the new query and send only full snapshots.
+        if (!isReportFrame(frame)) return SubscriptionRef.set(reports, frame);
+        const [event, sequence] = frame;
+        const missingSnapshot = expected === 0 && (event === null || isReportDelta(event));
+        if (sequence !== expected || missingSnapshot) return Effect.fail(gap);
+        if (event === null) return Effect.void;
         if (!isReportDelta(event)) return SubscriptionRef.set(reports, event);
         const [changed, removed] = event;
         return SubscriptionRef.update(reports, (current) => {
@@ -40,6 +47,8 @@ const make = Effect.gen(function* () {
         });
       }),
     ),
+    // Discard the rest of a broken stream and request a fresh snapshot immediately.
+    Effect.retry({ times: 1, while: (error) => error === gap }),
     Effect.ignore,
     Effect.repeat(Schedule.spaced("2 seconds")),
     Effect.forkScoped,

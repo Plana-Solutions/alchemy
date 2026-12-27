@@ -80,6 +80,11 @@ export default class Foreman extends T3Code.App<Foreman>()(
       Stream.map(([previous, current]) =>
         Option.isNone(previous) ? current : reportUpdate(previous.value, current),
       ),
+      // Detect a lost final update even if no more reports arrive.
+      Stream.merge(Stream.tick("20 seconds").pipe(Stream.drop(1), Stream.as(null)), {
+        haltStrategy: "left",
+      }),
+      Stream.zipWithIndex,
     );
     const writing = yield* Semaphore.make(1);
 
@@ -95,7 +100,7 @@ export default class Foreman extends T3Code.App<Foreman>()(
             Effect.andThen(mayOperate, change),
           ),
         )
-        .handle("reports", ({ query }) => Effect.succeed(query.deltas ? deltas : reports))
+        .handle("reports", ({ query }) => Effect.succeed(query.sequenced ? deltas : reports))
         .handle("startTask", ({ payload: { projectId, task } }) =>
           Effect.gen(function* () {
             const { instructions } = yield* read;

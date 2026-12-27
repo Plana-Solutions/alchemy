@@ -34,6 +34,12 @@ export type ReportDelta = typeof ReportDelta.Type;
 export const isReportDelta = (event: Reports | ReportDelta): event is ReportDelta =>
   Array.isArray(event);
 
+// Each connection numbers its snapshots, deltas and idle checkpoints from zero.
+const ReportFrame = Schema.Tuple([Schema.Union([Reports, ReportDelta, Schema.Null]), Schema.Int]);
+export const isReportFrame = (
+  event: Reports | typeof ReportFrame.Type,
+): event is typeof ReportFrame.Type => Array.isArray(event);
+
 export class TaskRefused extends Schema.TaggedError<TaskRefused>()(
   "TaskRefused",
   { message: Schema.String },
@@ -57,9 +63,9 @@ export const Api = HttpApi.make("Foreman").add(
       error: ReadOnly,
     }),
     HttpApiEndpoint.get("reports", "/reports", {
-      query: { deltas: Schema.optionalKey(Schema.Literal("1")) },
+      query: { sequenced: Schema.optionalKey(Schema.Literal("1")) },
       success: HttpApiSchema.StreamSse({
-        data: Schema.Union([Reports, ReportDelta]),
+        data: Schema.Union([Reports, ReportFrame]),
         keepAlive: "20 seconds",
       }),
     }),
