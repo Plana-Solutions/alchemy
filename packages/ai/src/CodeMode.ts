@@ -482,6 +482,15 @@ const bodyOf = (
 const TOOLS_RULE =
   "- `tools` is declared in the code mode section of the system prompt: call a tool by the path its declaration has (`tools.add`, `tools.github.get_issue`).";
 
+// Keep the program's snapshot until the first wrap, then retain only its JSON.
+const manifestSource = (snapshot: Manifest) => {
+  let source: Manifest | string = snapshot;
+  return () => {
+    if (typeof source !== "string") source = JSON.stringify(source);
+    return source;
+  };
+};
+
 const asyncConvention: Convention = {
   form: "async",
   intro: [
@@ -496,10 +505,10 @@ const asyncConvention: Convention = {
   ].join("\n\n"),
   heading: "Tools scripts can call (`await tools.<name>(args)`):",
   program: (tools) => {
-    const manifest = manifestOf(tools);
+    const manifest = manifestSource(manifestOf(tools));
     return {
       declarations: renderDeclarations("async", tools),
-      wrap: (code) => wrapAsync(bodyOf(code), manifest),
+      wrap: (code) => wrapAsync(bodyOf(code), manifest()),
     };
   },
 };
@@ -509,7 +518,7 @@ const ASYNC_OPEN = `${FIRST_PROBE}const __alchemyMain = async (tools) => {`;
 
 const wrapAsync = (
   { body, lines }: { readonly body: string; readonly lines: number },
-  manifest: Manifest,
+  manifest: string,
 ) => `${ASYNC_OPEN}${body}
 };
 ${LATER_PROBE}
@@ -519,7 +528,7 @@ const __alchemyImport = (name) => {
   throw new Error("Programs cannot import " + JSON.stringify(name) + ": everything a program can use is in scope.");
 };
 try {
-const __alchemyResult = await __alchemyMain(__alchemyTools(tools, ${JSON.stringify(manifest)},
+const __alchemyResult = await __alchemyMain(__alchemyTools(tools, ${manifest},
   // A tool's failure is made here, so it takes the stack of the call the program made.
   (call, failure) => (...args) => {
     const site = new Error();
@@ -560,7 +569,7 @@ const effectConvention = (names: ReadonlyArray<string>, runtime: string): Conven
   ].join("\n\n"),
   heading: "Tools scripts can call (`yield* tools.<name>(args)`):",
   program: (tools) => {
-    const manifest = manifestOf(tools);
+    const manifest = manifestSource(manifestOf(tools));
     return {
       declarations: renderDeclarations("effect", tools),
       wrap: (code) => {
@@ -594,7 +603,7 @@ const __alchemyImport = (name) => {
   if (module !== undefined) return module;
   throw new Error("Programs cannot import " + JSON.stringify(name) + ": only these effect modules exist here: ${names.join(", ")}.");
 };
-const __alchemyScope = __alchemyTools(tools, ${JSON.stringify(manifest)},
+const __alchemyScope = __alchemyTools(tools, ${manifest()},
   // A tool's failure is made here, so it takes the stack of the call the program made.
   (call, failure) => (...args) => {
     const site = new Error();
