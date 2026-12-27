@@ -66,6 +66,7 @@ export const makeReports = Effect.gen(function* () {
       ),
     ),
     {
+      resolveProject: false,
       instructions:
         "The person who gave you the task follows it on a board. Call report_progress before you begin, however small the task is, whenever you move on to another part, and when something holds you up.",
     },

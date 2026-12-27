@@ -84,7 +84,10 @@ const AgentToolsLive = Layer.effect(
 );
 
 /** Answers what agents send to the program's tools. */
-const makeToolsEndpoint = Effect.fnUntraced(function* (instructions: string) {
+const makeToolsEndpoint = Effect.fnUntraced(function* (
+  instructions: string,
+  resolveProject = true,
+) {
   const { shell } = yield* programConnection;
   // Among all chats, because a subagent's isn't listed by itself.
   const projectOf = (threadId: string) =>
@@ -96,7 +99,7 @@ const makeToolsEndpoint = Effect.fnUntraced(function* (instructions: string) {
     (call, { headers }) =>
       Effect.gen(function* () {
         const threadId = headers[THREAD_HEADER];
-        const projectId = threadId && (yield* projectOf(threadId));
+        const projectId = resolveProject ? threadId && (yield* projectOf(threadId)) : undefined;
         return yield* Effect.provideService(call, Caller, { threadId, projectId });
       }),
     { global: true },
@@ -129,12 +132,17 @@ const makeToolsEndpoint = Effect.fnUntraced(function* (instructions: string) {
 /** Listens for agents if the program has started with tools, and tells the launcher. */
 const serveTools = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
-  const all = yield* Effect.flatMap(AgentTools, (tools) => Ref.get(tools.offered));
+  const tools = yield* AgentTools;
+  const all = yield* Ref.get(tools.offered);
   const offered = all.length > 0;
   if (offered) {
     const { port } = new URL(yield* Config.String(TOOLS_URL_ENV));
     const token = yield* Config.String(TOOLS_TOKEN_ENV);
-    const endpoint = yield* makeToolsEndpoint(all.filter(Boolean).join("\n\n"));
+    const skipped = tools.withoutProject ? yield* Ref.get(tools.withoutProject) : 0;
+    const endpoint = yield* makeToolsEndpoint(
+      all.filter(Boolean).join("\n\n"),
+      skipped !== all.length,
+    );
     yield* Effect.flatMap(HttpServer, (server) =>
       server.serve(only("authorization", `Bearer ${token}`, Effect.orDie(endpoint))),
     ).pipe(Effect.provide(NodeHttpServer({ hostname: LOOPBACK, port: Number(port) })));
