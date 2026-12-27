@@ -1,3 +1,4 @@
+import * as crypto from "node:crypto";
 import * as Artifacts from "alchemy/Artifacts";
 import { isResolved, stripEffects } from "alchemy/Diff";
 import * as Output from "alchemy/Output";
@@ -290,6 +291,32 @@ export const App: Platform<App, AppServices, Main<AppServices>, AppRuntimeContex
   { createRuntimeContext },
 );
 
+// Match sha256Object's ordered JSON array of [file, base64] pairs without
+// materializing the whole context as a JSON string and then as UTF-8 bytes.
+const contextHash = Effect.fnUntraced(function* (files: ReadonlyMap<string, string | Uint8Array>) {
+  const hash = crypto.createHash("sha256").update("[");
+  // Only the last chunk of a file may have base64 padding.
+  const chunkSize = 3 * 16384;
+  // Give other work a turn about every MiB, even across many smaller files.
+  let processed = 0;
+  let separator = "";
+  for (const [file, content] of files) {
+    hash.update(`${separator}[${JSON.stringify(file)},"`);
+    const bytes = Buffer.from(content);
+    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+      hash.update(bytes.toString("base64", offset, offset + chunkSize));
+      processed += Math.min(chunkSize, bytes.length - offset);
+      if (processed >= 1024 * 1024) {
+        yield* Effect.yieldNow;
+        processed = 0;
+      }
+    }
+    hash.update('"]');
+    separator = ",";
+  }
+  return hash.update("]").digest("hex").slice(0, 16);
+});
+
 /** Prepares a container build context. Running it is another resource's job. */
 export const LiveAppProvider = () =>
   Provider.effect(
@@ -308,9 +335,7 @@ export const LiveAppProvider = () =>
           const files = yield* buildFiles(root, product);
           files.set("Dockerfile", dockerfile(props, files));
           files.set(".dockerignore", "");
-          const hash = (yield* sha256Object(
-            [...files].map(([file, content]) => [file, Buffer.from(content).toString("base64")]),
-          )).slice(0, 16);
+          const hash = yield* contextHash(files);
           const directory = path.join(root, hash);
           return { product, root, files, hash, directory };
         }).pipe(Artifacts.cached(`app-${inputs}`));
