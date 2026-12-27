@@ -94,19 +94,20 @@ export class AgentSession extends Base {
         ? "alchemy:state:" + action.name
         : "alchemy:model";
     return this.storage.transaction(async (tx) => {
-      const current = await tx.get<string>(key);
       switch (action.op) {
         case "model":
         case "get":
-          return current;
+          return tx.get<string>(key);
         case "change":
           await tx.put(key, action.model);
           return action.model;
-        case "select":
+        case "select": {
+          const current = await tx.get<string>(key);
           if (current === undefined) await tx.put(key, action.model);
           return current ?? action.model;
+        }
         case "swap":
-          if (current !== action.expected) return false;
+          if ((await tx.get<string>(key)) !== action.expected) return false;
           await tx.put(key, action.value);
           return true;
         case "put":
