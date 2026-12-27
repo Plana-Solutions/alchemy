@@ -197,13 +197,17 @@ const transcript = Effect.fnUntraced(function* (
   requestId?: string,
   ordinal = 0,
   observe?: (event: Contracts.LoggedEvent) => void,
+  through = Infinity,
 ) {
   const items: SessionEntry[] = [];
   const steers = new Set<string>();
   let cursor = 0;
   while (true) {
     const from = cursor;
-    const page = yield* attempt(() => agent.page(scope, from, 128, requestId));
+    // A small forward page need not deserialize later tool outputs. Allow
+    // extra room for non-item events, then use full pages for sparse logs.
+    const count = from === 0 ? Math.min(128, through - ordinal + 3) : 128;
+    const page = yield* attempt(() => agent.page(scope, from, count, requestId));
     for (const event of page.events) {
       observe?.(event);
       const item = itemOf(event, steers);
@@ -211,6 +215,7 @@ const transcript = Effect.fnUntraced(function* (
     }
     if (!page.has_more) return items;
     if (page.next_cursor <= cursor) return yield* refuse("Nanocode log cursor did not advance");
+    if (ordinal >= through) return items;
     cursor = page.next_cursor;
   }
 });
@@ -993,7 +998,21 @@ function makeEngine(
           : [];
         if (!entry.active || (!desc && saved.length === limit)) return saved;
         const page = (reader: AgentRuntime.AgentRuntime) =>
-          transcript(reader, name, entry.active, entry.size);
+          transcript(
+            reader,
+            name,
+            entry.active,
+            entry.size,
+            undefined,
+            // Include the lookahead, excluding rows already in saved.
+            !desc &&
+              Number.isSafeInteger(entry.size) &&
+              Number.isSafeInteger(limit) &&
+              limit > 0 &&
+              Number.isSafeInteger(after ?? 0)
+              ? Math.max(entry.size, after ?? 0) + (limit - saved.length)
+              : Infinity,
+          );
         const tail = runtime
           ? yield* page(runtime)
           : yield* openRuntime(
