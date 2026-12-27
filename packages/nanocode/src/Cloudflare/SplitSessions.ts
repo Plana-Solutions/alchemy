@@ -352,11 +352,13 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           const log = new SplitLog(size);
           const entries: SessionEntry[] = [];
           yield* replay(key, log).pipe(
-            Stream.runForEachWhile((update) =>
+            Stream.chunks,
+            Stream.runForEachWhile((updates) =>
               Effect.sync(() => {
-                if (update.type !== "item") return true;
-                entries.push({ seq: update.seq, item: update.item });
-                return update.seq <= limit;
+                for (const update of updates) {
+                  if (update.type === "item") entries.push({ seq: update.seq, item: update.item });
+                }
+                return entries.length <= limit;
               }),
             ),
           );
