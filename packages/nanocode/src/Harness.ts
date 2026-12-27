@@ -15,7 +15,7 @@ import type { AnyModel, ModelService } from "@alchemy.run/ai/Model";
 import { storedAs } from "@alchemy.run/ai/Process";
 import { Sandboxes } from "@alchemy.run/ai/Sandbox";
 import type { SessionLive, SessionEntry } from "@alchemy.run/ai/Session";
-import { itemEvent } from "@alchemy.run/ai/SessionFrames";
+import { isSocketCursor, itemEvent } from "@alchemy.run/ai/SessionFrames";
 import { ThreadStateStore, threadStateStoreOf } from "@alchemy.run/ai/ThreadState";
 import { isTool, isToolTag } from "@alchemy.run/ai/Tool";
 import { makeCallback, type Callback } from "alchemy/Callback";
@@ -305,6 +305,13 @@ function makeEngine(
       const emit = (event: SessionEvent) => {
         for (const listener of followers) listener(event);
       };
+      let socketFollowers = 0;
+      const publish = (entries: SessionEntry[]) => {
+        if (!followers.size) return;
+        for (const entry of entries) {
+          emit(socketFollowers > 1 ? itemEvent(entry) : { type: "item", ...entry });
+        }
+      };
       const status = () => {
         const { live: _, ...rest } = state;
         return { type: "status" as const, ...rest };
@@ -471,7 +478,7 @@ function makeEngine(
                 size === undefined ? undefined : id,
                 size,
               );
-              for (const item of entries) emit(itemEvent(item));
+              publish(entries);
             }).pipe(
               task,
               Effect.catchCause(() =>
@@ -746,7 +753,7 @@ function makeEngine(
         for (const call of calls) metric(call);
         timing?.finish(report.status, runtime.memoryBytes);
         Object.assign(entry, checkpoint);
-        for (const item of entries) emit(itemEvent(item));
+        publish(entries);
         const waiter = waiters.get(report.request_id);
         if (waiter) {
           waiters.delete(report.request_id);
@@ -1201,8 +1208,10 @@ function makeEngine(
               return { items, next: all.length > take ? items.at(-1)?.seq : undefined };
             }),
           ),
-        events: ({ after = 0 } = {}) =>
-          Stream.callback((queue) =>
+        events: (options = {}) => {
+          const { after = 0 } = options;
+          const socket = isSocketCursor(options);
+          return Stream.callback((queue) =>
             Effect.acquireRelease(
               task(
                 Effect.gen(function* () {
@@ -1220,13 +1229,19 @@ function makeEngine(
                   for (const entry of entries) Queue.offerUnsafe(queue, { type: "item", ...entry });
                   follow({ type: "live", text: "", tools: [], ...state.live });
                   followers.add(follow);
+                  if (socket) socketFollowers++;
                   if (revision !== before) notify();
                   return follow;
                 }),
               ),
-              (follow) => Effect.sync(() => void followers.delete(follow)),
+              (follow) =>
+                Effect.sync(() => {
+                  followers.delete(follow);
+                  if (socket) socketFollowers--;
+                }),
             ),
-          ),
+          );
+        },
         delete: task(
           Effect.gen(function* () {
             const row = yield* identity;

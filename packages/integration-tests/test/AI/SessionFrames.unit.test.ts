@@ -19,8 +19,8 @@ describe("Session socket frames", { tags: ["unit"] }, () => {
       const frame = sessionFrames(encode);
       const entry = result();
       const event = itemEvent(entry);
-      expect(Object.isFrozen(event)).toBe(true);
-      expect(event.type === "item" && Object.isFrozen(event.item)).toBe(true);
+      expect(Object.isFrozen(event)).toBe(false);
+      expect(event.type === "item" && Object.isFrozen(event.item)).toBe(false);
       const expected = JSON.stringify({ type: "item", ...entry });
       expect(frame("one", event)).toBe(expected);
       entry.item.output = "changed";
@@ -36,6 +36,38 @@ describe("Session socket frames", { tags: ["unit"] }, () => {
       frame("one", small);
       expect(calls).toBe(6);
     }),
+  );
+
+  test.effect(
+    "observes edits, reordered fields, getters and a replaced item after a cache hit",
+    () =>
+      Effect.sync(() => {
+        const frame = sessionFrames((event) => JSON.stringify(event));
+        const event = itemEvent(result());
+        if (event.type !== "item") throw new Error("expected an item");
+        const check = () => expect(frame("one", event)).toBe(JSON.stringify(event));
+        check();
+        check();
+        Object.assign(event, { seq: 4 });
+        Object.assign(event.item, { output: "y".repeat(65536), name: "updated" });
+        check();
+        Reflect.deleteProperty(event.item, "name");
+        Object.assign(event.item, { name: "updated" });
+        check();
+        let calls = 0;
+        Object.defineProperty(event.item, "name", { get: () => String(++calls) });
+        expect(JSON.parse(frame("one", event)).item.name).toBe("1");
+        expect(JSON.parse(frame("one", event)).item.name).toBe("2");
+        const replacement = new Proxy(result().item, {
+          getPrototypeOf() {
+            throw new Error("must not inspect a replacement");
+          },
+        });
+        Object.assign(event, { item: replacement });
+        check();
+        replacement.output = "changed";
+        check();
+      }),
   );
 
   test.effect("keeps nested extensions live and preserves field order", () =>
