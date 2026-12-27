@@ -969,6 +969,8 @@ function makeEngine(
             if (alarm && !driving)
               yield* alarm.schedule(name, { every: "10 seconds", payload: name });
             if (!existing) {
+              // A paused write can reach the inbox but fail before start() resets the queue.
+              if (entry.paused) snapshot.dirty = true;
               yield* attempt(() => inbox.add(id, prompt, sent.model?.modelName, images, files));
               yield* submit(session, id, prompt, sent.model?.modelName, images, files);
             }
@@ -1191,7 +1193,7 @@ function makeEngine(
               const entry = yield* identity;
               if (entry && id !== entry.active) {
                 const { runtime, inbox } = yield* open();
-                if (driving) snapshot.dirty = true;
+                if (driving || entry.paused) snapshot.dirty = true;
                 const result = yield* attempt(() => runtime.cancel(name, id, {}));
                 if (result.dequeued || result.turn?.report.status === "cancelled") {
                   yield* attempt(() => inbox.clear(id));
@@ -1210,7 +1212,9 @@ function makeEngine(
         state: task(
           Effect.gen(function* () {
             const runtime = yield* resume;
-            if (runtime) yield* snapshot.flush(runtime);
+            // Reconcile a failed paused write without starting the drain.
+            if (runtime || snapshot.dirty)
+              yield* snapshot.flush(runtime ?? (yield* open()).runtime);
             if (!driving && alarm) yield* alarm.cancel(name);
             return state;
           }),

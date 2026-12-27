@@ -399,6 +399,68 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
     { timeout: 10000 },
   );
   test.effect(
+    "reconciles partial writes on paused status and replay without restarting the drain",
+    () =>
+      Effect.gen(function* () {
+        const storage = yield* Storage;
+        const host = Effect.isEffect(storage.sql) ? yield* storage.sql : storage.sql;
+        let dispatches = 0;
+        const live = Layer.mergeAll(
+          HarnessLive,
+          RuntimeContext.phantom,
+          cannedLive(
+            Effect.sync(() => {
+              dispatches++;
+            }),
+          ),
+        ).pipe(
+          Layer.provideMerge(
+            Layer.succeed(Storage, {
+              ...storage,
+              sql: {
+                ...host,
+                transaction: (kind, op, statements, ...args) => {
+                  if (op === "checkpoint") throw new Error("checkpoint unavailable");
+                  const result = host.transaction(kind, op, statements, ...args);
+                  if (op === "inbox" && statements.some(([, id]) => id === "next")) {
+                    // Simulate losing the response after the inbox change committed.
+                    return Promise.resolve(result).then(() => {
+                      throw new Error("lost inbox response");
+                    });
+                  }
+                  return result;
+                },
+              },
+            }),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const session = (yield* Harness({ models: [Canned] })).session("paused");
+          expect((yield* Effect.flip(session.prompt("first-marker"))).message).toContain(
+            "checkpoint unavailable",
+          );
+          const send = session.send("queued", { requestId: "next" });
+          expect((yield* Effect.flip(send)).message).toContain("lost inbox response");
+          const before = yield* session.status;
+          expect(before).toMatchObject({
+            status: "idle",
+            stopReason: "error",
+            queued: [{ id: "next" }],
+          });
+          expect((yield* Effect.flip(session.withdraw("next"))).message).toContain(
+            "lost inbox response",
+          );
+          expect(yield* session.events().pipe(Stream.runHead)).toMatchObject({
+            value: { type: "status", status: "idle", stopReason: "error", queued: [] },
+          });
+          expect((yield* session.status).queued).toEqual([]);
+          expect(before.queued.map((q) => q.id)).toEqual(["next"]);
+          expect(dispatches).toBe(1);
+        }).pipe(Effect.provide(live));
+      }).pipe(Effect.provide(SqliteStorage(":memory:"))),
+    { timeout: 10000 },
+  );
+  test.effect(
     "withdraw a queued turn and interrupt the active one",
     () =>
       Effect.gen(function* () {
