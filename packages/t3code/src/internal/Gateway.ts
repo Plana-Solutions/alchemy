@@ -278,7 +278,8 @@ const onRequest =
     const allowed = isApi(url) ? cors(request) : [];
     if (isApi(url) && isPreflight(request)) return allowRequest(request, response);
     const target = await route(request, options);
-    if (response.destroyed) return;
+    // The socket can be destroyed before Node closes the response.
+    if (response.destroyed || request.socket.destroyed) return;
     if ("status" in target) return refuse(response, target, allowed);
     // Without this, Node sends a chunked body of a GET or DELETE unframed, and
     // its bytes become the next request on the connection.
