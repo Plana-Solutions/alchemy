@@ -638,15 +638,19 @@ function makeEngine(
           reusable: !waitUntil && !recover && !acting && !options.tools.length && !workspace,
         };
         if (entry.active) metric({ type: "resume" });
+        // Decode every missing turn's media before submitting or clearing any row.
+        // A corrupt later attachment must leave the entire inbox untouched.
+        const recovery: Effect.Effect<unknown, HarnessError>[] = [];
         for (const row of yield* attempt(() => inbox.list())) {
           const turn = yield* attempt(() => runtime.turn(name, row.id));
           if (turn?.last_seq != null && row.id !== entry.active)
-            yield* attempt(() => inbox.clear(row.id));
+            recovery.push(attempt(() => inbox.clear(row.id)));
           else if (!turn) {
             const { images, files } = yield* attempt(row.media);
-            yield* submit(session, row.id, row.text, row.model, images, files);
+            recovery.push(submit(session, row.id, row.text, row.model, images, files));
           }
         }
+        for (const action of recovery) yield* action;
         return session;
       });
       const open = Effect.fnUntraced(function* (model?: AnyModel) {
