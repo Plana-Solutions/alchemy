@@ -74,7 +74,7 @@ const ensureRelease = Effect.fn(function* (version: Version, releasesDir: string
   // Beside the final directory, so the rename below stays on one file system.
   const work = yield* fs.makeTempDirectoryScoped({ directory: releasesDir, prefix: ".download-" });
   const archive = path.join(work, "archive");
-  const digest = yield* HttpClient.HttpClient.pipe(
+  const download = HttpClient.HttpClient.pipe(
     Effect.map(HttpClient.filterStatusOk),
     Effect.flatMap((http) => http.get(url)),
     Effect.flatMap((response) =>
@@ -87,9 +87,29 @@ const ensureRelease = Effect.fn(function* (version: Version, releasesDir: string
         );
       }),
     ),
+  );
+  const digest = yield* Effect.gen(function* () {
+    const { attempt } = yield* Schedule.CurrentMetadata;
+    if (attempt > 0) {
+      // During backoff another launcher may rename its verified release into place.
+      // Check once more at the retry deadline before starting another download.
+      const published = fs.exists(directory).pipe(Effect.orElseSucceed(() => false));
+      const ready = yield* published.pipe(
+        Effect.repeat({
+          schedule: Schedule.min([
+            Schedule.exponential("25 millis"),
+            Schedule.spaced("500 millis"),
+          ]),
+          until: (exists) => exists,
+        }),
+        Effect.timeoutOrElse({ duration: 1000 * 2 ** (attempt - 1), orElse: () => published }),
+      );
+      if (ready) return;
+    }
+    return yield* download;
+  }).pipe(
     // About a minute: GitHub answers 5xx for that long now and then.
     Effect.retry({
-      schedule: Schedule.exponential("1 second"),
       times: 6,
       // Not a full disk or a refusal. An answer that is cut short is a `DecodeError`.
       while: (error) =>
@@ -100,6 +120,7 @@ const ensureRelease = Effect.fn(function* (version: Version, releasesDir: string
       (cause) => new RuntimeError({ message: `Could not download ${url}: ${cause.message}` }),
     ),
   );
+  if (digest === undefined) return directory;
   const expected = releases[version].archives[target];
   if (digest !== expected) {
     return yield* new RuntimeError({
