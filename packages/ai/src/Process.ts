@@ -894,16 +894,15 @@ const prepare = (
     const names = new Map<unknown, string>();
     const seen = new Set<Definition>();
 
-    /** How each term that acts as someone stores who that is. */
-    const encoders: Array<(context: Context.Context<never>) => Effect.Effect<Stored>> = [];
-    /** How a session's `as` is stored for middleware of tools and models this process lists. */
-    const captureAs = (as: Context.Context<never>) =>
-      RequestContext.capture.pipe(Effect.provideContext(as));
+    // All mentions that act as someone use the same session identity.
+    let needsStart = false;
     /**
      * A tool that lists middleware, as one whose every call runs through it
      * as the call's session acts.
      */
-    const guarded = guardTools(identity, context, state.guarded, () => encoders.push(captureAs));
+    const guarded = guardTools(identity, context, state.guarded, () => {
+      needsStart = true;
+    });
     /** What each mentioned binding gives the sandbox of this process's sessions. */
     const grants: Array<SandboxGrantEnv> = [];
     /** What the model reads for each, once it has been read. */
@@ -932,7 +931,7 @@ const prepare = (
         const granted = yield* mention.tools as Effect.Effect<ReadonlyArray<AnyTool>>;
         const acts = mention.acts === true;
         const resolved = acts ? granted.map(acting) : granted;
-        if (acts) encoders.push(captureAs);
+        if (acts) needsStart = true;
         mentions.set(ref, resolved);
         return resolved;
       });
@@ -990,7 +989,7 @@ const prepare = (
               const local = client["~definition"];
               // Its sessions act as someone: one this process starts acts as whoever it does.
               if ((ref as { readonly "~actsAs"?: boolean })["~actsAs"] === true) {
-                encoders.push(captureAs);
+                needsStart = true;
               }
               children.set(ref.processName, {
                 name: ref.processName,
@@ -1049,7 +1048,7 @@ const prepare = (
         model as unknown as Context.Key<unknown, ModelService>,
       );
       if (Option.isSome(service) && service.value.needsAs) {
-        encoders.push(captureAs);
+        needsStart = true;
         break;
       }
     }
@@ -1166,7 +1165,7 @@ const prepare = (
       return instructions;
     };
 
-    return { every, models, grants, context, naming, instructionsOn, encoders };
+    return { every, models, grants, context, naming, instructionsOn, needsStart };
   });
 
 /** Compile a remote host's process with the same mentions and grants as a local harness.
@@ -1242,7 +1241,7 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
 
     const { model: defaultModel } = yield* DefaultModel;
     let service: ProcessService<any>;
-    const { every, models, grants, context, naming, instructionsOn, encoders } = yield* prepare(
+    const { every, models, grants, context, naming, instructionsOn, needsStart } = yield* prepare(
       definition,
       defaultModel,
       state,
@@ -1268,11 +1267,13 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
       ...(grants.length === 0 ? {} : { sandbox: { sessions: `${definition.name}/`, grants } }),
     });
 
-    /** Whether a session has to be started before it is sent anything: it acts as someone. */
-    const needsStart = () => encoders.length > 0;
+    const captureAs = (as: Context.Context<never>) =>
+      Effect.map(Effect.provideContext(RequestContext.capture, as), (stored): Stored =>
+        Object.assign({}, stored),
+      );
     const started = (key: string) =>
       Effect.flatMap(sessionOf(key), (session) =>
-        !needsStart()
+        !needsStart
           ? Effect.succeed(session)
           : Effect.flatMap(session.exists, (exists) =>
               exists
@@ -1296,28 +1297,17 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
       "~exists": (key: string) => Effect.flatMap(sessionOf(key), (session) => session.exists),
       "~model": (name: string) => state.models.get(name),
       "~stored": (as: Context.Context<never>) =>
-        encoders.length === 0
-          ? Effect.succeed(undefined)
-          : Effect.map(
-              Effect.forEach(encoders, (encode) => encode(as)),
-              (stored): Stored => Object.assign({}, ...stored),
-            ),
+        needsStart ? captureAs(as) : Effect.succeed(undefined),
       start: (key: string, options?: StartWith) =>
         Effect.gen(function* () {
           const engine = yield* harness.open;
           const session = yield* sessionOf(key);
           if (yield* session.exists) return;
-          const as =
-            encoders.length === 0
-              ? undefined
-              : (options?.[STORED] ??
-                (options?.as === undefined
-                  ? undefined
-                  : Object.assign(
-                      {},
-                      ...(yield* Effect.forEach(encoders, (encode) => encode(options.as!))),
-                    )));
-          if (encoders.length > 0 && as === undefined) {
+          const as = needsStart
+            ? (options?.[STORED] ??
+              (options?.as === undefined ? undefined : yield* captureAs(options.as)))
+            : undefined;
+          if (needsStart && as === undefined) {
             return yield* new HarnessError({
               message: `A session of ${definition.name} acts as someone: start it with \`as\`.`,
             });
@@ -1336,9 +1326,9 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
           // What is kept beside the session goes first: a delete that fails
           // halfway is run again, and finds the session to learn the id from.
           // State the harness keeps itself goes with the session.
-          if (needsStart() || engine.state === undefined) {
+          if (needsStart || engine.state === undefined) {
             const id = yield* session.open();
-            if (needsStart()) yield* engine.values.delete(`as:${id}`);
+            if (needsStart) yield* engine.values.delete(`as:${id}`);
             if (engine.state === undefined) yield* engine.values.delete(threadStateKey(id));
           }
           yield* session.delete;
@@ -1355,7 +1345,7 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
             Effect.gen(function* () {
               const session = yield* sessionOf(key);
               // Open it, so a reader who arrives before the first message sees that message.
-              if (!needsStart()) yield* session.open();
+              if (!needsStart) yield* session.open();
               return session.events(options);
             }),
           ),

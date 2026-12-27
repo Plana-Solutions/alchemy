@@ -17,6 +17,7 @@ import { RuntimeContext } from "alchemy/RuntimeContext";
 import { SandboxGrantTypeId, type SandboxGrantable } from "alchemy/Sandbox";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
 import { LanguageModel, Response } from "effect/ai";
+import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -785,6 +786,47 @@ describe("AI.Process: middleware on what it mentions", { tags: ["unit", "local"]
       }),
     ),
   );
+
+  it.effect("captures identity once per start or stored request", () => {
+    class HelpDesk extends AI.Process<HelpDesk>()("HelpDesk", { as: [Customer] }) {}
+    const HelpDeskLive = HelpDesk.toLayer({ description: "Help customers." })`
+      Identify the customer with ${WhoAmI} or ask the ${Concierge}.
+    `;
+    return run((harness) =>
+      Effect.gen(function* () {
+        const desk = yield* HelpDesk;
+        // Even a context registered after the process was compiled travels with the session.
+        class Account extends Alchemy.RequestContext<Account>()(
+          "Test/HelpDeskAccount",
+          Schema.Struct({ id: Schema.String }),
+        ) {}
+        let reads = 0;
+        const actor = (name: string) =>
+          Context.merge(
+            Customer.context(name),
+            Account.context({
+              get id() {
+                reads++;
+                return name;
+              },
+            }),
+          );
+        yield* desk.start("a", { as: actor("ada") });
+        expect(reads).toBe(1);
+        yield* desk.start("a", { as: actor("bob") });
+        expect(reads).toBe(1);
+        expect(yield* desk["~stored"]!(actor("bob"))).toEqual({
+          [Customer.key]: "bob",
+          [Account.key]: { id: "bob" },
+        });
+        expect(reads).toBe(2);
+        expect(JSON.parse(harness.values.get("as:HelpDesk/a")!)).toEqual({
+          [Customer.key]: "ada",
+          [Account.key]: { id: "ada" },
+        });
+      }).pipe(Effect.provide(HelpDeskLive)),
+    );
+  });
 
   it.effect("gives a middleware's refusal to the model as the tool's error", () =>
     run((harness) =>
