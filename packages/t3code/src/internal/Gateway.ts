@@ -9,6 +9,7 @@
 import * as http from "node:http";
 import * as net from "node:net";
 import type { Duplex } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
 import * as Effect from "effect/Effect";
 import { API_PATH, GATEWAY_TOKEN_HEADER, SESSION_HEADER } from "./AppDirectory.ts";
 import { IDENTITY_PATH, type Identity } from "./Protocol.ts";
@@ -201,7 +202,8 @@ const waitForPort = async (
       socket.on("error", () => resolve(false));
     });
     if (open || Date.now() > deadline) return open;
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    // A pending retry shouldn't keep Node running after the gateway closes.
+    await sleep(100, undefined, { ref: false });
   }
   return false;
 };
@@ -316,6 +318,8 @@ const onUpgrade =
       return;
     }
     const upstream = net.connect(target.port, LOOPBACK, () => {
+      // The client can disappear while the upstream connection is opening.
+      if (socket.destroyed) return void upstream.destroy();
       const headers: Headers = [
         ...target.headers,
         ["Connection", "Upgrade"],
