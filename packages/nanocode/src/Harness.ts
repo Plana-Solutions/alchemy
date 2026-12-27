@@ -414,6 +414,7 @@ function makeEngine(
           yield* attempt(() => inbox.clear(id));
           return yield* refuse(result.submitted);
         }
+        return result.submitted === "accepted" ? result.turn : undefined;
       });
       const resolveModel = Effect.fnUntraced(function* (name: string, entry?: Identity) {
         const model = yield* findModel(name);
@@ -701,6 +702,32 @@ function makeEngine(
         }
         if (snapshot.dirty) yield* snapshot.refresh((yield* open()).runtime);
       });
+      // If publication fails, a listener may see a pause before pending()
+      // works again. Keep only changes confirmed by the SDK, without marking
+      // the snapshot clean. A string identifies a confirmed withdrawal.
+      const rememberQueueWrite = (change: Contracts.TurnView | string) => {
+        if (!followers.size || !snapshot.dirty) return;
+        if (typeof change === "string") {
+          state = { ...state, queued: state.queued.filter((q) => q.id !== change) };
+          return;
+        }
+        const id = change.report.request_id;
+        const text = (change.metadata as { text?: unknown } | null)?.text;
+        if (
+          change.report.status === "queued" &&
+          typeof text === "string" &&
+          id !== current?.active &&
+          !state.queued.some((q) => q.id === id)
+        )
+          state = { ...state, queued: [...state.queued, { id, text, delivery: "queue" }] };
+      };
+      const afterQueueWrite = <A>(
+        effect: Effect.Effect<A, HarnessError>,
+        change: Contracts.TurnView | string | undefined,
+      ) =>
+        !followers.size || change === undefined
+          ? effect
+          : effect.pipe(Effect.tapError(() => Effect.sync(() => rememberQueueWrite(change))));
       const queueChanged = (runtime: AgentRuntime.AgentRuntime) => {
         if (!driving || !current?.active || followers.size) return snapshot.refresh(runtime);
         // Drop the stale queue once per unobserved burst. Callers may still
@@ -784,15 +811,20 @@ function makeEngine(
         return { ...idle, stopReason, usage, ...(error === undefined ? {} : { error }) };
       });
       const reportPause = (error: string) => {
-        // Report the failure immediately. Keep a known queue, or leave a
-        // deferred snapshot dirty for the next status or subscription.
-        state = {
-          status: "idle",
-          stopReason: "error",
-          error,
-          queued: snapshot.dirty ? [] : state.queued,
-        };
-        emit(status());
+        // A failed refresh must not turn a nonempty queue into an empty one.
+        // Only existing listeners get this provisional view. New readers retry.
+        let queue = state.queued;
+        if (snapshot.dirty)
+          queue = followers.size ? queue.filter((q) => q.id !== current?.active) : [];
+        state = { status: "idle", stopReason: "error", error, queued: queue };
+        emit(
+          snapshot.dirty
+            ? {
+                ...status(),
+                error: error + "\nShowing the last known queue until refresh succeeds.",
+              }
+            : status(),
+        );
       };
       const pause = (error: unknown) =>
         Effect.suspend(() =>
@@ -933,10 +965,12 @@ function makeEngine(
           stopped = yield* task(finish(step.session, report));
         }
       });
-      const start = () => {
+      const start = (turns?: Contracts.TurnView[]) => {
         if (driving) return;
         driving = true;
-        update({ status: "working", queued: [] });
+        // On retry, keep the queue visible until the drain selects the next turn.
+        const queue = followers.size && turns ? queued(turns) : state.queued;
+        update({ status: "working", queued: followers.size ? queue : [] });
         // The first drain read can fail before it publishes the recovered queue.
         snapshot.dirty = true;
         // The drain outlives the request that started it, so it runs on a fiber of its own.
@@ -944,9 +978,10 @@ function makeEngine(
         waitUntil?.(work);
       };
       const continueQueue = Effect.fnUntraced(function* (session: Session, stopped: SessionState) {
-        if ((yield* attempt(() => session.runtime.pending(name))).length) {
+        const turns = yield* attempt(() => session.runtime.pending(name));
+        if (turns.length) {
           if (alarm) yield* alarm.schedule(name, { every: "10 seconds", payload: name });
-          start();
+          start(turns);
         } else {
           if (alarm) yield* alarm.cancel(name);
           update(stopped);
@@ -995,11 +1030,12 @@ function makeEngine(
                   );
             if (alarm && !driving)
               yield* alarm.schedule(name, { every: "10 seconds", payload: name });
+            let submitted: Contracts.TurnView | undefined;
             if (!existing) {
               // A paused write can reach the inbox but fail before start() resets the queue.
               if (entry.paused) snapshot.dirty = true;
               yield* attempt(() => inbox.add(id, prompt, sent.model?.modelName, images, files));
-              yield* submit(session, id, prompt, sent.model?.modelName, images, files);
+              submitted = yield* submit(session, id, prompt, sent.model?.modelName, images, files);
             }
             if (entry.paused) {
               entry.paused = undefined;
@@ -1010,7 +1046,7 @@ function makeEngine(
             // eager notification for followers without invalidating a clean poll.
             if (driving && (!existing || followers.size || !entry.active)) {
               if (existing) snapshot.dirty = true;
-              yield* queueChanged(runtime);
+              yield* afterQueueWrite(queueChanged(runtime), submitted);
             }
             start();
             if (delivery !== "prompt") return accepted;
@@ -1222,8 +1258,12 @@ function makeEngine(
                 const { runtime, inbox } = yield* open();
                 if (driving || entry.paused) snapshot.dirty = true;
                 const result = yield* attempt(() => runtime.cancel(name, id, {}));
-                if (result.dequeued || result.turn?.report.status === "cancelled") {
-                  yield* attempt(() => inbox.clear(id));
+                const removed = result.dequeued || result.turn?.report.status === "cancelled";
+                if (removed) {
+                  yield* afterQueueWrite(
+                    attempt(() => inbox.clear(id)),
+                    id,
+                  );
                   const waiter = waiters.get(id);
                   if (waiter)
                     Deferred.doneUnsafe(
@@ -1232,7 +1272,7 @@ function makeEngine(
                     );
                   waiters.delete(id);
                 }
-                yield* queueChanged(runtime);
+                yield* afterQueueWrite(queueChanged(runtime), removed ? id : undefined);
               }
             }),
           ),
