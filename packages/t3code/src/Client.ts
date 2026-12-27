@@ -2,6 +2,7 @@ import * as crypto from "node:crypto";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import * as HttpClient from "effect/http/HttpClient";
 import { isHttpClientError } from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -239,6 +240,21 @@ const toServerThreads = (threads: ReadonlyArray<ShellThread>): ReadonlyArray<Ser
 const isSame = (a: ServerThread, b: ServerThread) =>
   Equal.equals({ ...a, updatedAt: null }, { ...b, updatedAt: null });
 
+const ProjectSnapshot = Schema.Struct({
+  projects: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      title: Schema.String,
+      workspaceRoot: Schema.String,
+      defaultModelSelection: Schema.NullOr(
+        Schema.Struct({ instanceId: Schema.String, model: Schema.String }),
+      ),
+      archivedAt: Schema.String.pipe(Schema.NullOr, Schema.optional),
+      deletedAt: Schema.String.pipe(Schema.NullOr, Schema.optional),
+    }),
+  ),
+});
+
 const isMessage = Schema.Literals(["user_message", "assistant_message"]);
 
 /** T3 has some thirty kinds of items in a chat, and new releases add more. */
@@ -277,6 +293,30 @@ export const ClientLive = Layer.effect(
   Effect.gen(function* () {
     const connection = yield* programConnection;
     const shell = Effect.mapError(connection.shell, toError);
+    // Close unread responses before falling back, even if the server keeps writing.
+    const projectHttp = HttpClient.makeWith(
+      (request: Effect.Effect<HttpClientRequest.HttpClientRequest>) =>
+        Effect.flatMap(request, connection.request),
+      Effect.succeed,
+    ).pipe(HttpClient.withScope);
+    const projectSnapshot = projectHttp.get("/api/projects").pipe(
+      Effect.flatMap((response) =>
+        // Some shell-only servers return their index page for unknown routes.
+        response.status === 200 &&
+        response.url === response.request.url &&
+        /^text\/html(?:\s*;|$)/i.test(response.headers["content-type"] ?? "")
+          ? Effect.succeed(undefined)
+          : HttpClientResponse.schemaBodyJson(ProjectSnapshot)(response),
+      ),
+      Effect.scoped,
+      Effect.catchIf(
+        (error) =>
+          isHttpClientError(error) &&
+          (error.response?.status === 404 || error.response?.status === 405),
+        () => Effect.succeed(undefined),
+      ),
+      Effect.mapError(toError),
+    );
     const call = <A, E extends { readonly message: string }>(
       run: Parameters<typeof connection.call<A, E>>[0],
     ) => Effect.mapError(connection.call(run), toError);
@@ -344,16 +384,18 @@ export const ClientLive = Layer.effect(
 
     return {
       models,
-      projects: Effect.map(shell, ({ projects }) =>
-        projects
-          .filter(({ archivedAt }) => !archivedAt)
+      projects: Effect.gen(function* () {
+        const { projects }: typeof ProjectSnapshot.Type =
+          (yield* projectSnapshot) ?? (yield* shell);
+        return projects
+          .filter(({ archivedAt, deletedAt }) => !archivedAt && deletedAt == null)
           .map(({ id, title, workspaceRoot, defaultModelSelection }) => ({
             id,
             title,
             path: workspaceRoot,
             defaultModel: defaultModelSelection,
-          })),
-      ),
+          }));
+      }),
       threads: Effect.map(shell, ({ threads }) => toServerThreads(threads)),
       startThread: Effect.fnUntraced(function* ({ projectId, prompt, title, model, runtimeMode }) {
         const { projects, threads } = yield* shell;

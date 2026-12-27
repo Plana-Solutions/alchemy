@@ -15,6 +15,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -867,6 +868,48 @@ describe("T3Code.Client", { tags: ["local", "provider:t3code"] }, () => {
     );
     return yield* clientAt(`http://127.0.0.1:${(server.address() as net.AddressInfo).port}`, "");
   });
+
+  test(
+    "listing projects closes unsupported responses before falling back to the shell",
+    Effect.gen(function* () {
+      const project = { id: "p", title: "Test", workspaceRoot: "/p", defaultModelSelection: null };
+      const projects = [project, { ...project, id: "archived", archivedAt: at }];
+      const expected = [{ id: "p", title: "Test", path: "/p", defaultModel: null }];
+      let reply = Response.json({ projects });
+      let previous: AbortSignal | undefined;
+      let shells = 0;
+      const http = HttpClient.make((request, url, signal) => {
+        if (url.pathname === "/api/orchestration/shell") {
+          expect(previous?.aborted).toBe(true);
+          shells++;
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(request, Response.json({ projects, threads: [] })),
+          );
+        }
+        expect(url.pathname).toBe("/api/projects");
+        previous = signal;
+        return Effect.succeed(HttpClientResponse.fromWeb(request, reply));
+      });
+      const client = yield* clientAt("http://localhost", "test").pipe(
+        Effect.provideService(HttpClient.HttpClient, http),
+      );
+      expect(yield* client.projects).toEqual(expected);
+      expect(shells).toBe(0);
+      for (const status of [404, 405, 200]) {
+        reply = new Response(new ReadableStream(), {
+          status,
+          headers: { "content-type": "text/html" },
+        });
+        expect(yield* client.projects).toEqual(expected);
+      }
+      reply = new Response(null, { status: 401 });
+      expect((yield* Effect.flip(client.projects))._tag).toBe("T3Code.ClientError");
+      reply = Response.json({ projects: [{}] });
+      expect((yield* Effect.flip(client.projects))._tag).toBe("T3Code.ClientError");
+      expect(shells).toBe(3);
+    }).pipe(Effect.scoped),
+    { timeout: 30_000 },
+  );
 
   test(
     "what an agent sends in passing isn't among the messages",
