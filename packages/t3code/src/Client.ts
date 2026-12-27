@@ -312,7 +312,9 @@ export const ClientLive = Layer.effect(
       Effect.catchIf(
         (error) =>
           isHttpClientError(error) &&
-          (error.response?.status === 404 || error.response?.status === 405),
+          (error.response?.status === 404 || error.response?.status === 405) &&
+          // A missing redirect target says nothing about the project route.
+          error.response.url === error.response.request.url,
         () => Effect.succeed(undefined),
       ),
       Effect.mapError(toError),

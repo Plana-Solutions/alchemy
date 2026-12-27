@@ -904,6 +904,11 @@ describe("T3Code.Client", { tags: ["local", "provider:t3code"] }, () => {
       }
       reply = new Response(null, { status: 401 });
       expect((yield* Effect.flip(client.projects))._tag).toBe("T3Code.ClientError");
+      for (const status of [404, 405]) {
+        reply = new Response(null, { status });
+        Object.defineProperty(reply, "url", { value: "http://localhost/login" });
+        expect((yield* Effect.flip(client.projects))._tag).toBe("T3Code.ClientError");
+      }
       reply = Response.json({ projects: [{}] });
       expect((yield* Effect.flip(client.projects))._tag).toBe("T3Code.ClientError");
       expect(shells).toBe(3);
