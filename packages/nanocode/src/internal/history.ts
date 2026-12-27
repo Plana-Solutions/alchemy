@@ -114,6 +114,16 @@ function append(previous: string, delta: unknown, offset: unknown, received: num
   return previous + text.slice(overlap);
 }
 
+const outputLimit = 4096;
+
+function liveOutput(output: string, previous?: string) {
+  if (previous && output.length < outputLimit) return (previous + output).slice(-outputLimit);
+  const tail = output.slice(-outputLimit);
+  // A slice can pin the entire result in V8. Join two nonempty parts so
+  // V8 copies just the tail, preserving even unpaired UTF-16 surrogates.
+  return output.length > outputLimit ? [tail[0], tail.slice(1)].join("") : tail;
+}
+
 export class Progress {
   private readonly received = new Map<unknown, number>();
 
@@ -172,10 +182,10 @@ export class Progress {
           next = { ...tool, status: "pending", input: value };
         }
         if (frame.type === "tool_output")
-          next = { ...tool, output: ((previous?.output ?? "") + String(frame.text)).slice(-4096) };
+          next = { ...tool, output: liveOutput(String(frame.text), previous?.output) };
         if (frame.type === "tool_end") {
           const { output, isError } = toolResult(agent.payload);
-          next = { ...tool, status: isError ? "failed" : "completed", output: output.slice(-4096) };
+          next = { ...tool, status: isError ? "failed" : "completed", output: liveOutput(output) };
         }
         if (frame.type === "tool_start" || frame.type === "tool_end") timed?.(next);
         const tools = previous
