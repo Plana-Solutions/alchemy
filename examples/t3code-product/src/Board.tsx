@@ -1,6 +1,6 @@
 import * as UI from "@alchemy.run/t3code/UI";
 import * as Effect from "effect/Effect";
-import { useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { defaults } from "./Api.ts";
 import { askForUpdate } from "./Chat.tsx";
 import { Desk } from "./Desk.ts";
@@ -83,6 +83,36 @@ function Card({
   );
 }
 
+// A report snapshot can change only timestamps or chats outside this column.
+const CardList = memo(
+  function CardList({
+    threads,
+    projects,
+    texts,
+  }: {
+    threads: ReadonlyArray<UI.Thread>;
+    projects: ReadonlyArray<UI.Project>;
+    texts: ReadonlyArray<string | undefined>;
+  }) {
+    return (
+      <ul>
+        {threads.map((thread, index) => (
+          <Card
+            key={thread.key}
+            thread={thread}
+            project={projects.find((p) => p.key === thread.projectKey)}
+            report={texts[index]}
+          />
+        ))}
+      </ul>
+    );
+  },
+  (prev, next) =>
+    prev.threads === next.threads &&
+    prev.projects === next.projects &&
+    prev.texts.every((text, index) => text === next.texts[index]),
+);
+
 /** Every chat by what it needs, or one project's when the address names it. */
 export const Board = Effect.gen(function* () {
   const desk = yield* Desk;
@@ -93,29 +123,27 @@ export const Board = Effect.gen(function* () {
     const project = projects.find((p) => p.projectId === path);
     // Foreman's server starts tasks in its own T3 Code, not in others a person has connected.
     const own = connections.some((c) => c.primary && c.environmentId === project?.environmentId);
-    const shown = threads.filter((t) => path === "" || t.projectId === path);
+    const lists = useMemo(() => {
+      const shown = threads.filter((t) => path === "" || t.projectId === path);
+      return columns
+        .filter(({ title }) => showDone || title !== "Done")
+        .map(({ title, statuses }) => ({ title, threads: shown.filter(inColumn(statuses)) }));
+    }, [threads, path, showDone]);
     return (
       <UI.Page title={project ? `${project.title} board` : "All work"}>
         {project && own && <NewTask project={project} />}
         {!ready && <p className="foreman-muted">Loading your chats…</p>}
         <div className="foreman-board">
-          {columns
-            .filter(({ title }) => showDone || title !== "Done")
-            .map(({ title, statuses }) => (
-              <section key={title} aria-label={title}>
-                <h2>{title}</h2>
-                <ul>
-                  {shown.filter(inColumn(statuses)).map((thread) => (
-                    <Card
-                      key={thread.key}
-                      thread={thread}
-                      project={projects.find((p) => p.key === thread.projectKey)}
-                      report={reports?.[thread.threadId]?.text}
-                    />
-                  ))}
-                </ul>
-              </section>
-            ))}
+          {lists.map(({ title, threads }) => (
+            <section key={title} aria-label={title}>
+              <h2>{title}</h2>
+              <CardList
+                threads={threads}
+                projects={projects}
+                texts={threads.map((thread) => reports?.[thread.threadId]?.text)}
+              />
+            </section>
+          ))}
         </div>
       </UI.Page>
     );
