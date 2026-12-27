@@ -1,12 +1,17 @@
 /** Where a `shell: "runner"` sandbox mounts the bucket. The shell works on a copy in `/workspace`. */
 export const mountPath = "/mnt/workspace";
 
+const state = "/var/tmp/workspace-sync";
+
+/** Creating this file in the sandbox stops the shell command started with the same `id`. */
+export const stopFile = (id: string) => state + ".stop-" + id;
+
 const script = `# Runs one shell command on a local copy of the bucket. The bucket's mount
 # cannot append, rename or link, so only changed files travel each way.
-import concurrent.futures, fcntl, json, os, shutil, subprocess, sys
+import concurrent.futures, fcntl, json, os, shutil, signal, subprocess, sys, threading, time
 
 REMOTE, LOCAL, STATE = sys.argv[1:4]
-CWD, SECONDS, COMMAND = sys.argv[4], float(sys.argv[5]), sys.argv[6]
+CWD, SECONDS, COMMAND, STOP = sys.argv[4], float(sys.argv[5]), sys.argv[6], sys.argv[7]
 SKIP = {"node_modules", ".venv", "__pycache__"}
 
 
@@ -23,6 +28,14 @@ def files(root):
             if os.path.isfile(path):
                 found[os.path.relpath(path, root)] = [s.st_size, s.st_mtime_ns]
     return found
+
+
+def stat(root, rel):
+    try:
+        s = os.stat(os.path.join(root, rel))
+    except FileNotFoundError:
+        return None
+    return [s.st_size, s.st_mtime_ns]
 
 
 def copy(rel, source, target):
@@ -83,39 +96,72 @@ def push():
 
         def send(rel):
             try:
+                now = stat(REMOTE, rel)
+                # Someone else saved this file later. The next pull brings theirs.
+                if now and now != state.get(rel, {}).get("remote") and now[1] > local[rel][1]:
+                    return
                 state[rel] = {"local": local[rel], "remote": copy(rel, LOCAL, REMOTE)}
             except OSError as error:
                 return f"{rel}: {error.strerror}"
 
         failed = [f for f in each(send, [r for r in local if state.get(r, {}).get("local") != local[r]]) if f]
         for rel in [r for r in state if r not in local]:
-            remove(REMOTE, rel)
+            if stat(REMOTE, rel) == state[rel]["remote"]:
+                remove(REMOTE, rel)
             del state[rel]
     for line in failed:
         print("workspace: not saved, " + line, file=sys.stderr)
 
 
+def kill(pid, session):
+    try:
+        if os.getsid(pid) == session:
+            os.kill(pid, signal.SIGKILL)
+            return True
+    except ProcessLookupError:
+        pass
+
+
+def stop(command):
+    while not os.path.exists(STOP):
+        time.sleep(0.2)
+    # Programs such as timeout leave the process group but stay in the session.
+    for _ in range(20):
+        if not [p for p in os.listdir("/proc") if p.isdigit() and kill(int(p), command.pid)]:
+            break
+        time.sleep(0.05)
+
+
 pull()
 sys.stdout.flush()
-code = subprocess.run(
-    ["timeout", "-k", "5", str(SECONDS), "bash", "-c", COMMAND], cwd=CWD
-).returncode
+if os.path.exists(STOP):
+    sys.exit(143)
+command = subprocess.Popen(
+    ["timeout", "-k", "5", str(SECONDS), "bash", "-c", COMMAND], cwd=CWD, start_new_session=True
+)
+watcher = threading.Thread(target=stop, args=(command,), daemon=True)
+if STOP:
+    watcher.start()
+code = command.wait()
+if os.path.exists(STOP):
+    watcher.join()
 push()
 sys.exit(code if code >= 0 else 128 - code)
 `;
 
-/** Run one shell command between two syncs of the workspace. */
-export const syncedShell = (command: string, cwd: string, timeoutMs: number) =>
+/** Run one shell command between two syncs of the workspace. A stopped command keeps the files it wrote. */
+export const syncedShell = (command: string, cwd: string, timeoutMs: number, id?: string) =>
   [
     "python3",
     "-c",
     script,
     mountPath,
     "/workspace",
-    "/var/tmp/workspace-sync",
+    state,
     cwd,
     String(timeoutMs / 1000),
     command,
+    id ? stopFile(id) : "",
   ] as const;
 
 /** Prints an image as base64, within the size Claude Code sends. Needs Pillow. */
