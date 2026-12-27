@@ -1,3 +1,4 @@
+import * as crypto from "node:crypto";
 import { rootDir } from "alchemy/Auth/Paths";
 import * as Bundle from "alchemy/Bundle/Bundle";
 import * as LocalProvider from "alchemy/Local/LocalProvider";
@@ -210,8 +211,12 @@ export const LocalAppProvider = () =>
                 }
                 // T3 Code's desktop app reloads a custom frontend when this file is written.
                 const index = path.join(client, "index.html");
-                yield* fs.writeFile(`${index}.next`, yield* fs.readFile(index));
-                yield* fs.rename(`${index}.next`, index);
+                // Keep the rename on the client's filesystem and clean up only this edit's file.
+                const marker = `${index}.${crypto.randomUUID()}.next`;
+                yield* fs.writeFile(marker, yield* fs.readFile(index)).pipe(
+                  Effect.andThen(fs.rename(marker, index)),
+                  Effect.onError(() => fs.remove(marker, { force: true }).pipe(Effect.ignore)),
+                );
                 yield* Effect.logInfo("Rebuilt the UI. Reload the page to see it.");
               }, Effect.scoped),
             );
