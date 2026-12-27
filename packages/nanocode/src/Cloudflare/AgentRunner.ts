@@ -339,6 +339,7 @@ export default {
         )
           return new Response(null, { status: 400 });
         const order = url.searchParams.get("order") === "desc" ? "desc" : "asc";
+        const entriesOnly = url.searchParams.get("checkpoint") === "0";
         let { head } = await stub.alchemyIndex();
         url.pathname = path.slice(0, -"alchemy".length) + "events";
         for (;;) {
@@ -365,7 +366,10 @@ export default {
             events: page.events,
             history: more ? undefined : { order, take: Math.min(take, 500), after },
           });
-          if (result.snapshot) return Response.json(result.snapshot);
+          if (result.snapshot) {
+            const { entries, next } = result.snapshot;
+            return Response.json(entriesOnly ? { entries, next } : result.snapshot);
+          }
           if (result.head.cursor <= head.cursor) return new Response(null, { status: 502 });
           head = result.head;
         }

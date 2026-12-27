@@ -316,7 +316,11 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           }),
         );
 
-      const snapshot = (key: string, history: HistoryOptions = { take: 0 }) =>
+      const snapshot = (
+        key: string,
+        history: HistoryOptions = { take: 0 },
+        view: "snapshot" | "entries" = "snapshot",
+      ) =>
         Effect.gen(function* () {
           const model =
             options.models && options.models.length > 1
@@ -332,10 +336,14 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
               order: history.order ?? "asc",
               take: String(history.take ?? 50),
             });
+            // Events also page through history, but need the checkpoint to resume the live log.
+            if (view === "entries") query.set("checkpoint", "0");
             if (history.after !== undefined) query.set("after", String(history.after));
             const response = yield* runner.read(nameOf(key), query.toString());
             if (response.status !== 200) return yield* refused(response.status, response.text);
-            const { checkpoint, entries, next } = response.json as Snapshot;
+            const { checkpoint, entries, next } = response.json as Omit<Snapshot, "checkpoint"> & {
+              checkpoint?: Snapshot["checkpoint"];
+            };
             return { log: new SplitLog(size, checkpoint), entries, next };
           }
           const log = new SplitLog(size);
@@ -556,7 +564,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           });
         },
         history: (history) =>
-          Effect.map(snapshot(key, history ?? {}), ({ entries, next }) => ({
+          Effect.map(snapshot(key, history ?? {}, "entries"), ({ entries, next }) => ({
             items: entries,
             next,
           })),
