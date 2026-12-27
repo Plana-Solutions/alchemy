@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import * as AI from "@alchemy.run/ai";
 import { Worker, WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
 import { CodeModeNative } from "@alchemy.run/nanocode";
@@ -15,6 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
+import { index } from "../../../nanocode/src/internal/splitIndex.ts";
 
 class Notes extends AI.Process<Notes>()("team-notes.v1", {}) {}
 
@@ -96,6 +98,38 @@ const sse = (body: string) =>
   new Response(body, { headers: { "content-type": "text/event-stream" } });
 
 describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () => {
+  test("indexed history reads only the requested bodies and stops at both ends", () => {
+    using db = new Database(":memory:");
+    const reads: number[] = [];
+    const storage = {
+      transactionSync: (run: () => unknown) => db.transaction(run)(),
+      sql: {
+        exec(query: string, ...args: (string | number)[]) {
+          const rows = db.query<{ seq?: number; body?: string }, typeof args>(query).all(...args);
+          for (const row of rows) if (row.seq && row.body) reads.push(row.seq);
+          return { toArray: () => rows };
+        },
+      },
+    } as unknown as Parameters<typeof index>[0];
+    const { head } = index(storage);
+    const events = [
+      ...running,
+      logged(180, "assistant.message", { text: "ok" }),
+      logged(190, "run.completed"),
+    ];
+    const page = (order: "asc" | "desc", after?: number, take = 1) => {
+      reads.length = 0;
+      const snapshot = index(storage, { head, events, history: { order, after, take } }).snapshot!;
+      expect(reads).toEqual(snapshot.entries.map(({ seq }) => seq));
+      return snapshot;
+    };
+    expect(page("asc").next).toBe(1);
+    expect(page("asc", 1).next).toBeUndefined();
+    expect(page("desc").next).toBe(2);
+    expect(page("desc", 2).next).toBeUndefined();
+    expect(page("desc", undefined, 0)).toMatchObject({ entries: [], next: undefined });
+  });
+
   test.effect("queued image prompts show the text without embedded data", () => {
     const input = [
       { type: "text", text: "Describe" },
