@@ -338,17 +338,28 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
             const { checkpoint, entries, next } = response.json as Snapshot;
             return { log: new SplitLog(size, checkpoint), entries, next };
           }
+          const { order, after, take = 50 } = history;
+          const desc = order === "desc";
+          // Forward pages need one more item to establish the next cursor.
+          // Status and control operations use take: 0 and need the entire log.
+          const limit =
+            !desc &&
+            Number.isSafeInteger(take) &&
+            take > 0 &&
+            (after === undefined || (Number.isSafeInteger(after) && after >= 0))
+              ? (after ?? 0) + take
+              : Infinity;
           const log = new SplitLog(size);
           const entries: SessionEntry[] = [];
           yield* replay(key, log).pipe(
-            Stream.runForEach((update) =>
+            Stream.runForEachWhile((update) =>
               Effect.sync(() => {
-                if (update.type === "item") entries.push({ seq: update.seq, item: update.item });
+                if (update.type !== "item") return true;
+                entries.push({ seq: update.seq, item: update.item });
+                return update.seq <= limit;
               }),
             ),
           );
-          const { order, after, take = 50 } = history;
-          const desc = order === "desc";
           if (desc) entries.reverse();
           const all = entries.filter(
             ({ seq }) => after === undefined || (desc ? seq < after : seq > after),
