@@ -197,13 +197,17 @@ const transcript = Effect.fnUntraced(function* (
   requestId?: string,
   ordinal = 0,
   observe?: (event: Contracts.LoggedEvent) => void,
+  through = Infinity,
 ) {
   const items: SessionEntry[] = [];
   const steers = new Set<string>();
   let cursor = 0;
   while (true) {
     const from = cursor;
-    const page = yield* attempt(() => agent.page(scope, from, 128, requestId));
+    // A small forward page need not deserialize later tool outputs. Allow
+    // extra room for non-item events, then use full pages for sparse logs.
+    const count = from === 0 ? Math.min(128, through - ordinal + 3) : 128;
+    const page = yield* attempt(() => agent.page(scope, from, count, requestId));
     for (const event of page.events) {
       observe?.(event);
       const item = itemOf(event, steers);
@@ -211,6 +215,7 @@ const transcript = Effect.fnUntraced(function* (
     }
     if (!page.has_more) return items;
     if (page.next_cursor <= cursor) return yield* refuse("Nanocode log cursor did not advance");
+    if (ordinal >= through) return items;
     cursor = page.next_cursor;
   }
 });
@@ -492,18 +497,18 @@ function makeEngine(
         const acting = yield* storedAs(values, name);
         const { specs, tools, codeMode, directCodeTools, programsInstructions, workspace } =
           yield* toolset(
-          options.tools,
-          name,
-          "nc-" + entry.id,
-          sandboxes,
-          grants,
-          native?.config.workspace,
-          entry.cwd,
-        ).pipe(
-          Scope.provide(scope),
-          Effect.provideService(ThreadStateStore, threadStateStoreOf(values, name)),
-          Effect.provideService(ToolSession, { name, id: entry.id, acting }),
-        );
+            options.tools,
+            name,
+            "nc-" + entry.id,
+            sandboxes,
+            grants,
+            native?.config.workspace,
+            entry.cwd,
+          ).pipe(
+            Scope.provide(scope),
+            Effect.provideService(ThreadStateStore, threadStateStoreOf(values, name)),
+            Effect.provideService(ToolSession, { name, id: entry.id, acting }),
+          );
         if (workspace && !native?.config.workspace) entry.cwd = workspace.root;
         const services = native?.services?.({ name, id: entry.id, acting });
         const socket = services?.socket;
@@ -992,8 +997,19 @@ function makeEngine(
           ? yield* attempt(() => tables(entry.id).history.page(after, limit, desc))
           : [];
         if (!entry.active || (!desc && saved.length === limit)) return saved;
-        const page = (reader: AgentRuntime.AgentRuntime) =>
-          transcript(reader, name, entry.active, entry.size);
+        const page = (reader: AgentRuntime.AgentRuntime) => {
+          // The caller includes the cursor lookahead. Only count the part
+          // of the requested window that is still missing after saved rows.
+          const through =
+            !desc &&
+            Number.isSafeInteger(entry.size) &&
+            Number.isSafeInteger(limit) &&
+            limit > 0 &&
+            Number.isSafeInteger(after ?? 0)
+              ? Math.max(entry.size, after ?? 0) + (limit - saved.length)
+              : Infinity;
+          return transcript(reader, name, entry.active, entry.size, undefined, through);
+        };
         const tail = runtime
           ? yield* page(runtime)
           : yield* openRuntime(
