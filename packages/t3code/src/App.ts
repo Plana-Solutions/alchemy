@@ -15,7 +15,7 @@ import * as Path from "effect/Path";
 import type * as Redacted from "effect/Redacted";
 import { Client, clientStub } from "./Client.ts";
 import { DataDirectory, dataDirectoryStub } from "./DataDirectory.ts";
-import { URL_ENV } from "./internal/AppDirectory.ts";
+import { ARCHIVE, URL_ENV } from "./internal/AppDirectory.ts";
 import { dockerfile, PORT } from "./internal/Dockerfile.ts";
 import {
   appRoot,
@@ -51,6 +51,8 @@ export interface Brand {
 }
 
 export interface AppProps extends PlatformProps {
+  /** A source-built archive from buildRuntime. Defaults to the official release. */
+  runtime?: import("./Runtime.ts").Runtime;
   /**
    * The product's name and icon, in place of T3 Code's. Required with `ui`,
    * because T3 Code's trademark policy asks modified builds not to use its
@@ -183,9 +185,9 @@ const createRuntimeContext = (id: string): AppRuntimeContext => {
  * A product built on [T3 Code](https://github.com/pingdotgg/t3code), the web
  * app for running coding agents.
  *
- * T3 Code's server is the official release, unmodified. With no options the
- * whole app is. Add a `brand`, a `ui` or a server program and only that part
- * changes, and removing it brings T3 Code's own back.
+ * With no options the app runs the official T3 Code release. Add a `brand`,
+ * a `ui` or a server program independently. Pass a `runtime` with a `brand`
+ * to use a source-built server and its matching client.
  *
  * `alchemy dev` runs the app on your machine and rebuilds it as you edit.
  * `alchemy deploy` prepares a Docker build context, which you hand to the
@@ -309,7 +311,12 @@ export const LiveAppProvider = () =>
           files.set("Dockerfile", dockerfile(props, files));
           files.set(".dockerignore", "");
           const hash = (yield* sha256Object(
-            [...files].map(([file, content]) => [file, Buffer.from(content).toString("base64")]),
+            [...files].map(([file, content]) => [
+              file,
+              file === ARCHIVE
+                ? product.app.runtime?.sha256
+                : Buffer.from(content).toString("base64"),
+            ]),
           )).slice(0, 16);
           const directory = path.join(root, hash);
           return { product, root, files, hash, directory };

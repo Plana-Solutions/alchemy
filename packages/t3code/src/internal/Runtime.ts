@@ -16,6 +16,7 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import {
   APP_FILE,
+  ARCHIVE,
   CLIENT_DIR,
   ICON,
   LAUNCHER,
@@ -106,16 +107,60 @@ const ensureRelease = Effect.fn(function* (version: Version, releasesDir: string
       message: `${url} has SHA-256 ${digest}, not the pinned ${expected}`,
     });
   }
+  return yield* install(work, archive, directory);
+}, Effect.scoped);
+
+const install = Effect.fn(function* (work: string, archive: string, directory: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const extracted = path.join(work, "release");
   yield* fs.makeDirectory(extracted);
   yield* tar(["-xf", archive, "-C", extracted, "--strip-components=1"]);
+  for (const name of [process.platform === "win32" ? "t3.exe" : "t3", "client/index.html"]) {
+    if (!(yield* fs.exists(path.join(extracted, name)))) {
+      return yield* new RuntimeError({ message: `Missing ${name} in T3 runtime` });
+    }
+  }
   yield* fs.rename(extracted, directory).pipe(
-    // Another process finished the same download first.
+    // Another process finished the same installation first.
     Effect.catchTag("PlatformError", (error) =>
       Effect.flatMap(fs.exists(directory), (exists) => (exists ? Effect.void : Effect.fail(error))),
     ),
   );
   return directory;
+}, Effect.scoped);
+
+const ensureCustom = Effect.fn(function* (
+  app: string,
+  releases: string,
+  runtime: NonNullable<AppFile["runtime"]>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  if (
+    runtime.target !== `${process.platform}-${process.arch}` ||
+    !/^[a-f0-9]{64}$/.test(runtime.sha256)
+  ) {
+    return yield* new RuntimeError({
+      message: "Invalid digest or incompatible custom T3 runtime target",
+    });
+  }
+  const directory = path.join(releases, `custom-${runtime.sha256}`);
+  if (yield* fs.exists(directory)) return directory;
+  yield* fs.makeDirectory(releases, { recursive: true });
+  const work = yield* fs.makeTempDirectoryScoped({ directory: releases, prefix: ".install-" });
+  const archive = path.join(work, ARCHIVE);
+  const hash = crypto.createHash("sha256");
+  yield* fs.stream(path.join(app, ARCHIVE)).pipe(
+    Stream.tap((chunk) => Effect.sync(() => hash.update(chunk))),
+    Stream.run(fs.sink(archive)),
+  );
+  if (hash.digest("hex") !== runtime.sha256) {
+    return yield* new RuntimeError({
+      message: "Custom T3 runtime archive failed SHA-256 verification",
+    });
+  }
+  return yield* install(work, archive, directory);
 }, Effect.scoped);
 
 /** A junction on Windows, where a symlink needs an administrator and Effect's `symlink` makes one. */
@@ -189,8 +234,10 @@ export const prepare = Effect.fn(function* (app: string, releasesDir: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const appFile = yield* fs.readFileString(path.join(app, APP_FILE));
-  const { version, brand, ui } = JSON.parse(appFile) as AppFile;
-  const release = yield* ensureRelease(version, releasesDir);
+  const { version, brand, ui, runtime: custom } = JSON.parse(appFile) as AppFile;
+  const release = yield* custom
+    ? ensureCustom(app, releasesDir, custom)
+    : ensureRelease(version, releasesDir);
   if (brand === null) return release;
 
   const runtime = path.join(app, "runtime");
@@ -220,7 +267,9 @@ export const prepare = Effect.fn(function* (app: string, releasesDir: string) {
   }
   const patched = path.join(runtime, ".patched");
   const client = JSON.parse(record) as ClientRecord;
-  yield* extractPatched(client, path.join(app, CLIENT_DIR), patched, version);
+  // A custom runtime already includes the overlay and its provider-specific chunks.
+  if (custom) yield* fs.makeDirectory(patched);
+  else yield* extractPatched(client, path.join(app, CLIENT_DIR), patched, version);
   yield* assembleClient({
     official: path.join(release, "client"),
     patched,

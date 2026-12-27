@@ -1,4 +1,4 @@
-<!-- Written by scripts/patch-record.ts. Edit upstream/patches.ts instead. -->
+<!-- Written by scripts/patch-record.ts. Edit src/internal/ClientPatches.ts instead. -->
 
 # Changes to T3 Code
 

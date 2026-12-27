@@ -3,7 +3,7 @@
 ## What is kept from upstream
 
 - `src/internal/Releases.ts` pins every supported release: the tag's commit and the SHA-256 of each server archive.
-- `upstream/patches.ts` holds the edits to T3 Code's web client, and `upstream/overlay/` the files added to it. The current pins share these patches. Check each release independently and keep any release-specific adaptations here so consumers can upgrade on their own schedule.
+- `src/internal/ClientPatches.ts` holds the edits to T3 Code's web client, and `upstream/overlay/` the files added to it. The current pins share these patches. Check each release independently and keep any release-specific adaptations here so consumers can upgrade on their own schedule.
 - `clients/<version>/` is the result: the client files that differ from the official ones. An app downloads the official release and lays these over it. `clients/LICENSE` is T3 Code's license, which goes along into the app.
 - `PATCHES.md` is generated from all of the above.
 
@@ -148,7 +148,7 @@ These scenarios create Git repositories and invoke the T3 CLI against a local ho
      git diff --stat v0.1.17 v0.1.18 -- apps/web/public
      ```
 
-   Read the new messages that name T3 Code too. A product's name takes its place, so add the ID of each one that would be false then, such as one about T3 Code's phone app, to `officialMessages` in `upstream/patches.ts`. Build the clients again if you did. The build prints the IDs a release doesn't have. One that no release has is a message T3 Code reworded.
+   Read the new messages that name T3 Code too. A product's name takes its place, so add the ID of each one that would be false then, such as one about T3 Code's phone app, to `officialMessages` in `src/internal/ClientPatches.ts`. Build the clients again if you did. The build prints the IDs a release doesn't have. One that no release has is a message T3 Code reworded.
 
    ```sh
    git diff v0.1.17 v0.1.18 -- apps/web/src/i18n/translations/en.json | grep '^+.*T3 Code'
@@ -205,3 +205,16 @@ pnpm --filter @alchemy.run/t3code publish --access public --no-git-checks
 ```
 
 `pnpm publish` swaps in `publishConfig` and the versions behind `workspace:` and `catalog:`. `npm publish` does not. Then add the release workflow as the package's trusted publisher on npm, and remove this section.
+
+## Source-built runtime checks
+
+Use a Linux x64 builder with Node 26.14.0, pnpm 12.26.0, GNU tar, Git, curl, patchelf and Docker. Set `T3_SOURCE` to a T3 Git checkout containing the v0.1.17 tag. The source checks read the tag directly. The runtime build uses a fresh clone and verifies its commit.
+
+```sh
+node --test packages/t3code/test/*.test.ts packages/t3code/test/internal/*.test.ts
+output=$(mktemp -d)
+node packages/t3code/scripts/test-runtime.ts "$output"
+node packages/t3code/scripts/test-runtime-image.ts "$output"/*.json
+```
+
+The first probe builds the server and matching client, runs upstream's archive smoke test, then checks the branded page and extension lifecycle. The Docker probe supplies a local ACP fixture. Its test messages require no model account. Run T3's own adapter contract from the pinned T3 checkout with `vp test run --config vite.config.ts packages/provider-acp-registry/src/server/adapterContract.test.ts`. That contract uses an attached test runtime. A real model run needs separate evidence.

@@ -10,7 +10,8 @@ import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { programConnection, type ShellThread } from "./internal/Connection.ts";
+import { connect, programConnection, type ShellThread } from "./internal/Connection.ts";
+import { toWorkspaceStrategy, type WorkspacePolicy } from "./Workspace.ts";
 
 /** Which agent and model a chat uses, by T3 Code's own ids. */
 export interface Model {
@@ -83,6 +84,8 @@ export interface ThreadChange {
 }
 
 export interface StartThread {
+  /** Defaults to the project root on the connected server. */
+  readonly workspace?: Exclude<WorkspacePolicy, { type: "remote" }>;
   readonly projectId: string;
   /** The first message to the agent. */
   readonly prompt: string;
@@ -271,11 +274,11 @@ const toError = (cause: { readonly message: string }) =>
 const noChat = (threadId: string) =>
   ClientError.make({ message: `No chat has the id ${threadId}` });
 
-/** Connects to the T3 Code the launcher started this program beside. */
-export const ClientLive = Layer.effect(
-  Client,
+const makeClient = <E extends { readonly message: string; readonly _tag: string }, R, Failure>(
+  connectionEffect: Effect.Effect<Effect.Success<ReturnType<typeof connect<E, never>>>, Failure, R>,
+) =>
   Effect.gen(function* () {
-    const connection = yield* programConnection;
+    const connection = yield* connectionEffect;
     const shell = Effect.mapError(connection.shell, toError);
     const call = <A, E extends { readonly message: string }>(
       run: Parameters<typeof connection.call<A, E>>[0],
@@ -355,7 +358,20 @@ export const ClientLive = Layer.effect(
           })),
       ),
       threads: Effect.map(shell, ({ threads }) => toServerThreads(threads)),
-      startThread: Effect.fnUntraced(function* ({ projectId, prompt, title, model, runtimeMode }) {
+      startThread: Effect.fnUntraced(function* ({
+        projectId,
+        prompt,
+        title,
+        model,
+        runtimeMode,
+        workspace,
+      }) {
+        const workspaceStrategy = toWorkspaceStrategy(workspace ?? { type: "local" });
+        if (!workspaceStrategy) {
+          return yield* ClientError.make({
+            message: "Connect to the remote environment before launching a thread there.",
+          });
+        }
         const { projects, threads } = yield* shell;
         const recent = threads
           .filter((thread) => isListed(thread) && thread.projectId === projectId)
@@ -377,10 +393,13 @@ export const ClientLive = Layer.effect(
             projectId,
             title: title ?? prompt.trim().slice(0, 80),
             generateTitle: title === undefined,
-            modelSelection: { instanceId: modelSelection.instanceId, model: modelSelection.model },
+            modelSelection: {
+              instanceId: modelSelection.instanceId,
+              model: modelSelection.model,
+            },
             runtimeMode: runtimeMode ?? "approval-required",
             interactionMode: "default",
-            workspaceStrategy: { type: "root" },
+            workspaceStrategy,
             initialMessage: { text: prompt, attachments: [] },
           }),
         );
@@ -461,9 +480,15 @@ export const ClientLive = Layer.effect(
         call((client, commandId) =>
           client["orchestration.dispatchCommand"]({ type: "thread.stop", commandId, threadId }),
         ),
-    };
-  }),
-);
+    } satisfies Client["Service"];
+  });
+
+/** Connects to the T3 Code the launcher started this program beside. */
+export const ClientLive = Layer.effect(Client, makeClient(programConnection));
+
+/** Use a trusted T3 server, refreshing its session token on each connection. */
+export const remoteClient = (origin: string, token: Effect.Effect<string, ClientError>) =>
+  makeClient(connect(origin, token));
 
 const planned = ClientError.make({ message: "T3Code.Client only works while the app runs" });
 

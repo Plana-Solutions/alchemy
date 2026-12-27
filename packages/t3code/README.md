@@ -2,7 +2,7 @@
 
 Build your own product on [T3 Code](https://github.com/pingdotgg/t3code), the web app for running coding agents, with [Alchemy](https://alchemy.run). Your name, colors, settings, pages, commands, chat panels and agent tools live in your repository, so there is no fork to maintain.
 
-T3 Code's server is always the official release. Its web client is too, until you give your product a name and icon: then the app uses one this package builds from T3 Code's source with [a small set of patches](https://github.com/alchemy-run/alchemy/blob/main/packages/t3code/PATCHES.md).
+T3 Code's server defaults to the official release. Its web client is too, until you give your product a name and icon: then the app uses one this package builds from T3 Code's source with [a small set of patches](https://github.com/alchemy-run/alchemy/blob/main/packages/t3code/PATCHES.md).
 
 Unofficial: T3 Tools does not make, endorse or support this package.
 
@@ -53,9 +53,74 @@ export default UI.make({ pages: [UI.page("waiting", Waiting)] });
 
 Remove an option, and T3 Code's own behavior is back.
 
+## Build your own server
+
+For Linux x64 products, build a custom T3 0.1.17 executable and its matching web client in a separate build step. Use Node 26.14.0, pnpm 12.26.0, Git, curl, GNU tar and patchelf. The build downloads the pinned T3 source and reuses the verified release's native dependencies, resource monitor and license notices.
+
+```typescript
+// server.ts
+import type { ServerExtension } from "@alchemy.run/t3code";
+
+export default {
+  async start({ version }) {
+    console.info("Starting Studio on T3", version);
+    return async () => {
+      console.info("Stopping Studio");
+    };
+  },
+} satisfies ServerExtension;
+```
+
+```typescript
+// build.ts
+import { buildRuntime } from "@alchemy.run/t3code/BuildRuntime";
+
+const runtime = await buildRuntime({ server: "./server.ts", output: "./release" });
+console.log(runtime.archive + ".json");
+```
+
+Run `node build.ts`. After the upstream smoke test passes, keep the archive and adjacent JSON manifest together. Supply the printed manifest path as `RUNTIME_MANIFEST` to your stack.
+
+```typescript
+const runtime = yield* Effect.tryPromise(() => T3Code.readRuntime(process.env.RUNTIME_MANIFEST!));
+const app = yield* T3Code.App("Studio", {
+  runtime,
+  brand: { name: "Acme Studio", icon: "./icon.png" },
+});
+```
+
+The extension runs inside T3 after the server acquires its home. Its cleanup runs on graceful shutdown. Only load trusted code and manifests. The SHA-256 digest checks that the archive matches the manifest. Anyone who can replace both can supply a different executable. Keep secrets out of the bundle.
+
+### Choose providers and workspaces
+
+```typescript
+import { Provider, Workspace } from "@alchemy.run/t3code";
+import { buildRuntime } from "@alchemy.run/t3code/BuildRuntime";
+
+const runtime = await buildRuntime({
+  output: "./release",
+  providers: [
+    Provider.acpLocalAgent({
+      id: "studio",
+      name: "Studio Agent",
+      command: "/opt/studio/bin/agent",
+      args: ["acp"],
+    }),
+  ],
+  exclude: ["codex", "claudeAgent"],
+  workspaces: Workspace.isolated("main"),
+});
+```
+
+Install the ACP executable in the server image. This registers a named instance of T3's existing ACP driver. The agent determines which capabilities are available. The runtime keeps the user's saved instance settings. To replace a built-in driver, exclude it and give the replacement its ID.
+
+The workspace option supplies a default for root launches. Explicit worktree choices take precedence, and T3 keeps Scratch projects in their own folders. You can also pass `workspace: Workspace.shared("/path/to/worktree")` or `workspace: Workspace.isolated("main")` to `client.startThread`.
+
+To route work across servers, use `Workspace.router(acquire)`. Your scoped `acquire(environmentId)` effect wakes the server, registers its release action, and returns a client from `remoteClient(origin, tokenEffect)`. Open it with `yield* router.open(Workspace.remote(environmentId))`. Keep that scope open while the agent runs. Concurrent users of one ID share a server. After the last scope closes, the router releases it, optionally after `idleTimeToLive`. The product controls which users may open an ID and whether its data survives release.
+
 ## Upgrade
 
-The `t3` dependency is the T3 Code release your app runs. Bump it to one that is supported here, and your code stays as it is.
+With the official server, the `t3` dependency selects the T3 Code release your app runs. Bump it to one that is supported here, and your code stays as it is.
 
 | `@alchemy.run/t3code` supports | |
 | --- | --- |

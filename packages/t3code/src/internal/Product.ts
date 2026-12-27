@@ -1,5 +1,5 @@
+import { createHash } from "node:crypto";
 /** Checks an app's props and writes the app directory they describe. */
-
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { dotAlchemyDirectory } from "alchemy/AlchemyContext";
@@ -17,6 +17,7 @@ import type { AppProps } from "../App.ts";
 import {
   AGENT_ENV_PREFIX,
   APP_FILE,
+  ARCHIVE,
   CLIENT_DIR,
   ICON,
   LAUNCHER,
@@ -99,6 +100,7 @@ const readTheme = Effect.fn(function* (file: string, productName: string) {
 /** Everything about a product that decides what its app directory holds. */
 export interface Product {
   readonly app: AppFile;
+  readonly archive?: string | undefined;
   readonly icon: string | undefined;
   readonly ui: string | undefined;
   readonly main: string | undefined;
@@ -134,7 +136,23 @@ export const resolveProduct = Effect.fn(function* (props: AppProps & { isExterna
         "`env` is for a server program, and this app has none. T3 Code and its agents get `agentEnv`.",
     });
   }
-  const version: Version = yield* resolveVersion(props);
+  const runtime = props.runtime;
+  const version: Version =
+    runtime && !props.version ? runtime.version : yield* resolveVersion(props);
+  if (
+    runtime &&
+    (runtime.version !== "0.1.17" ||
+      runtime.version !== version ||
+      runtime.target !== "linux-x64" ||
+      !/^[a-f0-9]{64}$/.test(runtime.sha256))
+  ) {
+    return yield* new AppError({
+      message: "Expected a matching T3 0.1.17 linux-x64 runtime with a SHA-256 digest",
+    });
+  }
+  if (runtime && !props.brand) {
+    return yield* new AppError({ message: "A custom runtime needs its own brand name and icon" });
+  }
   const icon = props.brand && (yield* resolveMainPath(props.brand.icon));
   if (props.brand && icon) {
     yield* validateName(props.brand.name);
@@ -142,7 +160,11 @@ export const resolveProduct = Effect.fn(function* (props: AppProps & { isExterna
   }
   const theme = props.brand?.theme && (yield* readTheme(props.brand.theme, props.brand.name));
   return {
+    ...(runtime && { archive: yield* resolveMainPath(runtime.archive) }),
     app: {
+      ...(runtime && {
+        runtime: { version: runtime.version, target: runtime.target, sha256: runtime.sha256 },
+      }),
       version,
       brand: props.brand ? { name: props.brand.name, ...(theme && { theme }) } : null,
       ui: props.ui !== undefined,
@@ -204,7 +226,7 @@ export const inDirectory = (directory: string, output: Bundle.BundleOutput) =>
   output.files.map(({ path, content }) => [`${directory}/${path}`, content] as const);
 
 /** The files that don't come from the product's own code. */
-export const baseFiles = Effect.fn(function* (root: string, { app, icon }: Product) {
+export const baseFiles = Effect.fn(function* (root: string, { app, icon, archive }: Product) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const launcher = yield* Bundle.build(...outputTo(root, "launcher", yield* launcherBundle));
@@ -212,6 +234,15 @@ export const baseFiles = Effect.fn(function* (root: string, { app, icon }: Produ
     [APP_FILE, `${JSON.stringify(app, null, 2)}\n`],
     [LAUNCHER, launcher.files[0].content],
   ]);
+  if (archive) {
+    const bytes = yield* fs.readFile(archive);
+    if (createHash("sha256").update(bytes).digest("hex") !== app.runtime?.sha256) {
+      return yield* new AppError({
+        message: "Custom T3 runtime archive failed SHA-256 verification",
+      });
+    }
+    files.set(ARCHIVE, bytes);
+  }
   if (app.program) {
     const relay = yield* Bundle.build(...outputTo(root, "relay", yield* relayBundle));
     files.set(RELAY, relay.files[0].content);
@@ -222,7 +253,7 @@ export const baseFiles = Effect.fn(function* (root: string, { app, icon }: Produ
       fileURLToPath(new URL("../../clients/", import.meta.url)),
       app.version,
     );
-    for (const file of ["client.json", "client.tar.br"]) {
+    for (const file of app.runtime ? ["client.json"] : ["client.json", "client.tar.br"]) {
       files.set(`${CLIENT_DIR}/${file}`, yield* fs.readFile(path.join(client, file)));
     }
     // What MIT asks for with every copy, such as an image that is given away.

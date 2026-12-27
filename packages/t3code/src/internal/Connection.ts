@@ -148,7 +148,19 @@ const Methods = RpcGroup.make(
       modelSelection: ModelSelection,
       runtimeMode: Schema.String,
       interactionMode: Schema.Literal("default"),
-      workspaceStrategy: Schema.Struct({ type: Schema.Literal("root") }),
+      workspaceStrategy: Schema.Union([
+        Schema.Struct({ type: Schema.Literal("root") }),
+        Schema.Struct({
+          type: Schema.Literal("existing_worktree"),
+          worktreePath: Schema.String,
+        }),
+        Schema.Struct({
+          type: Schema.Literal("worktree"),
+          baseRef: Schema.String,
+          branch: Schema.optional(Schema.String),
+          startFromOrigin: Schema.optional(Schema.Boolean),
+        }),
+      ]),
       initialMessage: Schema.Struct({
         text: Schema.String,
         attachments: Schema.Array(Schema.Never),

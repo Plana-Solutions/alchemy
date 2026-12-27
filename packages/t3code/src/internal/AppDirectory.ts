@@ -8,6 +8,7 @@ import type { Version } from "./Releases.ts";
 import type { Theme } from "./Theme.ts";
 
 export interface AppFile {
+  readonly runtime?: Omit<import("../Runtime.ts").Runtime, "archive">;
   readonly version: Version;
   /** `null` runs T3 Code's own client, untouched. */
   readonly brand: { readonly name: string; readonly theme?: Theme | undefined } | null;
@@ -17,6 +18,7 @@ export interface AppFile {
   readonly programEnv: ReadonlyArray<string>;
 }
 
+export const ARCHIVE = "runtime.tar.gz";
 export const APP_FILE = "app.json";
 export const LAUNCHER = "launch.mjs";
 export const ICON = "icon.png";

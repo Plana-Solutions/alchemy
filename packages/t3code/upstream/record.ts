@@ -59,7 +59,7 @@ export const clientInputs = (root: string, version: Version): string => {
     hash.update(file).update(fs.readFileSync(path.join(overlay, file)));
   hash.update(fs.readFileSync(path.join(root, "src", "internal", "Protocol.ts")));
   hash.update(fs.readFileSync(path.join(root, "scripts", "build-client.ts")));
-  hash.update(fs.readFileSync(path.join(root, "scripts", "patch-client.ts")));
+  hash.update(fs.readFileSync(path.join(root, "src", "internal", "PatchClient.ts")));
   return hash.digest("hex");
 };
 
@@ -104,7 +104,7 @@ export const patchRecord = (root: string): string => {
     return `| ${version} | [\`${releases[version].commit.slice(0, 10)}\`](https://github.com/pingdotgg/t3code/tree/${releases[version].commit}) | ${Object.keys(files).length} |`;
   });
   return `${[
-    "<!-- Written by scripts/patch-record.ts. Edit upstream/patches.ts instead. -->",
+    "<!-- Written by scripts/patch-record.ts. Edit src/internal/ClientPatches.ts instead. -->",
     "",
     "# Changes to T3 Code",
     "",

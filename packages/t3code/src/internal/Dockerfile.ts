@@ -1,5 +1,5 @@
 import type { AppProps } from "../App.ts";
-import { CLIENT_DIR, ICON, LAUNCHER, PROGRAM_DIR, UI_DIR } from "./AppDirectory.ts";
+import { ARCHIVE, CLIENT_DIR, ICON, LAUNCHER, PROGRAM_DIR, UI_DIR } from "./AppDirectory.ts";
 
 export const PORT = 3000;
 
@@ -35,7 +35,8 @@ export const dockerfile = (props: AppProps, files: ReadonlyMap<string, unknown>)
     "WORKDIR /app",
     `COPY app.json ${LAUNCHER} ${files.has(ICON) ? `${ICON} ` : ""}./`,
     ...(files.has(ICON) ? [`COPY ${CLIENT_DIR} ./${CLIENT_DIR}`] : []),
-    `RUN chmod -R a+rX . && node ${LAUNCHER} prepare`,
+    ...(files.has(ARCHIVE) ? [`COPY ${ARCHIVE} ./`] : []),
+    `RUN chmod -R a+rX . && node ${LAUNCHER} prepare${files.has(ARCHIVE) ? " && chmod -R a+rX releases runtime" : ""}`,
     ...product.map((directory) => `COPY ${directory} ./${directory}`),
     ...(product.length > 0 ? [`RUN chmod -R a+rX ${product.join(" ")}`] : []),
     `ENV HOST=0.0.0.0 PORT=${PORT} T3CODE_HOME=/data`,
