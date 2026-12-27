@@ -443,12 +443,17 @@ export function makeToolService<R>(
           const descriptor = decoded.value as App.ModelDispatch;
           const as = yield* actorFor(descriptor.authority);
           const gemini = descriptor.endpoint && geminiModel(new URL(descriptor.endpoint));
-          const name =
+          const knownName =
             gemini ||
             (declaration.models.length === 1
               ? wireModel(declaration.models[0]!, declaration.effectModels)
-              : (yield* Effect.promise(() => raw.clone().json() as Promise<{ model?: string }>))
-                  .model);
+              : undefined);
+          // Only native egress needs the original body intact after model selection.
+          const body =
+            knownName === undefined
+              ? yield* Effect.promise(() => (declaration.effectModels ? raw : raw.clone()).json())
+              : undefined;
+          const name = knownName ?? (body as { model?: string } | null)?.model;
           const model = declaration.models.find(
             (tag) => wireModel(tag, declaration.effectModels) === name,
           );
@@ -456,7 +461,7 @@ export function makeToolService<R>(
           if (declaration.effectModels) {
             const service = Context.getUnsafe(context, model);
             return Response.fromWeb(
-              yield* effectModel(raw, service, as, wireModel(model, true), convertPdf),
+              yield* effectModel(raw, service, as, wireModel(model, true), convertPdf, body),
             );
           }
           const egress = env.MODEL_EGRESS as App.PrivateBinding;
