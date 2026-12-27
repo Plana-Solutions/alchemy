@@ -24,6 +24,8 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import type { AST } from "effect/SchemaAST";
 import type { Contracts } from "nanocode-ts";
 import { failure } from "../Runtime.ts";
 
@@ -65,10 +67,76 @@ export const nanocodeOutput = (spec: ToolSpec, result: ToolResult): unknown => {
   return "structured" in result ? result.structured : result.text;
 };
 
+// Custom checks can supply a dynamic toJsonSchema callback. Only reuse plain
+// data schemas, including the built-in integer check, with static metadata.
+const hasStaticParameters = (root: AST): boolean => {
+  const seen = new Set<AST>();
+  const visit = (ast: AST): boolean => {
+    if (seen.has(ast)) return true;
+    seen.add(ast);
+    if (ast.encoding || (ast.checks && ast.checks !== Schema.Int.ast.checks)) return false;
+    if (ast.context?.annotations) return false;
+    if (
+      ast.annotations &&
+      Object.keys(ast.annotations).some(
+        (key) => key !== "description" && key !== "title" && key !== "identifier",
+      )
+    ) {
+      return false;
+    }
+    switch (ast._tag) {
+      case "Objects":
+        return (
+          ast.indexSignatures.length === 0 && ast.propertySignatures.every((p) => visit(p.type))
+        );
+      case "Arrays":
+        return ast.elements.every(visit) && ast.rest.every(visit);
+      case "Union":
+        return ast.types.every(visit);
+      case "Literal":
+      case "String":
+      case "Number":
+      case "Boolean":
+      case "Null":
+      case "Undefined":
+        return true;
+      default:
+        return false;
+    }
+  };
+  return visit(root);
+};
+
+// A first use records only the schema identity. Keep a private template once
+// it recurs, and give every host its own mutable graph, including nested fields.
+const parameterSchemas = new WeakMap<Schema.Top, Contracts.HostTool["parameters"] | null>();
+
+const hostParameters = (spec: ToolSpec): Contracts.HostTool["parameters"] => {
+  // Empty structs are already cheap. Accessors can vary between reads.
+  if (!Object.getOwnPropertyDescriptor(spec, "parameters")?.value) {
+    return { ...parametersJsonSchema(spec) };
+  }
+  const schema = spec.parameters;
+  const ast: AST | undefined = Object.getOwnPropertyDescriptor(schema, "ast")?.value;
+  if (ast?._tag !== "Objects" || ast.propertySignatures.length === 0) {
+    return { ...parametersJsonSchema(spec) };
+  }
+  const cached = parameterSchemas.get(schema);
+  if (cached) return structuredClone(cached);
+  const parameters = { ...parametersJsonSchema(spec) };
+  if (cached === null) {
+    const copy = structuredClone(parameters);
+    parameterSchemas.set(schema, parameters);
+    return copy;
+  }
+  if (hasStaticParameters(ast)) parameterSchemas.set(schema, null);
+  return parameters;
+};
+
 export const describe = (name: string, spec: ToolSpec): Contracts.HostTool => ({
   name,
   description: spec.description,
-  parameters: { ...parametersJsonSchema(spec) },
+  parameters: hostParameters(spec),
   effect: spec.replay === "safe" ? "idempotent" : "external",
   ...(spec.content ? { content: true } : {}),
 });
