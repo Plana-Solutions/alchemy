@@ -83,29 +83,45 @@ function Card({
   );
 }
 
+interface CardListProps {
+  threads: ReadonlyArray<UI.Thread>;
+  projects: ReadonlyArray<UI.Project>;
+  texts: ReadonlyArray<string | undefined>;
+}
+
+// Keep the flat keyed list so moving a chat within a column preserves its actions.
+function renderCards(
+  props: CardListProps,
+  previous?: { props: CardListProps; cards: ReturnType<typeof Card>[] },
+) {
+  const { threads, projects, texts } = props;
+  const reusable =
+    previous?.props.threads === threads && previous.props.projects === projects
+      ? previous
+      : undefined;
+  const cards = threads.map((thread, index) => {
+    if (reusable && reusable.props.texts[index] === texts[index]) return reusable.cards[index];
+    return (
+      <Card
+        key={thread.key}
+        thread={thread}
+        project={projects.find((p) => p.key === thread.projectKey)}
+        report={texts[index]}
+      />
+    );
+  });
+  return { props, cards };
+}
+
 // A report snapshot can change only timestamps or chats outside this column.
 const CardList = memo(
-  function CardList({
-    threads,
-    projects,
-    texts,
-  }: {
-    threads: ReadonlyArray<UI.Thread>;
-    projects: ReadonlyArray<UI.Project>;
-    texts: ReadonlyArray<string | undefined>;
-  }) {
-    return (
-      <ul>
-        {threads.map((thread, index) => (
-          <Card
-            key={thread.key}
-            thread={thread}
-            project={projects.find((p) => p.key === thread.projectKey)}
-            report={texts[index]}
-          />
-        ))}
-      </ul>
-    );
+  function CardList(props: CardListProps) {
+    const [list, setList] = useState(() => renderCards(props));
+    // React retries this render with the new list before committing its children.
+    if (list.props !== props) {
+      setList(renderCards(props, list));
+    }
+    return <ul>{list.cards}</ul>;
   },
   (prev, next) =>
     prev.threads === next.threads &&
