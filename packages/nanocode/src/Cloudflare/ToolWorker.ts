@@ -50,7 +50,7 @@ import {
   sharedCodeModeSpec,
   type ProgrammedTool,
 } from "../internal/hostTools.ts";
-import { pdfPagesClient } from "../internal/pdfPages.ts";
+import { pdfPagesClient, pdfPagesForPrompt } from "../internal/pdfPages.ts";
 import { sessionSandbox } from "../internal/sessionSandbox.ts";
 import { sessionObject, stateStore } from "../internal/sessionState.ts";
 import {
@@ -455,8 +455,9 @@ export function makeToolService<R>(
           if (!model) return Response.empty({ status: 403 });
           if (declaration.effectModels) {
             const service = Context.getUnsafe(context, model);
+            const convert = pdfPagesForPrompt(convertPdf);
             return Response.fromWeb(
-              yield* effectModel(raw, service, as, wireModel(model, true), convertPdf),
+              yield* effectModel(raw, service, as, wireModel(model, true), convert),
             );
           }
           const egress = env.MODEL_EGRESS as App.PrivateBinding;
