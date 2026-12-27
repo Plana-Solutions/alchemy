@@ -186,6 +186,10 @@ const isWorking = ({ activeRunId, status, pendingBackgroundTasks = [] }: ShellTh
 const waitingChats = (threads: ReadonlyArray<ShellThread>): ReadonlySet<string> => {
   const byId = new Map(threads.map((thread) => [thread.id, thread]));
   const waiting = new Set<string>();
+  // Only a question for the agent stops at a working parent. Walk each
+  // ancestor once per rule, even when many children share the same path.
+  let agentPaths: Set<string> | undefined;
+  let userPaths: Set<string> | undefined;
   for (const thread of threads) {
     const { lineage, pendingRuntimeRequest: request } = thread;
     const isSubagent = lineage.relationshipToParent === "subagent";
@@ -196,16 +200,24 @@ const waitingChats = (threads: ReadonlyArray<ShellThread>): ReadonlySet<string> 
       // A subagent that has stopped no longer waits for its answer.
       (!isSubagent || thread.activeRunId !== null || request.userOnly === true);
     if (!asks && !acts && !thread.pendingGuestMessageCount) continue;
+    waiting.add(thread.id);
+    if (isListed(thread)) continue;
     // The agent that started a subagent answers its questions while it works.
     const forAgent = isSubagent && !acts && request?.kind === "user_input" && !request.userOnly;
-    const seen = new Set<string>();
-    let next: ShellThread | undefined = thread;
-    while (next && !seen.has(next.id)) {
+    // An earlier duplicate can have a different parent from the row in byId.
+    // Its walk stops if it returns to that id, so don't share its path.
+    const seen =
+      byId.size !== threads.length && byId.get(thread.id) !== thread
+        ? new Set([thread.id])
+        : forAgent
+          ? (agentPaths ??= new Set<string>())
+          : (userPaths ??= new Set<string>());
+    let next = byId.get(lineage.parentThreadId ?? "");
+    while (next && !(forAgent && next.activeRunId) && !seen.has(next.id)) {
       seen.add(next.id);
       waiting.add(next.id);
       if (isListed(next)) break;
       next = byId.get(next.lineage.parentThreadId ?? "");
-      if (forAgent && next?.activeRunId) break;
     }
   }
   return waiting;

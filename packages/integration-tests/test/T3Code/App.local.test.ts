@@ -978,6 +978,13 @@ describe("T3Code.Client", { tags: ["local", "provider:t3code"] }, () => {
         chat("side", request("user_input"), { parentThreadId: "has a side chat", sideChat: true }),
         chat("moved on", idle),
         chat("stopped", { ...request("command"), ...idle }, inside("moved on")),
+        chat("answers only questions"),
+        chat("middle", idle, inside("answers only questions")),
+        chat("question", request("user_input"), inside("middle")),
+        chat("approval", request("command"), inside("middle")),
+        chat("unrelated"),
+        chat("duplicate", request("command"), inside("duplicate")),
+        chat("duplicate", {}, inside("unrelated")),
       ];
       const client = yield* answering({ projects: [], threads });
       const listed = yield* client.threads;
@@ -995,6 +1002,8 @@ describe("T3Code.Client", { tags: ["local", "provider:t3code"] }, () => {
         sleeps: "needs-input",
         "has a side chat": "needs-input",
         "moved on": "idle",
+        "answers only questions": "needs-input",
+        unrelated: "working",
       });
     }).pipe(Effect.scoped),
     { timeout: 30_000 },
