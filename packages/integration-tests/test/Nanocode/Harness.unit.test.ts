@@ -1,3 +1,4 @@
+import { strict as assert } from "node:assert";
 import * as AI from "@alchemy.run/ai";
 import {
   Harness,
@@ -21,6 +22,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
+import { store } from "../../../nanocode/src/internal/store.ts";
 import { Notes, Canned, cannedLive } from "./fixtures/Notes.ts";
 import { report, reportBase64 } from "./fixtures/Pdf.ts";
 import { Vision, vision, draw, pixel } from "./fixtures/Vision.ts";
@@ -400,5 +402,73 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         });
       }).pipe(Effect.provide(layer(":memory:"))),
     { timeout: 10000 },
+  );
+
+  test.effect("PostgreSQL batches history within one checkpoint and isolates large items", () =>
+    Effect.promise(async () => {
+      const transactions: Contracts.Statement[][] = [];
+      const { tables } = store(
+        {
+          dialect: "postgres",
+          transaction: (_, op, statements) => {
+            expect(op).toBe("checkpoint");
+            transactions.push(statements);
+            return [];
+          },
+        },
+        "entity:",
+      );
+      const id = Contracts.sessionUuid();
+      const entries = Array.from({ length: 131 }, (_, i) => ({
+        seq: i + 1,
+        item: { type: "user" as const, text: i === 129 ? "界".repeat(400_000) : "?' " + i },
+      }));
+      await tables(id).history.commit(entries, "session:a", "saved", "turn");
+      expect(transactions).toHaveLength(1);
+      const inserts = transactions[0]!.filter(([sql]) => sql.startsWith("INSERT"));
+      expect(inserts.map((statement) => (statement.length - 1) / 3)).toEqual([128, 1, 1, 1]);
+      for (const [sql, ...args] of inserts) expect(sql.match(/\?/g)).toHaveLength(args.length);
+      expect(inserts.flatMap((statement) => statement.slice(1))).toEqual(
+        entries.flatMap(({ seq, item }) => ["entity:" + id, seq, JSON.stringify(item)]),
+      );
+
+      const shapes = new Set<string>();
+      for (let size = 0; size <= 128; size++) {
+        await tables(id).history.commit(entries.slice(0, size), "session:a", "saved", "turn");
+        const batch = transactions.at(-1)!.filter(([sql]) => sql.startsWith("INSERT"));
+        if (size <= 16) expect(batch).toHaveLength(size ? 1 : 0);
+        for (const [sql] of batch) shapes.add(sql);
+        expect(batch.flatMap((row) => row.slice(1))).toEqual(
+          entries
+            .slice(0, size)
+            .flatMap(({ seq, item }) => ["entity:" + id, seq, JSON.stringify(item)]),
+        );
+      }
+      expect(shapes.size).toBe(23);
+    }),
+  );
+
+  test.effect(
+    "a failed PostgreSQL checkpoint propagates the original error without a readback",
+    () =>
+      Effect.promise(async () => {
+        const error = new Error("checkpoint failed");
+        const operations: string[] = [];
+        const { tables } = store({
+          dialect: "postgres",
+          transaction: (_, op) => {
+            operations.push(op);
+            if (op === "checkpoint") throw error;
+            // The metadata already matches an empty turn. It cannot prove this write succeeded.
+            return [[[1]], [], []];
+          },
+        });
+        const { history } = tables(Contracts.sessionUuid());
+        await assert.rejects(
+          history.commit([], "session:a", "saved", "turn"),
+          (cause: unknown) => cause === error,
+        );
+        expect(operations).toEqual(["checkpoint"]);
+      }),
   );
 });
