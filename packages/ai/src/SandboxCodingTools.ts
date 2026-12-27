@@ -139,24 +139,27 @@ export const Edit = AI.Edit.make(
     Effect.fn(function* ({ path, oldText, newText }) {
       const sandbox = yield* Sandbox;
       const before = yield* sandbox.readTextFile(path);
-      const index = before.indexOf(oldText);
+      const width = oldText.length;
+      // Bind once to reduce per-match work when the loop runs in an interpreter.
+      const find = before.indexOf.bind(before, oldText);
+      const index = find();
       let found = 0;
-      if (oldText.length === 0) {
+      if (width === 0) {
         // Preserve the diagnostic from split(""), which splits into UTF-16 code units.
         found = before.length - 1;
       } else {
-        for (let at = index; at !== -1; at = before.indexOf(oldText, at + oldText.length)) {
+        for (let at = index; at >= 0; at = find(at + width)) {
           found++;
         }
       }
-      if (oldText.length === 0 || found !== 1) {
+      if (width === 0 || found !== 1) {
         return yield* Effect.fail(
           found === 0
             ? `oldText was not found in ${path}`
             : `oldText matches ${found} places in ${path}: add surrounding lines so it matches one`,
         );
       }
-      const after = `${before.slice(0, index)}${newText}${before.slice(index + oldText.length)}`;
+      const after = `${before.slice(0, index)}${newText}${before.slice(index + width)}`;
       yield* sandbox.writeFile(path, after);
       return { bytes: new TextEncoder().encode(after).length };
     }),
