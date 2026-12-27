@@ -1,10 +1,14 @@
 /**
- * Base64 for byte arrays, on the native `toBase64`/`fromBase64` when the
- * runtime has them and `btoa`/`atob` otherwise.
+ * Prefer native `toBase64`/`fromBase64`. A global Buffer can encode the
+ * byte view directly, avoiding the intermediate binary string for `btoa`.
  */
 export const bytesToBase64 = (bytes: Uint8Array): string => {
   const encode = (bytes as Uint8Array & { toBase64?: () => string }).toBase64;
   if (typeof encode === "function") return encode.call(bytes);
+  const Buffer = globalThis.Buffer;
+  if (typeof Buffer?.from === "function") {
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
+  }
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
   return btoa(binary);
