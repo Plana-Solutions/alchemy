@@ -95,7 +95,9 @@ const reply = async (response: http.IncomingMessage) => {
   response.setEncoding("utf8");
   let text = "";
   const lines = (chunk: string) => {
-    const all = (text + chunk).split("\n");
+    // Split first so each chunk only scans new text, even for a long reply.
+    const all = chunk.split("\n");
+    all[0] = text + all[0];
     text = all.pop()!;
     for (const line of all) {
       const json = line.replace(/^data: /, "");
