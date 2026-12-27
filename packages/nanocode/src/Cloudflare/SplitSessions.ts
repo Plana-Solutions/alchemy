@@ -96,6 +96,12 @@ export interface SplitSessionsOptions<R> {
   readonly deleteSessions?: boolean;
 }
 
+interface GapReplay {
+  frame: Contracts.LoggedEvent | undefined;
+  retryEmpty: boolean;
+  childPageSize: number;
+}
+
 const LoggedEvent = Schema.Struct({
   seq: Schema.Number,
   request_id: Schema.NullOr(Schema.String),
@@ -316,19 +322,32 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           Stream.concat(Stream.fail(new HarnessError({ message: "Nanocode event stream ended" }))),
         );
 
-      const replay = (key: string, log: SplitLog, through = 0, retryEmpty = false) =>
+      const replay = (key: string, log: SplitLog, gap?: GapReplay) =>
         Stream.paginate(log.cursor, (after) =>
           Effect.gen(function* () {
-            const page = yield* remote(Remote.listEvents({ session: nameOf(key), after })).pipe(
-              Effect.mapError(remoteFailure),
-            );
+            // The runner fills spare slots with the same child rows on each read.
+            // Allow every parent through the frame plus one slot for the child tail.
+            const target = gap?.frame?.seq ?? 0;
+            const size = Math.ceil(target - after) + 1;
+            const limit = gap && target > after + 1 && size < gap.childPageSize ? size : undefined;
+            const page = yield* remote(
+              Remote.listEvents({ session: nameOf(key), after, limit }),
+            ).pipe(Effect.mapError(remoteFailure));
             const updates = page.events.flatMap((event) => log.accept(event));
-            if (log.cursor >= through && (!page.has_more || Contracts.isChildSeq(page.next_cursor)))
+            const childTail = Contracts.isChildSeq(page.next_cursor);
+            if (gap)
+              gap.childPageSize = childTail ? Math.max(gap.childPageSize, page.events.length) : 0;
+            if (log.cursor >= target - 1 && (!page.has_more || childTail))
               return [updates, Option.none<number>()] as const;
             // A new frame may briefly lead the log. Recheck an empty tail once
             // on this stream before falling back to reconnect and backoff.
-            if (retryEmpty && !page.has_more && !page.events.length && page.next_cursor === after) {
-              retryEmpty = false;
+            if (
+              gap?.retryEmpty &&
+              !page.has_more &&
+              !page.events.length &&
+              page.next_cursor === after
+            ) {
+              gap.retryEmpty = false;
               return [updates, Option.some(after)] as const;
             }
             if (log.cursor <= after)
@@ -599,15 +618,15 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
               initial.push(log.draft());
               // A final page can lag behind a persisted frame. Keep the frame
               // across retries until no unseen parent can precede it.
-              let gap: Contracts.LoggedEvent | undefined;
-              const catchUp = (event = gap) => {
+              const gap: GapReplay = { frame: undefined, retryEmpty: false, childPageSize: 0 };
+              const catchUp = (event = gap.frame) => {
                 if (!event) return replay(key, log);
-                const newGap = !gap;
-                gap = event;
+                gap.retryEmpty = !gap.frame;
+                gap.frame = event;
                 return Stream.concat(
-                  replay(key, log, event.seq - 1, newGap),
+                  replay(key, log, gap),
                   Stream.suspend(() => {
-                    gap = undefined;
+                    gap.frame = undefined;
                     return Stream.fromArray(log.accept(event));
                   }),
                 );

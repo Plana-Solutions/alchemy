@@ -1,6 +1,6 @@
 import * as AI from "@alchemy.run/ai";
 import { Worker, WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
-import { CodeModeNative } from "@alchemy.run/nanocode";
+import { CodeModeNative, Contracts } from "@alchemy.run/nanocode";
 import { AgentSessions } from "@alchemy.run/nanocode/Cloudflare/AgentSessions";
 import { SplitSessions } from "@alchemy.run/nanocode/Cloudflare/SplitSessions";
 import { subagents } from "@alchemy.run/nanocode/Subagents";
@@ -257,6 +257,55 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
             events,
             has_more: false,
             next_cursor: events.at(-1)?.seq ?? after,
+          });
+        }),
+      ),
+    );
+  });
+  test.live("limits repeated child rows without truncating parent gap recovery", () => {
+    const children = Array.from({ length: 84 }, (_, i) =>
+      logged(Contracts.childSeqBase + 1 + i, "assistant.message", { text: "child" }),
+    );
+    const messages = Array.from({ length: 8 }, (_, i) =>
+      logged(141 + i, "assistant.message", { text: String(i) }),
+    );
+    const reads: number[][] = [];
+    return Effect.gen(function* () {
+      const session = (yield* Notes).get("one");
+      const events = yield* session.events({ after: 1 }).pipe(
+        Stream.takeUntil((event) => event.type === "status" && event.status === "idle"),
+        Stream.runCollect,
+        Effect.timeout("10 seconds"),
+      );
+      expect(events.filter((event) => event.type === "item")).toMatchObject(
+        messages.map((_, i) => ({ seq: i + 2, item: { text: String(i) } })),
+      );
+      expect(reads).toEqual([
+        [0, 128],
+        [140, 128],
+        [142, 3],
+        [145, 128],
+        [146, 3],
+      ]);
+    }).pipe(
+      Effect.provide(
+        client(async (request) => {
+          const params = new URL(request.url).searchParams;
+          if (params.has("live")) {
+            const frames = [messages[1], messages[3], messages[7], logged(149, "run.completed")];
+            return sse(frames.map((frame) => "data: " + JSON.stringify(frame) + "\n\n").join(""));
+          }
+          const after = Number(params.get("after"));
+          const limit = Number(params.get("limit") ?? 128);
+          reads.push([after, limit]);
+          const available = after === 140 ? 2 : after < 146 ? 6 : 8;
+          const parents = after ? messages.slice(after - 140, available) : running;
+          const all = parents.concat(children);
+          const events = all.slice(0, limit);
+          return Response.json({
+            events,
+            has_more: all.length > limit,
+            next_cursor: events.at(-1)!.seq,
           });
         }),
       ),
