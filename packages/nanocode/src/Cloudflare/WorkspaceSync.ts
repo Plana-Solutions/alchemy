@@ -20,7 +20,9 @@ SKIP = {"node_modules", ".venv", "__pycache__"}
 def version(path):
     s = os.stat(path)
     if S_ISREG(s.st_mode):
-        return [s.st_size, s.st_mtime_ns]
+        # Only size and mtime travel in state. The remaining fields identify
+        # a replacement or edit between this scan and a copy or unlink.
+        return [s.st_size, s.st_mtime_ns, s.st_dev, s.st_ino, s.st_ctime_ns]
 
 
 def files(root):
@@ -41,10 +43,9 @@ def files(root):
 
 def stat(root, rel):
     try:
-        s = os.stat(os.path.join(root, rel))
+        return version(os.path.join(root, rel))
     except FileNotFoundError:
         return None
-    return [s.st_size, s.st_mtime_ns]
 
 
 def copy(rel, source, target, expected):
@@ -85,6 +86,17 @@ class Sync:
         return self.state
 
     def __exit__(self, *_):
+        with self.lock:
+            try:
+                self.save()
+            except BaseException:
+                try:
+                    os.unlink(STATE + ".new")
+                except OSError:
+                    pass
+                raise
+
+    def save(self):
         with open(STATE + ".new", "w") as f:
             # Keep the fast JSON encoder without materializing the entire state twice.
             entries = iter(self.state.items())
@@ -96,7 +108,6 @@ class Sync:
                 separator = ", "
             f.write("}")
         os.replace(STATE + ".new", STATE)
-        self.lock.close()
 
 
 def pull():
@@ -107,11 +118,11 @@ def pull():
         local = files(LOCAL) if deleted else {}
 
         def fetch(rel):
-            state[rel] = {"remote": remote[rel], "local": copy(rel, REMOTE, LOCAL, remote[rel])}
+            state[rel] = {"remote": remote[rel][:2], "local": copy(rel, REMOTE, LOCAL, remote[rel])}
 
-        each(fetch, [r for r in remote if state.get(r, {}).get("remote") != remote[r]])
+        each(fetch, [r for r in remote if state.get(r, {}).get("remote") != remote[r][:2]])
         for rel in deleted:
-            if local.get(rel) == state[rel]["local"]:
+            if rel in local and local[rel][:2] == state[rel]["local"]:
                 remove(LOCAL, rel, local[rel])
             del state[rel]
 
@@ -124,16 +135,17 @@ def push():
             try:
                 now = stat(REMOTE, rel)
                 # Someone else saved this file later. The next pull brings theirs.
-                if now and now != state.get(rel, {}).get("remote") and now[1] > local[rel][1]:
+                if now and now[:2] != state.get(rel, {}).get("remote") and now[1] > local[rel][1]:
                     return
-                state[rel] = {"local": local[rel], "remote": copy(rel, LOCAL, REMOTE, local[rel])}
+                state[rel] = {"local": local[rel][:2], "remote": copy(rel, LOCAL, REMOTE, local[rel])}
             except OSError as error:
                 return f"{rel}: {error.strerror}"
 
-        failed = [f for f in each(send, [r for r in local if state.get(r, {}).get("local") != local[r]]) if f]
+        failed = [f for f in each(send, [r for r in local if state.get(r, {}).get("local") != local[r][:2]]) if f]
         for rel in [r for r in state if r not in local]:
-            if stat(REMOTE, rel) == state[rel]["remote"]:
-                remove(REMOTE, rel, state[rel]["remote"])
+            now = stat(REMOTE, rel)
+            if now and now[:2] == state[rel]["remote"]:
+                remove(REMOTE, rel, now)
             del state[rel]
     for line in failed:
         print("workspace: not saved, " + line, file=sys.stderr)

@@ -19,12 +19,19 @@ with tempfile.TemporaryDirectory() as tmp:
     sys.argv = ["sync", str(remote), str(local), str(state), tmp, "5", "true", ""]
     exec(definitions)
     scan = files
-    def replace_after_scan(directory, target):
+    def replace_after_scan(directory, target, symlink=False):
         def replaced(path):
             snapshot = scan(path)
             if path == str(directory):
-                (root / "edit").write_text("replacement")
-                (root / "edit").replace(target / "file")
+                path = target / "file"
+                old = path.stat()
+                edit = root / "edit"
+                edit.write_text("replacement")
+                os.utime(edit, ns=(old.st_atime_ns, old.st_mtime_ns))
+                if symlink:
+                    (root / "link").symlink_to(edit)
+                    edit = root / "link"
+                edit.replace(path)
             return snapshot
         return replaced
     exec(test)
@@ -40,9 +47,9 @@ describe.skipIf(process.platform === "win32" || !Bun.which("python3"))(
   "Nanocode workspace sync",
   { tags: ["unit", "provider:nanocode"] },
   () => {
-    test("a remote deletion does not unlink a replacement made after the local scan", () => {
+    test("a remote deletion preserves a same-size local replacement with the same mtime", () => {
       check(`
-(remote / "file").write_text("original")
+(remote / "file").write_text("old content")
 pull()
 (remote / "file").unlink()
 files = replace_after_scan(local, local)
@@ -62,10 +69,10 @@ assert (remote / "file").read_text() == "replacement"
 `);
     });
 
-    test("a replaced source cannot be saved with stale metadata", () => {
+    test("a source swapped for a symlink with matching metadata is retried", () => {
       check(`
-(remote / "file").write_text("original")
-files = replace_after_scan(remote, remote)
+(remote / "file").write_text("old content")
+files = replace_after_scan(remote, remote, symlink=True)
 try:
     pull()
 except BlockingIOError:
@@ -77,6 +84,27 @@ assert json.loads(state.read_text()) == {}
 files = scan
 pull()
 assert (local / "file").read_text() == "replacement"
+`);
+    });
+
+    test("failed state replacement preserves the previous state and releases the lock", () => {
+      check(`
+state.write_text("{}")
+def fail(src, dst):
+    raise OSError("replace failed")
+os.replace = fail
+sync = Sync()
+try:
+    with sync as entries:
+        entries["file"] = {}
+except OSError as error:
+    assert str(error) == "replace failed"
+else:
+    raise AssertionError("expected state write failure")
+assert state.read_text() == "{}"
+assert not (root / "state.new").exists()
+with open(STATE + ".lock") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 `);
     });
 
