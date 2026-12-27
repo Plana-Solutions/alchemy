@@ -176,6 +176,87 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       ),
     );
   });
+  test.live("recovers a gap in the first persisted frame across a failed catch-up", () => {
+    const missed = logged(160, "assistant.message", { text: "missed" });
+    const published = logged(180, "assistant.message", { text: "published" });
+    const cursors: number[] = [];
+    let failed = false;
+    return Effect.gen(function* () {
+      const session = (yield* Notes).get("one");
+      const events = yield* session.events({ after: 1 }).pipe(
+        Stream.takeUntil((event) => event.type === "status" && event.status === "idle"),
+        Stream.runCollect,
+        Effect.timeout("10 seconds"),
+      );
+      expect(failed).toBe(true);
+      expect(cursors).toEqual([140, 180]);
+      expect(events.filter((event) => event.type === "item")).toMatchObject([
+        { seq: 2, item: { text: "missed" } },
+        { seq: 3, item: { text: "published" } },
+      ]);
+    }).pipe(
+      Effect.provide(
+        client(async (request) => {
+          const params = new URL(request.url).searchParams;
+          const after = Number(params.get("after"));
+          if (params.has("live")) {
+            cursors.push(after);
+            const frames =
+              cursors.length === 1
+                ? [running[1], published]
+                : [published, logged(181, "run.completed")];
+            return sse(frames.map((frame) => "data: " + JSON.stringify(frame) + "\n\n").join(""));
+          }
+          if (!after) return Response.json({ events: running, has_more: false, next_cursor: 140 });
+          if (!failed) {
+            failed = true;
+            return Response.json({ error: "busy" }, { status: 503 });
+          }
+          const events = [missed, published].filter((event) => event.seq > after);
+          return Response.json({ events, has_more: false, next_cursor: 180 });
+        }),
+      ),
+    );
+  });
+  test.live("a live frame cannot overtake a pending catch-up page", () => {
+    const missed = logged(160, "assistant.message", { text: "missed" });
+    const late = logged(170, "assistant.message", { text: "late" });
+    const published = logged(180, "assistant.message", { text: "published" });
+    const ready = Promise.withResolvers<ReadableStreamDefaultController<Uint8Array>>();
+    return Effect.gen(function* () {
+      const session = (yield* Notes).get("one");
+      const events = yield* session.events({ after: 1 }).pipe(
+        Stream.takeUntil((event) => event.type === "status" && event.status === "idle"),
+        Stream.runCollect,
+        Effect.timeout("10 seconds"),
+      );
+      expect(events.filter((event) => event.type === "item")).toMatchObject([
+        { seq: 2, item: { text: "missed" } },
+        { seq: 3, item: { text: "late" } },
+        { seq: 4, item: { text: "published" } },
+      ]);
+    }).pipe(
+      Effect.provide(
+        client(async (request) => {
+          const params = new URL(request.url).searchParams;
+          if (params.has("live"))
+            return new Response(new ReadableStream<Uint8Array>({ start: ready.resolve }), {
+              headers: { "content-type": "text/event-stream" },
+            });
+          if (params.get("after") === "140") {
+            const frames = [published, published, logged(181, "run.completed")];
+            const body = frames.map((frame) => "data: " + JSON.stringify(frame) + "\n\n").join("");
+            (await ready.promise).enqueue(new TextEncoder().encode(body));
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            return Response.json({ events: [missed], has_more: false, next_cursor: 160 });
+          }
+          if (params.get("after") === "160")
+            return Response.json({ events: [late, published], has_more: false, next_cursor: 180 });
+          return Response.json({ events: running, has_more: false, next_cursor: 140 });
+        }),
+      ),
+    );
+  });
   test.live("resumes from the native cursor and publishes each transcript item once", () => {
     const cursors: string[] = [];
     return Effect.gen(function* () {

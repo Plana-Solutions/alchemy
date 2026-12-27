@@ -282,8 +282,9 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           return chosen;
         });
 
-      const follow = (key: string, log: SplitLog) =>
-        stream(
+      const follow = (key: string, log: SplitLog) => {
+        let firstPersisted = true;
+        return stream(
           Remote.streamEvents({
             session: nameOf(key),
             accept: "text/event-stream",
@@ -293,13 +294,36 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
         ).pipe(
           Stream.mapEffect((frame) =>
             Schema.decodeEffect(frame.event === "live" ? LiveEvent : LoggedEvent)(frame.data).pipe(
-              Effect.map((event) => log.accept(event, frame.event === "live")),
+              Effect.map((event) => ({ event, transient: frame.event === "live" })),
             ),
           ),
           Stream.mapError(remoteFailure),
-          Stream.flatMap(Stream.fromIterable),
+          // Merge the timer before applying frames so a pending read and the
+          // live stream cannot advance the same cursor out of order.
+          Stream.merge(Stream.fromEffect(Effect.sleep("2 seconds")), { haltStrategy: "left" }),
+          Stream.flatMap((frame) => {
+            if (!frame) return replay(key, log);
+            const { event, transient } = frame;
+            // The hub may have missed a turn before this subscription. Check
+            // a gap in its first persisted frame before advancing past it.
+            if (
+              firstPersisted &&
+              !transient &&
+              event.seq > log.cursor &&
+              !Contracts.isChildSeq(event.seq)
+            ) {
+              firstPersisted = false;
+              if (event.seq > log.cursor + 1)
+                return Stream.concat(
+                  replay(key, log),
+                  Stream.suspend(() => Stream.fromArray(log.accept(event))),
+                );
+            }
+            return Stream.fromArray(log.accept(event, transient));
+          }),
           Stream.concat(Stream.fail(new HarnessError({ message: "Nanocode event stream ended" }))),
         );
+      };
 
       const replay = (key: string, log: SplitLog) =>
         Stream.paginate(log.cursor, (after) =>
@@ -585,16 +609,11 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
                 first = false;
                 return live;
               });
-              // A turn admitted before the runner observes the subscription can
-              // finish without publishing to the live hub. Read only new log rows.
-              const catchUp = Stream.fromEffect(Effect.sleep("2 seconds")).pipe(
-                Stream.flatMap(() => replay(key, log)),
-              );
               let attempt = 0;
               let cursor = log.cursor;
               return Stream.concat(
                 Stream.fromArray(initial),
-                Stream.merge(updates, catchUp).pipe(
+                updates.pipe(
                   Stream.filter((update) => update.type !== "item" || update.seq > after),
                   // Reconnect while the log advances between failures, within Retry.retries otherwise.
                   Stream.retry(
