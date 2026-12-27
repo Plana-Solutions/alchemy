@@ -56,7 +56,7 @@ export function index(storage: NativeDurableObjectState["storage"], append?: App
           finished.set(id, true);
         }
       }
-      for (const update of log.accept(event)) {
+      for (const update of log.accept(event, false, "items")) {
         if (update.type === "item")
           sql.exec(
             "INSERT INTO alchemy_transcript VALUES (?,?)",

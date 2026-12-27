@@ -67,7 +67,13 @@ export class SplitLog {
     return { type: "live", ...this.live };
   }
 
-  accept(event: Contracts.LoggedEvent, transient = false): SessionEvent[] {
+  // Snapshots need every state transition, but only consume transcript items.
+  // Projecting each intermediate status would copy the entire pending queue.
+  accept(
+    event: Contracts.LoggedEvent,
+    transient = false,
+    view: "all" | "items" = "all",
+  ): SessionEvent[] {
     const updates: SessionEvent[] = [];
     if (!transient) {
       if (event.seq <= this.cursor || Contracts.isChildSeq(event.seq)) return updates;
@@ -83,13 +89,13 @@ export class SplitLog {
         id !== this.active
       ) {
         this.pending.set(id, { id, text: item.text, delivery: "queue" });
-        updates.push(this.status());
+        if (view === "all") updates.push(this.status());
       }
       if (id && agent?.type === "run.started") {
         this.outcome = {};
         this.active = id;
         this.pending.delete(id);
-        updates.push(this.status());
+        if (view === "all") updates.push(this.status());
       }
       const call = modelCall(event);
       if (call && call.inputTokens + call.outputTokens > 0) {
@@ -112,16 +118,16 @@ export class SplitLog {
                 : { stopReason: "end_turn" };
           this.active = undefined;
           this.live = this.progress.reset();
-          updates.push(this.draft());
+          if (view === "all") updates.push(this.draft());
         }
-        updates.push(this.status());
+        if (view === "all") updates.push(this.status());
       }
     }
     if (this.active && event.request_id === this.active) {
       const draft = this.progress.update(event, !transient, this.live);
       if (draft) {
         this.live = draft;
-        updates.push(this.draft());
+        if (view === "all") updates.push(this.draft());
       }
     }
     return updates;
