@@ -72,12 +72,15 @@ export const nanocodeOutput = (spec: ToolSpec, result: ToolResult): unknown => {
 const intChecks = Schema.Int.ast.checks;
 const intCheck = intChecks?.[0];
 const intMetadata = Object.entries(intCheck?.annotations ?? {});
+const intRepresentation = intCheck?.annotations?.representation;
 
 const isBuiltinInt = (checks: NonNullable<AST["checks"]>): boolean => {
   if (checks !== intChecks || checks.length !== 1 || checks[0] !== intCheck) return false;
   const annotations = Object.getOwnPropertyDescriptor(checks[0], "annotations")?.value;
   return (
     annotations != null &&
+    intRepresentation != null &&
+    !("schemas" in intRepresentation) &&
     Object.getPrototypeOf(annotations) === Object.prototype &&
     Reflect.ownKeys(annotations).length === intMetadata.length &&
     intMetadata.every(
@@ -86,13 +89,18 @@ const isBuiltinInt = (checks: NonNullable<AST["checks"]>): boolean => {
   );
 };
 
+// Bound the two serialized strings kept alive by any single schema.
+const maxSnapshotChars = 8 * 1024;
+
 // Recheck the JSON-relevant parts on every reuse. Field names and literal
 // values occupy their own slots, and child counts delimit objects and unions.
 // Fall back to Effect for custom checks, accessors and richer annotations.
-const parameterShape = (root: AST): string | undefined => {
+const parameterShape = (root: AST, schema: Schema.Top): string | undefined => {
   const parts: Array<string | number> = [];
   const seen = new Set<AST>();
-  const visit = (ast: AST): boolean => {
+  const child = (parent: object | undefined, key: PropertyKey): object | undefined =>
+    parent && Object.getOwnPropertyDescriptor(parent, key)?.value;
+  const visit = (ast: AST, source: object | undefined): boolean => {
     if (ast.encoding || ast.context?.annotations) return false;
     if (ast.checks && !isBuiltinInt(ast.checks)) return false;
     const annotations = Object.getOwnPropertyDescriptor(ast, "annotations");
@@ -100,12 +108,28 @@ const parameterShape = (root: AST): string | undefined => {
     if (annotations.value) {
       if (Object.getPrototypeOf(annotations.value) !== Object.prototype) return false;
       const description = Object.getOwnPropertyDescriptor(annotations.value, "description")?.value;
-      if (typeof description !== "string" || Reflect.ownKeys(annotations.value).length !== 1) {
+      if (
+        typeof description !== "string" ||
+        description.length * 2 > maxSnapshotChars ||
+        Reflect.ownKeys(annotations.value).length !== 1
+      ) {
         return false;
       }
       parts.push("description", description);
     }
-    if (ast.context?.isOptional) parts.push("optional");
+    if (ast.context) {
+      // optionalKey copies the AST, but Effect reads the original field's
+      // metadata. Skip the snapshot if either side has diverged.
+      if (!ast.context.isOptional || child(source, "ast") !== ast) return false;
+      source = child(source, "schema");
+      const original = child(source, "ast");
+      if (!original) return false;
+      for (const key of ["annotations", "checks"] as const) {
+        const field = Object.getOwnPropertyDescriptor(original, key);
+        if (!field || !("value" in field) || field.value !== ast[key]) return false;
+      }
+      parts.push("optional");
+    }
     if (ast.checks) parts.push("integer");
     parts.push(ast._tag);
     // Avoid expanding shared subtrees repeatedly.
@@ -114,21 +138,27 @@ const parameterShape = (root: AST): string | undefined => {
       seen.add(ast);
     }
     switch (ast._tag) {
-      case "Objects":
+      case "Objects": {
         if (ast.indexSignatures.length) return false;
+        const fields = child(source, "fields");
         parts.push(ast.propertySignatures.length);
         return ast.propertySignatures.every((field) => {
           const name = Object.getOwnPropertyDescriptor(field, "name")?.value;
           const type = Object.getOwnPropertyDescriptor(field, "type")?.value;
           if (typeof name !== "string" || !type) return false;
           parts.push(name);
-          return visit(type);
+          return visit(type, child(fields, name));
         });
+      }
       case "Arrays":
-        return ast.elements.length === 0 && ast.rest.length === 1 && visit(ast.rest[0]);
-      case "Union":
+        return (
+          ast.elements.length === 0 && ast.rest.length === 1 && visit(ast.rest[0], child(source, "value"))
+        );
+      case "Union": {
+        const members = child(source, "members");
         parts.push(ast.types.length);
-        return !ast.options && ast.types.every(visit);
+        return !ast.options && ast.types.every((type, i) => visit(type, child(members, i)));
+      }
       case "Literal": {
         // Only string literals, since JSON loses the sign of negative zero.
         const literal = Object.getOwnPropertyDescriptor(ast, "literal")?.value;
@@ -146,7 +176,7 @@ const parameterShape = (root: AST): string | undefined => {
         return false;
     }
   };
-  return visit(root) ? JSON.stringify(parts) : undefined;
+  return visit(root, schema) ? JSON.stringify(parts) : undefined;
 };
 
 // null marks a successful first use. Only repeated bindings need a snapshot.
@@ -156,6 +186,7 @@ const hostParameters = (spec: ToolSpec): Contracts.HostTool["parameters"] => {
   const schema: Schema.Top | undefined = Object.getOwnPropertyDescriptor(spec, "parameters")?.value;
   const ast: AST | undefined = schema && Object.getOwnPropertyDescriptor(schema, "ast")?.value;
   if (!schema || ast?._tag !== "Objects" || ast.propertySignatures.length === 0) {
+    if (schema) parameterSchemas.delete(schema);
     return { ...parametersJsonSchema(spec) };
   }
   const cached = parameterSchemas.get(schema);
@@ -164,14 +195,20 @@ const hostParameters = (spec: ToolSpec): Contracts.HostTool["parameters"] => {
     parameterSchemas.set(schema, null);
     return parameters;
   }
-  const shape = parameterShape(ast);
-  if (shape === undefined || (cached && cached.shape !== shape)) {
+  const shape = parameterShape(ast, schema);
+  if (
+    shape === undefined ||
+    shape.length > maxSnapshotChars ||
+    (cached && cached.shape !== shape)
+  ) {
     parameterSchemas.delete(schema);
     return { ...parametersJsonSchema(spec) };
   }
   if (cached) return JSON.parse(cached.json);
   const parameters = { ...parametersJsonSchema(spec) };
-  parameterSchemas.set(schema, { shape, json: JSON.stringify(parameters) });
+  const json = JSON.stringify(parameters);
+  if (shape.length + json.length <= maxSnapshotChars) parameterSchemas.set(schema, { shape, json });
+  else parameterSchemas.delete(schema);
   return parameters;
 };
 

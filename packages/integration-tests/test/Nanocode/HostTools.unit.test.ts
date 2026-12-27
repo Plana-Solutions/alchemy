@@ -115,6 +115,31 @@ describe("Nanocode host tool descriptions", { tags: ["unit", "provider:nanocode"
     }
   });
 
+  test("optional fields follow their original schema when its metadata changes", () => {
+    const query = Schema.String.annotate({ description: "First" });
+    const parameters = Schema.Struct({
+      filters: Schema.Array(Schema.Struct({ query: Schema.optionalKey(query) })),
+    });
+    const spec = { description: "Search", parameters, success: Schema.String };
+    const check = () => {
+      expect(describeTool("search", spec).parameters).toEqual(parametersJsonSchema(spec));
+    };
+    for (let i = 0; i < 3; i++) check();
+    Object.assign(query.ast, { annotations: { description: "Second" } });
+    check();
+    Object.defineProperty(query.ast, "annotations", { get: () => ({ description: "Third" }) });
+    check();
+  });
+
+  test("adding a check to the source of an optional field invalidates a warm snapshot", () => {
+    const query = Schema.String.annotate({ description: "Query" });
+    const parameters = Schema.Struct({ query: Schema.optionalKey(query) });
+    const spec = { description: "Search", parameters, success: Schema.String };
+    for (let i = 0; i < 3; i++) describeTool("search", spec);
+    Object.assign(query.ast, { checks: Schema.String.check(Schema.isMinLength(2)).ast.checks });
+    expect(describeTool("search", spec).parameters).toEqual(parametersJsonSchema(spec));
+  });
+
   test("a negative zero literal survives repeated bindings", () => {
     const parameters = Schema.Struct({ value: Schema.Literal(-0) });
     const spec = { description: "Sign", parameters, success: Schema.String };
