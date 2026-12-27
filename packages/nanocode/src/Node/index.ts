@@ -21,7 +21,8 @@ const loadModule = async () => {
   if (cached) return cached;
   if (compiling) return compiling;
   try {
-    compiling = compile();
+    // Publish the promise before a synchronous resolver or file hook can open another store.
+    compiling = Promise.resolve().then(compile);
     const module = await compiling;
     compiled = new WeakRef(module);
     return module;
