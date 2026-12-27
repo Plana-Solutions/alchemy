@@ -70,6 +70,8 @@ const promptOf = (request: RequestBody, accepts: Accepts, convert: ConvertPdf) =
   Effect.gen(function* () {
     const messages: Prompt.MessageEncoded[] = [];
     const names = new Map<string, string>();
+    // Keep long runs of synchronous user and tool-result blocks interruptible.
+    let blocks = 0;
     if (request.system) messages.push({ role: "system", content: text(request.system) });
     for (const { role, content } of request.messages) {
       if (role === "system") {
@@ -94,38 +96,46 @@ const promptOf = (request: RequestBody, accepts: Accepts, convert: ConvertPdf) =
         continue;
       }
       const parts: Prompt.UserMessagePartEncoded[] = [];
-      const attach = (block: Block) =>
-        Effect.gen(function* () {
-          if (block.type !== "image" && block.type !== "document") return;
-          if (block.type === "document" && block.source.type === "text") {
-            parts.push({ type: "text", text: block.source.data });
-            return;
-          }
-          const { media_type, data } = block.source;
-          if (block.type === "image" ? accepts.images : accepts.pdfs) {
-            const fileName = (block.type === "document" && block.title) || undefined;
-            parts.push({ type: "file", mediaType: media_type, data, fileName });
-          } else if (block.type === "image") parts.push({ type: "text", text: noImages });
-          else
-            parts.push(
-              ...(yield* convert(data, accepts.images).pipe(
-                Effect.map((pages) => pdfParts(block.title || "PDF", pages)),
-                Effect.catchTag("PdfConversionError", ({ message }) =>
-                  Effect.succeed<Prompt.UserMessagePartEncoded[]>([
-                    {
-                      type: "text",
-                      text: `[PDF omitted. This model does not accept PDFs: ${message}.]`,
-                    },
-                  ]),
-                ),
-              )),
-            );
-        });
+      function* attach(block: Block) {
+        if (block.type !== "image" && block.type !== "document") return;
+        if (block.type === "document" && block.source.type === "text") {
+          parts.push({ type: "text", text: block.source.data });
+          return;
+        }
+        const { media_type, data } = block.source;
+        if (block.type === "image" ? accepts.images : accepts.pdfs) {
+          const fileName = (block.type === "document" && block.title) || undefined;
+          parts.push({ type: "file", mediaType: media_type, data, fileName });
+        } else if (block.type === "image") parts.push({ type: "text", text: noImages });
+        else
+          parts.push(
+            ...(yield* convert(data, accepts.images).pipe(
+              Effect.map((pages) => pdfParts(block.title || "PDF", pages)),
+              Effect.catchTag("PdfConversionError", ({ message }) =>
+                Effect.succeed<Prompt.UserMessagePartEncoded[]>([
+                  {
+                    type: "text",
+                    text: `[PDF omitted. This model does not accept PDFs: ${message}.]`,
+                  },
+                ]),
+              ),
+            )),
+          );
+      }
       for (const block of content) {
+        if (++blocks % 1024 === 0) yield* Effect.yieldNow;
         if (block.type === "text") parts.push(block);
-        yield* attach(block);
-        if (block.type === "tool_result") {
-          if (Array.isArray(block.content)) yield* Effect.forEach(block.content, attach);
+        else if (block.type === "tool_result") {
+          let result = block.content;
+          if (Array.isArray(result)) {
+            const lines: string[] = [];
+            for (const part of result) {
+              if (++blocks % 1024 === 0) yield* Effect.yieldNow;
+              if (part.type === "text") lines.push(part.text);
+              else yield* attach(part);
+            }
+            result = lines.join("\n");
+          }
           messages.push({
             role: "tool",
             content: [
@@ -133,12 +143,12 @@ const promptOf = (request: RequestBody, accepts: Accepts, convert: ConvertPdf) =
                 type: "tool-result",
                 id: block.tool_use_id,
                 name: names.get(block.tool_use_id) ?? "tool",
-                result: text(block.content),
+                result,
                 isFailure: block.is_error ?? false,
               },
             ],
           });
-        }
+        } else yield* attach(block);
       }
       if (parts.length) messages.push({ role, content: parts });
     }
