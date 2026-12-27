@@ -251,7 +251,14 @@ export function store(sql: Contracts.SqlHost, entity = "", gates?: Gates.Gates) 
     function inbox() {
       const execute = (statement: Contracts.Statement) => messages.execute("inbox", statement);
       return {
-        pending: async () => (await execute(messages.select("1", "", " LIMIT 1"))).length > 0,
+        pending: async (except?: string) =>
+          (
+            await execute(
+              except === undefined
+                ? messages.select("1", "", " LIMIT 1")
+                : messages.select("1", "id<>?", " LIMIT 1", except),
+            )
+          ).length > 0,
         add: async (
           request: string,
           text: string,

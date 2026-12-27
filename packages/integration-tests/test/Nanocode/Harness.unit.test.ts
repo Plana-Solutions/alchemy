@@ -461,6 +461,68 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
     { timeout: 10000 },
   );
   test.effect(
+    "keeps queued turns visible across a checkpoint failure and a fresh harness",
+    () =>
+      Effect.gen(function* () {
+        const storage = yield* Storage;
+        const host = Effect.isEffect(storage.sql) ? yield* storage.sql : storage.sql;
+        const entered = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        let dispatches = 0;
+        const wait = Effect.gen(function* () {
+          dispatches++;
+          yield* Deferred.succeed(entered, undefined);
+          yield* Deferred.await(release);
+        });
+        const live = Layer.mergeAll(HarnessLive, RuntimeContext.phantom, cannedLive(wait)).pipe(
+          Layer.provideMerge(
+            Layer.succeed(Storage, {
+              ...storage,
+              sql: {
+                ...host,
+                transaction: (kind, op, ...args) => {
+                  if (op === "checkpoint") throw new Error("checkpoint unavailable");
+                  return host.transaction(kind, op, ...args);
+                },
+              },
+            }),
+          ),
+        );
+        const paused = {
+          status: "idle",
+          stopReason: "error",
+          queued: [{ id: "keep", text: "second-marker" }],
+        };
+        yield* Effect.gen(function* () {
+          const session = (yield* Harness({ models: [Canned] })).session("handoff");
+          const [failure] = yield* Effect.all(
+            [
+              Effect.flip(session.prompt("first-marker", { requestId: "active" })),
+              Effect.gen(function* () {
+                yield* Deferred.await(entered);
+                yield* session.send("remove", { requestId: "remove" });
+                yield* session.send("second-marker", { requestId: "keep" });
+                yield* session.withdraw("remove");
+                yield* Deferred.succeed(release, undefined);
+              }),
+            ],
+            { concurrency: 2 },
+          );
+          expect(failure.message).toContain("checkpoint unavailable");
+          expect(yield* session.status).toMatchObject(paused);
+        }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)), Effect.provide(live));
+        yield* Effect.gen(function* () {
+          const session = (yield* Harness({ models: [Canned] })).session("handoff");
+          expect(yield* session.events().pipe(Stream.runHead)).toMatchObject({
+            value: { type: "status", ...paused },
+          });
+          expect(yield* session.status).toMatchObject(paused);
+          expect(dispatches).toBe(1);
+        }).pipe(Effect.provide(live));
+      }).pipe(Effect.provide(SqliteStorage(":memory:"))),
+    { timeout: 10000 },
+  );
+  test.effect(
     "withdraw a queued turn and interrupt the active one",
     () =>
       Effect.gen(function* () {

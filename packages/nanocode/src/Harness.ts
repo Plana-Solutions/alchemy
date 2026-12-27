@@ -294,6 +294,7 @@ function makeEngine(
       };
       const timing = metered && timings(metric);
       let state = idle;
+      let restoredPause = false;
       let driving = false;
       let wake = Deferred.makeUnsafe<void>();
       let interrupted = Deferred.makeUnsafe<void>();
@@ -311,6 +312,7 @@ function makeEngine(
       };
       const update = (next: SessionState) => {
         state = next;
+        restoredPause = false;
         snapshot.dirty = false;
         emit(status());
       };
@@ -375,6 +377,7 @@ function makeEngine(
             if (current.error) state = { ...idle, stopReason: "error", error: current.error };
             else if (current.stopReason)
               state = { ...idle, stopReason: current.stopReason, usage: current.usage };
+            restoredPause = !!current.paused;
           }
         }
         return current;
@@ -684,10 +687,20 @@ function makeEngine(
             delivery: "queue" as const,
           }));
       // Only the status snapshot can wait. The drain always reads the SDK queue
-      // itself, and a full state transition (including pause) supersedes it.
+      // itself. A pause can leave pending work for the next reader.
       const snapshot = queueSnapshot(name, (turns) =>
         update({ ...state, queued: queued(turns) }),
       );
+      const readQueue = Effect.gen(function* () {
+        const entry = current;
+        if (restoredPause && entry) {
+          // A fresh handle has only the identity. Avoid opening a model runtime
+          // when the inbox contains just the paused turn.
+          snapshot.dirty ||= yield* attempt(() => tables(entry.id).inbox.pending(entry.active));
+          restoredPause = false;
+        }
+        if (snapshot.dirty) yield* snapshot.refresh((yield* open()).runtime);
+      });
       const queueChanged = (runtime: AgentRuntime.AgentRuntime) => {
         if (!driving || !current?.active || followers.size) return snapshot.refresh(runtime);
         // Drop the stale queue once per unobserved burst. Callers may still
@@ -770,6 +783,17 @@ function makeEngine(
         live(progress.reset());
         return { ...idle, stopReason, usage, ...(error === undefined ? {} : { error }) };
       });
+      const reportPause = (error: string) => {
+        // Report the failure immediately. Keep a known queue, or leave a
+        // deferred snapshot dirty for the next status or subscription.
+        state = {
+          status: "idle",
+          stopReason: "error",
+          error,
+          queued: snapshot.dirty ? [] : state.queued,
+        };
+        emit(status());
+      };
       const pause = (error: unknown) =>
         Effect.suspend(() =>
           deleted
@@ -779,7 +803,7 @@ function makeEngine(
                 inFlight = undefined;
                 rejectAll(error);
                 const message = String(error);
-                update({ ...idle, stopReason: "error", error: message });
+                reportPause(message);
                 if (current && (waitUntil || !pool.closed)) {
                   current.error = message;
                   current.paused = true;
@@ -790,8 +814,7 @@ function makeEngine(
         ).pipe(
           Effect.catchCause((cause) =>
             Effect.sync(() => {
-              if (!deleted)
-                update({ ...idle, stopReason: "error", error: String(Cause.squash(cause)) });
+              if (!deleted) reportPause(String(Cause.squash(cause)));
             }),
           ),
         );
@@ -848,6 +871,8 @@ function makeEngine(
               }
               entry.error = undefined;
               entry.paused = undefined;
+              // A failed save can pause before we publish the new active turn.
+              snapshot.dirty = true;
               entry.active = next.report.request_id;
               if (model) entry.model = model;
               yield* save(entry);
@@ -912,6 +937,8 @@ function makeEngine(
         if (driving) return;
         driving = true;
         update({ status: "working", queued: [] });
+        // The first drain read can fail before it publishes the recovered queue.
+        snapshot.dirty = true;
         // The drain outlives the request that started it, so it runs on a fiber of its own.
         const work = run(Effect.catchCause(drain, (cause) => cause.pipe(Cause.squash, pause)));
         waitUntil?.(work);
@@ -1212,9 +1239,8 @@ function makeEngine(
         state: task(
           Effect.gen(function* () {
             const runtime = yield* resume;
-            // Reconcile a failed paused write without starting the drain.
-            if (runtime || snapshot.dirty)
-              yield* snapshot.flush(runtime ?? (yield* open()).runtime);
+            if (runtime) yield* snapshot.flush(runtime);
+            else if (restoredPause || snapshot.dirty) yield* readQueue;
             if (!driving && alarm) yield* alarm.cancel(name);
             return state;
           }),
@@ -1233,7 +1259,7 @@ function makeEngine(
                 Effect.gen(function* () {
                   const before = revision;
                   const entries = yield* read(after);
-                  if (snapshot.dirty) yield* snapshot.refresh((yield* open()).runtime);
+                  if (restoredPause || snapshot.dirty) yield* readQueue;
                   let seen = entries.at(-1)?.seq ?? after;
                   const follow = (event: SessionEvent) => {
                     if (event.type === "item") {
