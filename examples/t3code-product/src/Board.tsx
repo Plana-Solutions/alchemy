@@ -24,12 +24,19 @@ const useNavigate = () =>
 export function BoardNavigation() {
   const { projects, threads, pathname } = UI.useSnapshot();
   const navigate = useNavigate();
-  const waiting = threads.filter(needsYou);
+  const waitingByProject = new Map<string, number>();
+  let waiting = 0;
+  for (const thread of threads) {
+    if (!needsYou(thread)) continue;
+    waiting++;
+    const key = thread.projectKey;
+    waitingByProject.set(key, (waitingByProject.get(key) ?? 0) + 1);
+  }
   return (
     <UI.SidebarSection title="Boards">
       <UI.SidebarItem
         active={pathname === boardPath()}
-        badge={waiting.length || undefined}
+        badge={waiting || undefined}
         onClick={() => navigate.run(boardPath())}
       >
         All work
@@ -40,7 +47,7 @@ export function BoardNavigation() {
           <UI.SidebarItem
             key={project.key}
             active={pathname === boardPath(project)}
-            badge={waiting.filter((t) => t.projectKey === project.key).length || undefined}
+            badge={waitingByProject.get(project.key)}
             onClick={() => navigate.run(boardPath(project))}
           >
             {project.title}
@@ -91,6 +98,10 @@ export const Board = Effect.gen(function* () {
     const { showDone } = UI.useStream(desk.preferences) ?? defaults;
     const reports = UI.useStream(desk.reports);
     const project = projects.find((p) => p.projectId === path);
+    const projectsByKey = new Map<string, UI.Project>();
+    for (const candidate of projects) {
+      if (!projectsByKey.has(candidate.key)) projectsByKey.set(candidate.key, candidate);
+    }
     // Foreman's server starts tasks in its own T3 Code, not in others a person has connected.
     const own = connections.some((c) => c.primary && c.environmentId === project?.environmentId);
     const shown = threads.filter((t) => path === "" || t.projectId === path);
@@ -109,7 +120,7 @@ export const Board = Effect.gen(function* () {
                     <Card
                       key={thread.key}
                       thread={thread}
-                      project={projects.find((p) => p.key === thread.projectKey)}
+                      project={projectsByKey.get(thread.projectKey)}
                       report={reports?.[thread.threadId]?.text}
                     />
                   ))}
