@@ -15,6 +15,10 @@ import { Reports } from "./Api.ts";
 import { writeWhole } from "./writeWhole.ts";
 
 const ReportsFile = Schema.fromJsonString(Reports);
+// Loading validates the whole map. Each new report is also plain JSON, so
+// validate it once and avoid rebuilding every saved row on each write.
+const encodeReport = Schema.encodeEffect(Reports.value);
+const encodeSnapshot = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const Report = Tool.make("report_progress", {
   description: "Tells the person who gave you the task how it is going, in one or two sentences.",
@@ -52,7 +56,7 @@ export const makeReports = Effect.gen(function* () {
     const next = { ...current, ...Object.fromEntries(group) };
     // Stage as in writeWhole, but discard this snapshot if a peer cancelled
     // during encoding or writing.
-    yield* fs.writeFileString(`${file}.next`, yield* Schema.encodeEffect(ReportsFile)(next));
+    yield* fs.writeFileString(`${file}.next`, yield* encodeSnapshot(next));
     if (group.size !== size) return;
     yield* fs.rename(`${file}.next`, file);
     return next;
@@ -65,7 +69,7 @@ export const makeReports = Effect.gen(function* () {
     source: "progress" | "answer",
   ) {
     yield* loaded;
-    const report = { text: text.trim().slice(0, 500), at };
+    const report = yield* encodeReport({ text: text.trim().slice(0, 500), at });
     const preventYield = yield* PreventSchedulerYield;
     const commit = Effect.fnUntraced(function* (current: Reports, group?: Group) {
       // A previous waiter may already have published this exact report.
@@ -81,7 +85,7 @@ export const makeReports = Effect.gen(function* () {
         if (saved) return Option.some(saved);
       }
       const next = { ...current, [threadId]: report };
-      yield* writeWhole(fs, file, yield* Schema.encodeEffect(ReportsFile)(next));
+      yield* writeWhole(fs, file, yield* encodeSnapshot(next));
       return Option.some(next);
     });
 
