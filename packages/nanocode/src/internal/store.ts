@@ -159,7 +159,7 @@ export function store(sql: Contracts.SqlHost, entity = "", gates?: Gates.Gates) 
     };
     function history() {
       function inserts(entries: SessionEntry[]) {
-        if (!postgres)
+        if (!postgres || entries.length < 2)
           return entries.map(({ seq, item }) =>
             historyRows.insert("seq,item", "", seq, JSON.stringify(item)),
           );
@@ -169,20 +169,31 @@ export function store(sql: Contracts.SqlHost, entity = "", gates?: Gates.Gates) 
         const batches: Contracts.Statement[] = [];
         let batch: Contracts.Statement | undefined;
         let bytes = 0;
+        function flush() {
+          if (!batch) return;
+          // The SDK caches prepared SQL by text. Use only sizes 1–15 and multiples
+          // of 16, splitting an irregular batch into at most two statements.
+          const count = (batch.length - 1) / 3;
+          const tail = count > 16 ? count % 16 : 0;
+          const sql = batch[0];
+          batch[0] += ",(?,?,?)".repeat(count - tail - 1);
+          batches.push(batch);
+          if (tail) batches.push([sql + ",(?,?,?)".repeat(tail - 1), ...batch.splice(-3 * tail)]);
+        }
         for (const { seq, item } of entries) {
           const value = JSON.stringify(item);
           // At most three UTF-8 bytes per UTF-16 code unit, plus sequence and framing.
           const size = 3 * (session.length + value.length) + 64;
           if (!batch || batch.length === 1 + 128 * 3 || bytes + size > 1024 * 1024) {
+            flush();
             batch = historyRows.insert("seq,item", "", seq, value);
-            batches.push(batch);
             bytes = size;
           } else {
-            batch[0] += ",(?,?,?)";
             batch.push(session, seq, value);
             bytes += size;
           }
         }
+        flush();
         return batches;
       }
       return {
