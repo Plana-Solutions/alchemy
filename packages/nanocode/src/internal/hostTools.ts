@@ -118,15 +118,33 @@ const parameterShape = (root: AST, schema: Schema.Top): string | undefined => {
       parts.push("description", description);
     }
     if (ast.context) {
-      // optionalKey copies the AST, but Effect reads the original field's
-      // metadata. Skip the snapshot if either side has diverged.
+      // Effect reads the original body behind an optional key. Verify the
+      // source still produces this exact wrapper and only context differs.
       if (!ast.context.isOptional || child(source, "ast") !== ast) return false;
       source = child(source, "schema");
       const original = child(source, "ast");
-      if (!original) return false;
-      for (const key of ["annotations", "checks"] as const) {
+      if (
+        !original ||
+        !Schema.isSchema(source) ||
+        source.ast.context ||
+        source.ast.encoding ||
+        Schema.optionalKey(source).ast !== ast
+      ) {
+        return false;
+      }
+      for (const key of Reflect.ownKeys(ast)) {
+        if (key === "context") continue;
         const field = Object.getOwnPropertyDescriptor(original, key);
-        if (!field || !("value" in field) || field.value !== ast[key]) return false;
+        const copy = Object.getOwnPropertyDescriptor(ast, key);
+        if (
+          !field ||
+          !copy ||
+          !("value" in field) ||
+          !("value" in copy) ||
+          field.value !== copy.value
+        ) {
+          return false;
+        }
       }
       parts.push("optional");
     }
@@ -179,6 +197,29 @@ const parameterShape = (root: AST, schema: Schema.Top): string | undefined => {
   return visit(root, schema) ? JSON.stringify(parts) : undefined;
 };
 
+// Effect can pass through examples, defaults and custom JSON Schema fragments
+// by reference. Copy their JSON graph, preserving aliases and signed zero.
+const independentParameters = (spec: ToolSpec): Contracts.HostTool["parameters"] => {
+  const original = parametersJsonSchema(spec);
+  const parameters = { ...original };
+  const copies = new Map<object, object>([[original, parameters]]);
+  // Map iteration includes newly discovered children, even in deep examples.
+  for (const result of copies.values()) {
+    for (const key of Object.keys(result)) {
+      const child: unknown = Reflect.get(result, key);
+      if (child === null || typeof child !== "object") continue;
+      let copy = copies.get(child);
+      if (!copy) {
+        copy = Array.isArray(child) ? [...child] : { ...child };
+        if (Object.getPrototypeOf(child) === null) Object.setPrototypeOf(copy, null);
+        copies.set(child, copy);
+      }
+      Reflect.set(result, key, copy);
+    }
+  }
+  return parameters;
+};
+
 // null marks a successful first use. Only repeated bindings need a snapshot.
 const parameterSchemas = new WeakMap<Schema.Top, { shape: string; json: string } | null>();
 
@@ -187,11 +228,13 @@ const hostParameters = (spec: ToolSpec): Contracts.HostTool["parameters"] => {
   const ast: AST | undefined = schema && Object.getOwnPropertyDescriptor(schema, "ast")?.value;
   if (!schema || ast?._tag !== "Objects" || ast.propertySignatures.length === 0) {
     if (schema) parameterSchemas.delete(schema);
-    return { ...parametersJsonSchema(spec) };
+    return ast?._tag === "Objects" && ast.indexSignatures.length === 0
+      ? { ...parametersJsonSchema(spec) }
+      : independentParameters(spec);
   }
   const cached = parameterSchemas.get(schema);
   if (cached === undefined) {
-    const parameters = { ...parametersJsonSchema(spec) };
+    const parameters = independentParameters(spec);
     parameterSchemas.set(schema, null);
     return parameters;
   }
@@ -202,7 +245,7 @@ const hostParameters = (spec: ToolSpec): Contracts.HostTool["parameters"] => {
     (cached && cached.shape !== shape)
   ) {
     parameterSchemas.delete(schema);
-    return { ...parametersJsonSchema(spec) };
+    return independentParameters(spec);
   }
   if (cached) return JSON.parse(cached.json);
   const parameters = { ...parametersJsonSchema(spec) };

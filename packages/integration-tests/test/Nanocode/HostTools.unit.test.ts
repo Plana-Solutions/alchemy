@@ -35,6 +35,32 @@ describe("Nanocode host tool descriptions", { tags: ["unit", "provider:nanocode"
     });
   });
 
+  test("catalogs sharing a schema get independent examples and observe source changes", () => {
+    const example = { items: ["first"] };
+    const parameters = Schema.Struct({
+      query: Schema.Struct({ items: Schema.Array(Schema.String) }).annotate({
+        examples: [example],
+      }),
+    });
+    const read = (name: string) => {
+      const { properties } = describeTool(name, {
+        parameters,
+        description: name,
+        success: Schema.String,
+      }).parameters;
+      const { query } = properties as { query: { examples: { items: string[] }[] } };
+      return query.examples[0].items;
+    };
+    const first = read("search");
+    const second = read("save");
+    first.push("local");
+    expect(example.items).toEqual(["first"]);
+    expect(second).toEqual(["first"]);
+    example.items.push("second");
+    expect(read("list")).toEqual(["first", "second"]);
+    expect(second).toEqual(["first"]);
+  });
+
   test("a nested custom schema can fail, recover and change between calls", () => {
     let minimum = 0;
     const value = Schema.String.check(
@@ -138,6 +164,15 @@ describe("Nanocode host tool descriptions", { tags: ["unit", "provider:nanocode"
     for (let i = 0; i < 3; i++) describeTool("search", spec);
     Object.assign(query.ast, { checks: Schema.String.check(Schema.isMinLength(2)).ast.checks });
     expect(describeTool("search", spec).parameters).toEqual(parametersJsonSchema(spec));
+  });
+
+  test("an optional field follows changes to the original literal behind its copied AST", () => {
+    const sort = Schema.Literal("asc");
+    const parameters = Schema.Struct({ sort: Schema.optionalKey(sort) });
+    const spec = { description: "Search", parameters, success: Schema.String };
+    for (let i = 0; i < 3; i++) describeTool("search", spec);
+    Object.assign(sort.ast, { literal: "desc" });
+    expect(describeTool("list", spec).parameters).toEqual(parametersJsonSchema(spec));
   });
 
   test("a negative zero literal survives repeated bindings", () => {
