@@ -934,7 +934,7 @@ describe("T3Code.Client", { tags: ["local", "provider:t3code"] }, () => {
   });
 
   test(
-    "what T3 Code finds out about projects later doesn't make the client forget chats",
+    "a project update keeps chat history and an empty full snapshot clears it",
     Effect.gen(function* () {
       const idle = chat("a", { activeRunId: null, status: "completed" });
       const thread = { ...idle, title: "renamed" };
@@ -945,14 +945,17 @@ describe("T3Code.Client", { tags: ["local", "provider:t3code"] }, () => {
           snapshot: { projects: [], threads: [] },
           resolvedRepositoryIdentityRoots: ["/project"],
         },
-        { kind: "thread.updated", location: "active", thread },
+        update(thread),
+        { kind: "snapshot", snapshot: { projects: [], threads: [] } },
+        update({ ...idle, title: "restored" }),
       );
       const client = yield* subscribing(feed);
-      const changes = yield* client.threadChanges.pipe(Stream.take(3), Stream.runCollect);
+      const changes = yield* client.threadChanges.pipe(Stream.take(4), Stream.runCollect);
       expect(changes.map(({ thread, previous }) => [previous?.title, thread.title])).toEqual([
         [undefined, "a"],
         [undefined, "b"],
         ["a", "renamed"],
+        [undefined, "restored"],
       ]);
     }).pipe(Effect.scoped),
     { timeout: 30_000 },
