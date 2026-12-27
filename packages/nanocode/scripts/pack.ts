@@ -10,7 +10,7 @@ const sdk = JSON.parse(await readFile(join(source, "package.json"), "utf8"));
 
 // These are the distribution paths used by the SDK root, Node SQLite,
 // the Cloudflare runner and the private session objects in this release.
-if (!manifest.dependencies["nanocode-ts"].endsWith("/nanocode-ts-7dd66a935e74.tgz"))
+if (!manifest.dependencies["nanocode-ts"].endsWith("/nanocode-ts-7b3279538916.tgz"))
   throw new Error("Review the Nanocode SDK file list before updating the release");
 
 const modules = new Set(["bash", "internal", "node", "cloudflare", "plans", "postgres", "client"]);
