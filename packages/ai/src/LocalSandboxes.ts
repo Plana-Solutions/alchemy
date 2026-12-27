@@ -117,12 +117,13 @@ export const LocalSandboxes = () =>
         line: string | ReadonlyArray<string>,
         directory: string,
         run: RunOptions | undefined,
+        stdin: "ignore" | "pipe" = "ignore",
       ) => {
         const made = {
           cwd: run?.cwd ?? directory,
           env: run?.env,
           extendEnv: true,
-          stdin: "ignore",
+          stdin,
           stdout: "pipe",
           stderr: "pipe",
         } as const;
@@ -141,7 +142,52 @@ export const LocalSandboxes = () =>
         return directory;
       }, Effect.scoped);
 
+      // Use the same spawner and cwd as exec. Let the OS resolve the path
+      // (including symlinks followed by "..") and keep file bytes off argv.
+      const file = Effect.fn(function* (
+        directory: string,
+        path: string,
+        data?: string | Uint8Array,
+      ) {
+        const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
+        const script =
+          bytes === undefined
+            ? '[ -r "$0" ] || { echo "cannot read $0" >&2; exit 1; }; exec cat <"$0"'
+            : 'mkdir -p -- "$(dirname -- "$0")" && exec cat >"$0"';
+        const stdin = bytes === undefined ? "ignore" : "pipe";
+        const handle = yield* spawn(
+          commandOf(["sh", "-c", script, path], directory, undefined, stdin),
+        );
+        // Prefer the child's diagnostic (e.g. permission denied) over a
+        // broken pipe, but still fail a write if only the sink failed.
+        const [stdout, stderr, exitCode, input] = yield* Effect.all(
+          [
+            Stream.mkUint8Array(handle.stdout),
+            handle.stderr.pipe(Stream.decodeText, Stream.mkString),
+            handle.exitCode,
+            Effect.result(
+              bytes === undefined ? Effect.void : Stream.run(Stream.make(bytes), handle.stdin),
+            ),
+          ],
+          { concurrency: "unbounded" },
+        );
+        if (exitCode !== 0) {
+          return yield* new SandboxError({
+            operation: bytes === undefined ? "readFile" : "writeFile",
+            code: "unknown",
+            message: stderr.trim() || `exited ${exitCode}`,
+            path,
+          });
+        }
+        yield* Effect.fromResult(input);
+        return stdout;
+      }, Effect.scoped);
+
       const handleOf = (directory: string): SandboxHandle => ({
+        files: {
+          read: (path) => file(directory, path),
+          write: (path, data) => Effect.asVoid(file(directory, path, data)),
+        },
         exec: (line, run?: RunOptions) => {
           const ran = Effect.gen(function* () {
             const handle = yield* spawn(commandOf(line, directory, run));
