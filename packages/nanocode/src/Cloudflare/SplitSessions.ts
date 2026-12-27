@@ -342,13 +342,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           const desc = order === "desc";
           // Forward pages need one more item to establish the next cursor.
           // Status and control operations use take: 0 and need the entire log.
-          const limit =
-            !desc &&
-            Number.isSafeInteger(take) &&
-            take > 0 &&
-            (after === undefined || (Number.isSafeInteger(after) && after >= 0))
-              ? (after ?? 0) + take
-              : Infinity;
+          const bounded = !desc && Number.isSafeInteger(take) && take > 0;
           const log = new SplitLog(size);
           const entries: SessionEntry[] = [];
           yield* replay(key, log).pipe(
@@ -356,20 +350,20 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
             Stream.runForEachWhile((updates) =>
               Effect.sync(() => {
                 for (const update of updates) {
-                  if (update.type === "item") entries.push({ seq: update.seq, item: update.item });
+                  if (update.type !== "item" || take === 0) continue;
+                  const { seq, item } = update;
+                  if (after === undefined || (desc ? seq < after : seq > after))
+                    entries.push({ seq, item });
                 }
-                return entries.length <= limit;
+                return !bounded || entries.length <= take;
               }),
             ),
           );
           if (desc) entries.reverse();
-          const all = entries.filter(
-            ({ seq }) => after === undefined || (desc ? seq < after : seq > after),
-          );
           return {
             log,
-            entries: all.slice(0, take),
-            next: all.length > take ? all[take - 1]?.seq : undefined,
+            entries: entries.slice(0, take),
+            next: entries.length > take ? entries[take - 1]?.seq : undefined,
           };
         });
 
