@@ -87,13 +87,19 @@ const AgentToolsLive = Layer.effect(
 /** Answers what agents send to the program's tools. */
 const makeToolsEndpoint = Effect.fnUntraced(function* (instructions: string) {
   const { shell } = yield* programConnection;
-  // Let a fresh read pass one slow read. Further callers share the queued batch.
+  // If both reads stay busy, let one queued batch use a third slot after
+  // 100 ms. Race only for capacity so each batch still issues one request.
   const reads = yield* Semaphore.make(2);
+  const overflow = yield* Semaphore.make(1);
+  const permit = Effect.race(
+    reads.takeScoped(1),
+    Effect.delay(overflow.takeScoped(1), "100 millis"),
+  );
   // Give simultaneous calls one turn to join, then close the batch before
   // reading so later calls can't inherit an older snapshot or a pending failure.
   const [snapshot, closeBatch] = yield* Effect.cachedInvalidateWithTTL(
     Effect.andThen(Effect.yieldNow, (): typeof shell =>
-      reads.withPermit(Effect.andThen(closeBatch, shell)),
+      Effect.scoped(Effect.andThen(permit, Effect.andThen(closeBatch, shell))),
     ),
     0,
   );
