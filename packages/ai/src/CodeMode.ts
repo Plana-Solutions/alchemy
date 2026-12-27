@@ -390,14 +390,17 @@ const bodyOf = (
     // The message says where the program stops; the `throw` is not a line of it.
     return { body: `throw new SyntaxError(${JSON.stringify(message)});`, module: false, lines: 0 };
   }
-  const edits: Array<{ readonly start: number; readonly end: number; readonly text: string }> = [];
+  // Edits follow source order. An insertion consumes no source, so the
+  // next statement can start at the very same offset.
+  const parts: string[] = [];
+  let cursor = 0;
+  const edit = (start: number, end: number, text: string) => {
+    parts.push(code.slice(cursor, start) + text);
+    cursor = end;
+  };
   /** Replace a statement, keeping the lines it was written on. */
   const replace = (start: number, end: number, text: string) =>
-    edits.push({
-      start,
-      end,
-      text: `${text}${"\n".repeat(code.slice(start, end).split("\n").length - 1)}`,
-    });
+    edit(start, end, `${text}${"\n".repeat(code.slice(start, end).split("\n").length - 1)}`);
   /** Replace the keywords in front of a declaration, keeping where it starts. */
   const overwrite = (start: number, end: number, text: string) => {
     const written = code.slice(start, end);
@@ -406,7 +409,7 @@ const bodyOf = (
     if (text.length > written.length || written.slice(0, text.length).includes("\n")) {
       return replace(start, end, text);
     }
-    return edits.push({ start, end, text: `${text}${blank.slice(text.length)}` });
+    return edit(start, end, `${text}${blank.slice(text.length)}`);
   };
   let module = false;
   for (const node of parsed.program.body) {
@@ -438,15 +441,11 @@ const bodyOf = (
       ) {
         // A named declaration keeps its name, which the rest of the program may use.
         overwrite(node.start, declared.start, "");
-        edits.push({
-          start: node.end,
-          end: node.end,
-          text: ` ${DEFAULT} = ${declared.id.name};`,
-        });
+        edit(node.end, node.end, ` ${DEFAULT} = ${declared.id.name};`);
       } else {
         overwrite(node.start, declared.start, `${DEFAULT} =`);
         // A function or class expression ends without one.
-        if (code[node.end - 1] !== ";") edits.push({ start: node.end, end: node.end, text: ";" });
+        if (code[node.end - 1] !== ";") edit(node.end, node.end, ";");
       }
     } else if (node.type === "ExportNamedDeclaration") {
       if (node.declaration != null) {
@@ -468,10 +467,7 @@ const bodyOf = (
       replace(node.start, node.end, `__alchemyImport(${JSON.stringify(node.source.value)});`);
     }
   }
-  const body = edits.reduceRight(
-    (text, edit) => `${text.slice(0, edit.start)}${edit.text}${text.slice(edit.end)}`,
-    code,
-  );
+  const body = parts.join("") + code.slice(cursor);
   const lines = lineCount(code);
   // A `var` is in scope from the body's first line, wherever it is declared.
   return module
