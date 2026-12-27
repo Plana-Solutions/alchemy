@@ -272,7 +272,75 @@ function makeEngine(
       );
     }
 
-    function make(name: string, options: EngineSessionOptions): ManagedSession {
+    // Reserve the first caller's options while checking storage. A synchronous
+    // session() racing that read claims the handle and waits for the same row.
+    type StoredSession = { session: ManagedSession; raw: string };
+    type Probe = {
+      options: EngineSessionOptions;
+      ready: Deferred.Deferred<StoredSession | undefined, HarnessError>;
+    };
+    const probes = new Map<string, Probe>();
+    function session(name: string, options: EngineSessionOptions) {
+      let found = sessions.get(name);
+      if (!found) {
+        const probe = probes.get(name);
+        found = make(name, probe?.options ?? options, probe?.ready);
+        sessions.set(name, found);
+      }
+      return found;
+    }
+
+    const storedSession = (name: string, options: EngineSessionOptions) =>
+      Effect.gen(function* () {
+        const claimed = sessions.get(name);
+        if (claimed) return claimed;
+        // Queue behind the last reader. Pass success down the queue, but let
+        // just the next caller read after a failure, even during an outage.
+        const previous = probes.get(name);
+        const probe = {
+          options: previous?.options ?? options,
+          ready: Deferred.makeUnsafe<StoredSession | undefined, HarnessError>(),
+        };
+        // A handle claimed from here on waits for the tail. Further callers
+        // then use that handle's lock instead of joining this queue.
+        probes.set(name, probe);
+        if (previous) {
+          const prior = yield* Effect.exit(Deferred.await(previous.ready));
+          if (Exit.isSuccess(prior)) {
+            Deferred.doneUnsafe(probe.ready, prior);
+            return prior.value?.session;
+          }
+        }
+        const result = yield* Effect.exit(
+          Effect.gen(function* () {
+            const raw = yield* values.get("session:" + name);
+            return raw ? { session: session(name, options), raw } : undefined;
+          }).pipe(
+            Effect.catchDefect((defect) =>
+              Effect.fail(defect instanceof HarnessError ? defect : failure(defect)),
+            ),
+          ),
+        );
+        if (Exit.isSuccess(result) || probes.get(name) === probe) probes.delete(name);
+        Deferred.doneUnsafe(probe.ready, result);
+        return (yield* result)?.session;
+      }).pipe(Effect.uninterruptible);
+
+    const check = (found: ManagedSession | undefined) =>
+      found
+        ? Effect.map(found.exists, (exists) => (exists ? found : undefined))
+        : Effect.succeed(undefined);
+    const existingSession = (name: string, options: EngineSessionOptions) =>
+      Effect.suspend(() => {
+        const found = sessions.get(name);
+        return found ? check(found) : Effect.flatMap(storedSession(name, options), check);
+      });
+
+    function make(
+      name: string,
+      options: EngineSessionOptions,
+      first?: Probe["ready"],
+    ): ManagedSession {
       const key = "session:" + name;
       let current: Identity | undefined;
       let opened: Session | undefined;
@@ -367,7 +435,12 @@ function makeEngine(
       const save = (entry: Identity) => values.put(key, JSON.stringify(entry));
       const identity = Effect.gen(function* () {
         if (!current) {
-          const raw = yield* values.get(key);
+          const initial = first;
+          first = undefined;
+          // A handle claimed during a miss or failed probe still gets its own read.
+          const row =
+            initial && (yield* Effect.orElseSucceed(Deferred.await(initial), () => undefined));
+          const raw = row?.raw ?? (yield* values.get(key));
           if (raw) {
             current = JSON.parse(raw) as Identity;
             if (current.error) state = { ...idle, stopReason: "error", error: current.error };
@@ -1262,14 +1335,8 @@ function makeEngine(
     return {
       values,
       toolName: (tool) => (isTool(tool) || isToolTag(tool) ? tool.toolName : String(tool)),
-      session: (name, options) => {
-        let session = sessions.get(name);
-        if (!session) {
-          session = make(name, options);
-          sessions.set(name, session);
-        }
-        return session;
-      },
+      session,
+      existingSession,
     } satisfies Engine;
   });
 }
