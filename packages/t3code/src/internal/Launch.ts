@@ -117,9 +117,7 @@ const chosenPort = (host: string, port: number) =>
  * address is wrong behind the gateway and in a container.
  */
 const isPairingOutput = (line: string, t3Port: number) =>
-  /^(?:T3 Code server is ready\.$|Connection string: |Token: |Pairing URL: |App link: )/.test(
-    line,
-  ) ||
+  /^(?:Connection string: |Token: |Pairing URL: |App link: )/.test(line) ||
   line.includes(`${LOOPBACK}:${t3Port}`) ||
   /^[\s█▀▄]*$/u.test(line);
 
@@ -139,7 +137,11 @@ const listening = (host: string, port: number) =>
  * Waits for T3 to answer. It listens at once, but updates its database before
  * it serves, which can take many minutes after an upgrade.
  */
-const untilServing = Effect.fn(function* (host: string, port: number) {
+const untilServing = Effect.fn(function* (
+  host: string,
+  port: number,
+  ready: Deferred.Deferred<void>,
+) {
   const http = yield* HttpClient.HttpClient;
   yield* listening(host, port).pipe(
     Effect.retry(Schedule.spaced("200 millis")),
@@ -148,10 +150,15 @@ const untilServing = Effect.fn(function* (host: string, port: number) {
       orElse: () => new RuntimeError({ message: "T3 Code did not start within 60 seconds" }),
     }),
   );
-  const answers = http
-    .pipe(HttpClient.filterStatusOk)
-    .get(`${urlOf(host, port)}/api/auth/session`)
-    .pipe(Effect.retry(Schedule.spaced("200 millis")));
+  const check = http.pipe(HttpClient.filterStatusOk).get(`${urlOf(host, port)}/api/auth/session`);
+  const answers = Effect.gen(function* () {
+    // T3's announcement can shorten one wait. Only a successful request lets us proceed.
+    while (!(yield* Deferred.isDone(ready))) {
+      if (yield* Effect.isSuccess(check)) return;
+      yield* Deferred.await(ready).pipe(Effect.timeoutOption("200 millis"));
+    }
+    yield* check.pipe(Effect.retry(Schedule.spaced("200 millis")));
+  });
   const notice = Console.log(
     "Still waiting for T3 Code. After an upgrade it first updates its database, which can take a while.",
   ).pipe(Effect.delay("10 seconds"), Effect.andThen(Effect.never));
@@ -331,18 +338,23 @@ const serve = Effect.fn(function* (app: string, releases: string) {
       forceKillAfter: "10 seconds",
     }),
   );
+  const ready = yield* Deferred.make<void>();
   yield* server.stdout.pipe(
     Stream.decodeText,
     Stream.splitLines,
-    Stream.filter((line) => !isPairingOutput(line, t3Port)),
-    Stream.runForEach((line) => Console.log(line)),
+    Stream.runForEach((line) => {
+      if (line === "T3 Code server is ready.") {
+        return Deferred.succeed(ready, undefined).pipe(Effect.asVoid);
+      }
+      return isPairingOutput(line, t3Port) ? Effect.void : Console.log(line);
+    }),
     Effect.forkScoped,
   );
   const stopped = server.exitStatus.pipe(
     Effect.flatMap((status) => new RuntimeError({ message: `T3 Code ${ended(status)}` })),
   );
   const t3Address = t3Host === "0.0.0.0" || t3Host === "::" ? LOOPBACK : t3Host;
-  yield* untilServing(t3Address, t3Port).pipe(Effect.raceFirst(stopped));
+  yield* untilServing(t3Address, t3Port, ready).pipe(Effect.raceFirst(stopped));
   yield* publicPort.keep;
   yield* innerPort.keep;
   // Not before, because a second launch on the same home would change the first one's.
