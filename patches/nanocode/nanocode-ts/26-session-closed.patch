@@ -1,0 +1,168 @@
+diff --git a/src/AgentRuntime.ts b/src/AgentRuntime.ts
+index db45c2f..b112ec2 100644
+--- a/src/AgentRuntime.ts
++++ b/src/AgentRuntime.ts
+@@ -5,6 +5,7 @@ import * as Remote from './Remote.ts'
+ import * as Published from './internal/Published.ts'
+ import * as Recovery from './internal/Recovery.ts'
+ import * as Resume from './internal/Resume.ts'
++import * as SessionClosed from './internal/SessionClosed.ts'
+ import * as Utf8 from './internal/Utf8.ts'
+ import * as WasmModule from './internal/WasmModule.ts'
+ import * as Timing from './Timing.ts'
+@@ -1407,6 +1408,9 @@ async function create(
+     nextSocket: number
+     nextCommand: number
+     depth: number
++    /** Commands the model started with `run_in_background`. */
++    background: Set<string>
++    closing: boolean
+     stopped: boolean
+     failure: Error | undefined
+     disposal: Promise<void> | undefined
+@@ -1501,6 +1505,8 @@ async function create(
+     nextSocket: 0,
+     nextCommand: 0,
+     depth: 0,
++    background: new Set(),
++    closing: false,
+     stopped: false,
+     failure: undefined as unknown as Error | undefined,
+     disposal: undefined as unknown as Promise<void> | undefined,
+@@ -1544,6 +1550,7 @@ async function create(
+       : 0)
+   const internal = {
+     async shutdown(): Promise<void> {
++      state.closing = true
+       state.counters.disposals++
+       let failure: unknown
+       if (!state.stopped) internal.releaseSpares()
+@@ -1576,6 +1583,10 @@ async function create(
+           state.timings.record('bridge.decode', performance.now() - received)
+           state.counters.event_batches++
+           state.counters.events += published.events.length
++          for (const event of published.events) {
++            const command = Published.backgroundCommand(event)
++            if (command !== undefined) state.background.add(command)
++          }
+           state.options.published(published.events, published.bytes)
+           internal.notify()
+           return
+@@ -2736,7 +2747,13 @@ async function create(
+         }
+         case 'shell_run': {
+           const controller = new AbortController()
+-          internal.onCancel(id, () => controller.abort())
++          internal.onCancel(id, () =>
++            controller.abort(
++              (state.closing || state.stopped) && state.background.has(request.command)
++                ? new SessionClosed.SessionClosed()
++                : undefined,
++            ),
++          )
+           return await internal.workspace().run(
+             {
+               command: request.command,
+diff --git a/src/cloudflare/Sandbox.ts b/src/cloudflare/Sandbox.ts
+index 3b48a9c..dc0cd69 100644
+--- a/src/cloudflare/Sandbox.ts
++++ b/src/cloudflare/Sandbox.ts
+@@ -7,6 +7,7 @@ import * as Sources from '../bash/Sources.ts'
+ import * as SqlFileSystem from '../bash/SqlFileSystem.ts'
+ import type * as Contracts from '../Contracts.ts'
+ import * as Egress from '../internal/Egress.ts'
++import * as SessionClosed from '../internal/SessionClosed.ts'
+ import type * as App from './App.ts'
+ import * as IsolateMemory from './internal/IsolateMemory.ts'
+ import * as RemoteSql from './internal/RemoteSql.ts'
+@@ -214,11 +215,14 @@ export function serve<E>(
+   }
+ 
+   class SandboxRunner extends WorkerEntrypoint<E> implements Service {
+-    async cancel(runId: string): Promise<void> {
++    async cancel(runId: string, closed = false): Promise<void> {
+       const controller = activeControllers.get(runId)
+       if (!controller) return
+       activeControllers.delete(runId)
+-      if (!controller.signal.aborted) controller.abort(new Error('sandbox run cancelled'))
++      if (!controller.signal.aborted)
++        controller.abort(
++          closed ? new SessionClosed.SessionClosed() : new Error('sandbox run cancelled'),
++        )
+     }
+ 
+     async invalidate(call: Pick<Call, 'object' | 'scope'>): Promise<void> {
+diff --git a/src/cloudflare/internal/SandboxClient.ts b/src/cloudflare/internal/SandboxClient.ts
+index 71d4dfa..4d3f584 100644
+--- a/src/cloudflare/internal/SandboxClient.ts
++++ b/src/cloudflare/internal/SandboxClient.ts
+@@ -2,6 +2,7 @@ import type * as Bash from '../../bash/Bash.ts'
+ import * as FileSystem from '../../bash/FileSystem.ts'
+ import { shellInstructions } from '../../bash/Instructions.ts'
+ import type * as Contracts from '../../Contracts.ts'
++import * as SessionClosed from '../../internal/SessionClosed.ts'
+ 
+ type ShellRun = Parameters<Contracts.WorkspaceHost['run']>[0]
+ type ShellRunResult = Awaited<ReturnType<Contracts.WorkspaceHost['run']>>
+@@ -22,7 +23,8 @@ export type Call = {
+ }
+ 
+ export type Service = {
+-  cancel?(runId: string): Promise<void>
++  /** `closed` marks a background command whose session closed. Nobody stopped it. */
++  cancel?(runId: string, closed?: boolean): Promise<void>
+   invalidate(call: Pick<Call, 'object' | 'scope'>): Promise<void>
+   read(call: Call, path: string): Promise<string | null>
+   readBytes(call: Call, path: string): Promise<Uint8Array>
+@@ -118,7 +120,7 @@ export function workspace(
+       return abortable(current().run(callWithId, request), signal, () => {
+         if (callWithId.runId)
+           void current()
+-            .cancel?.(callWithId.runId)
++            .cancel?.(callWithId.runId, SessionClosed.is(signal?.reason))
+             ?.catch(() => undefined)
+       })
+     },
+diff --git a/src/internal/Published.ts b/src/internal/Published.ts
+index f6cb1d9..bf70961 100644
+--- a/src/internal/Published.ts
++++ b/src/internal/Published.ts
+@@ -135,6 +135,19 @@ export function agentType(event: Contracts.LoggedEvent): string | undefined {
+   return PublishedEvent.agentType(event)
+ }
+ 
++/** The command of a Bash call that asked to run in the background. */
++export function backgroundCommand(event: Contracts.LoggedEvent): string | undefined {
++  if ((agentType(event) ?? 'tool.call') !== 'tool.call') return undefined
++  const logged = event.event as {
++    event?: { type?: string; payload?: { tool?: string; arguments?: Record<string, unknown> } }
++  } | null
++  if (logged?.event?.type !== 'tool.call') return undefined
++  const { tool, arguments: input } = logged.event.payload ?? {}
++  return tool === 'Bash' && input?.run_in_background === true && typeof input.command === 'string'
++    ? input.command
++    : undefined
++}
++
+ export function unread(event: Contracts.LoggedEvent): boolean {
+   return PublishedEvent.unread(event)
+ }
+diff --git a/src/internal/SessionClosed.ts b/src/internal/SessionClosed.ts
+new file mode 100644
+index 0000000..c7fc24a
+--- /dev/null
++++ b/src/internal/SessionClosed.ts
+@@ -0,0 +1,13 @@
++/**
++ * Why a background command was aborted when its session closed. Nobody stopped it, so a
++ * workspace outside the runner can let it go on.
++ */
++export class SessionClosed extends Error {
++  override readonly name = 'SessionClosed'
++  constructor() {
++    super('the session closed')
++  }
++}
++
++export const is = (reason: unknown): boolean =>
++  reason instanceof Error && reason.name === 'SessionClosed'
