@@ -65,13 +65,14 @@ describe("SplitSessions", { tags: ["unit", "provider:nanocode"] }, () => {
   });
 });
 
-function client(fetch: (request: Request) => Promise<Response>) {
+function client(fetch: (request: Request) => Promise<Response>, models?: readonly string[]) {
   const host = { workerName: Output.literal("runner"), bind: () => () => Effect.void };
   return SplitSessions(Notes, {
     runner: Worker,
     provider: "claude",
     model: "claude-haiku-5-5",
     deleteSessions: true,
+    models,
   }).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
@@ -114,6 +115,47 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       expect((yield* session.history()).items[0]?.item).toEqual({ type: "user", text: "Describe" });
     }).pipe(Effect.provide(client(async () => Response.json(page))));
   });
+
+  test.effect("only indexed history opts out of checkpoints and accepts older runners", () => {
+    const entries = [{ seq: 2, item: { type: "user", text: "hello" } }];
+    const checkpoint = {
+      cursor: 140,
+      ordinal: 2,
+      active: "turn/a",
+      live: { text: "draft", tools: [] },
+      steers: [],
+      pending: [],
+    };
+    const queries: URLSearchParams[] = [];
+    return Effect.gen(function* () {
+      const session = (yield* Notes).get("one");
+      const page = { items: entries, next: 2 };
+      expect(yield* session.history({ after: 1, take: 1 })).toEqual(page);
+      expect(yield* session.history()).toEqual(page);
+      expect(yield* session.status).toMatchObject({ status: "working", live: checkpoint.live });
+      const events = yield* session.events({ after: 1 }).pipe(Stream.take(3), Stream.runCollect);
+      expect(events).toMatchObject([
+        { type: "status", status: "working" },
+        { type: "item", ...entries[0] },
+        { type: "live", ...checkpoint.live },
+      ]);
+      expect(queries.map((query) => query.get("checkpoint"))).toEqual(["0", "0", null, null]);
+    }).pipe(
+      Effect.provide(
+        client(
+          async (request) => {
+            const query = new URL(request.url).searchParams;
+            queries.push(query);
+            if (queries.length === 1) return Response.json({ entries, next: 2 });
+            if (queries.length === 2) return Response.json({ entries, next: 2, checkpoint });
+            return Response.json({ entries, checkpoint });
+          },
+          ["claude-haiku-5-5"],
+        ),
+      ),
+    );
+  });
+
   test.effect("status reports the last call's usage, failures and cancellation", () => {
     let terminal = logged(190, "run.failed", { error: "model offline" });
     return Effect.gen(function* () {
