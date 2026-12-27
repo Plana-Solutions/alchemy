@@ -86,12 +86,36 @@ const AgentToolsLive = Layer.effect(
 /** Answers what agents send to the program's tools. */
 const makeToolsEndpoint = Effect.fnUntraced(function* (instructions: string) {
   const { shell } = yield* programConnection;
-  // Among all chats, because a subagent's isn't listed by itself.
-  const projectOf = (threadId: string) =>
-    shell.pipe(
-      Effect.map(({ threads }) => threads.find(({ id }) => id === threadId)?.projectId),
-      Effect.orElseSucceed(() => undefined),
-    );
+  // Zero TTL shares only pending reads. Invalidate to release the large
+  // snapshot immediately, even if this endpoint never gets another call.
+  let pending: symbol | undefined;
+  const [snapshot, invalidate] = yield* Effect.cachedInvalidateWithTTL(
+    Effect.suspend((): typeof shell => {
+      const read = Symbol();
+      pending = read;
+      return Effect.onExit(shell, () => {
+        // An interrupted read may finish cleaning up after its replacement starts.
+        if (pending !== read) return Effect.void;
+        pending = undefined;
+        return invalidate;
+      });
+    }),
+    0,
+  );
+  const projectOf = Effect.fnUntraced(
+    function* (threadId: string) {
+      // Among all chats, because a subagent's isn't listed by itself.
+      const lookup = Effect.map(
+        snapshot,
+        ({ threads }) => threads.find(({ id }) => id === threadId)?.projectId,
+      );
+      const joined = pending !== undefined;
+      const projectId = yield* lookup;
+      // A joined read might predate this chat. Check a newer snapshot once.
+      return joined && projectId === undefined ? yield* lookup : projectId;
+    },
+    Effect.orElseSucceed(() => undefined),
+  );
   const callers = McpServer.middleware<{ provides: Caller }>()(
     (call, { headers }) =>
       Effect.gen(function* () {
