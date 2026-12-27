@@ -1,12 +1,14 @@
 diff --git a/src/cloudflare/internal/AppRunner.ts b/src/cloudflare/internal/AppRunner.ts
-index d14f21455afcc94e05504bc465fe6916822addd4..ee5a68ec8ce0ad01087008ef6e12dddde0a682d0 100644
+index d14f21455afcc94e05504bc465fe6916822addd4..5a7fcf00633e1213a4d2eb6c2b23111705a91960 100644
 --- a/src/cloudflare/internal/AppRunner.ts
 +++ b/src/cloudflare/internal/AppRunner.ts
-@@ -4767,6 +4767,10 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+@@ -4767,6 +4767,12 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
                  return json({ error: 'runner lease moved; retry request' }, 409)
                }
                session.remoteSql.commitNext({ clear_pending_turn: requestId })
 +              if (request.headers.get('x-nanocode-drive') === 'alarm') {
++                // Another isolate runs the turn, so this copy would keep serving its old log.
++                await evict(key, session)
 +                await stub.armRecoveryAlarm({ delay_ms: 0, handoff: true })
 +                return json(submitted.turn.report, 202)
 +              }
