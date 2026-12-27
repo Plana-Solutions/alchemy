@@ -28,6 +28,32 @@ import { Canned, cannedLive } from "./fixtures/Notes.ts";
 import { Vision, vision, pixel, usage } from "./fixtures/Vision.ts";
 
 describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
+  test.effect("rechecks large tool selections by identity and preserves their order", () => {
+    const tool = (i: number) =>
+      AI.Tool(
+        `tool_${i}`,
+        { description: "Test tool", parameters: Schema.Struct({}), success: Schema.String },
+        () => Effect.succeed("ok"),
+      );
+    const live = Layer.mergeAll(HarnessLive, RuntimeContext.phantom, cannedLive(Effect.void)).pipe(
+      Layer.provide(SqliteStorage(":memory:")),
+    );
+    return Effect.gen(function* () {
+      const tools = Array.from({ length: 512 }, (_, i) => tool(i));
+      const harness = yield* Harness({ models: [Canned], tools });
+      const selected = [...tools].reverse();
+      const session = harness.session("tools", { tools: selected });
+      yield* session.status;
+
+      const original = tools[0]!;
+      tools[0] = tool(0);
+      expect((yield* Effect.flip(session.status)).message).toContain("not listed");
+      tools[0] = original;
+      selected.reverse();
+      expect((yield* Effect.flip(session.status)).message).toContain("configuration changed");
+    }).pipe(Effect.provide(live));
+  });
+
   test.effect("sends images and existing workspace file references once", () => {
     let calls = 0;
     const live = Layer.mergeAll(
