@@ -1027,6 +1027,37 @@ describe("T3Code.Client", { tags: ["local", "provider:t3code"] }, () => {
   );
 
   test(
+    "a hidden approval returns when a cycle breaks and when the root chat is restored",
+    Effect.gen(function* () {
+      const root = chat("root");
+      const parent = chat("parent", {}, inside("root"));
+      const child = chat("child", { pendingRuntimeRequest: { kind: "command" } }, inside("parent"));
+      const client = yield* subscribing(
+        Stream.make(
+          { kind: "snapshot", snapshot: { projects: [], threads: [root, parent, child] } },
+          update(chat("parent", {}, inside("child"))),
+          update(parent),
+          { kind: "thread.removed", threadId: "root" },
+          update({ ...root, title: "restored" }),
+        ),
+      );
+      const changes = yield* client.threadChanges.pipe(
+        Stream.takeUntil(({ thread }) => thread.title === "restored"),
+        Stream.runCollect,
+      );
+      expect(
+        changes.map(({ thread, previous }) => [thread.title, thread.status, previous?.status]),
+      ).toEqual([
+        ["root", "needs-input", undefined],
+        ["root", "working", "needs-input"],
+        ["root", "needs-input", "working"],
+        ["restored", "needs-input", undefined],
+      ]);
+    }).pipe(Effect.scoped),
+    { timeout: 30_000 },
+  );
+
+  test(
     "reconnecting reports a finish once and remembers a silent timestamp change",
     Effect.gen(function* () {
       let opens = 0;
