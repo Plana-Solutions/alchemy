@@ -61,6 +61,28 @@ describe("Nanocode host tool descriptions", { tags: ["unit", "provider:nanocode"
     expect(second).toEqual(["first"]);
   });
 
+  test("nested example arrays preserve shared entries only within one result", () => {
+    const entry = { value: -0 };
+    const rows = Schema.Array(Schema.Struct({ value: Schema.Number })).annotate({
+      examples: [[entry, entry]],
+    });
+    const spec = {
+      description: "Save",
+      parameters: Schema.Struct({ rows }),
+      success: Schema.String,
+    };
+    const read = () => {
+      const { properties } = describeTool("save", spec).parameters;
+      const { rows } = properties as { rows: { examples: { value: number }[][] } };
+      return rows.examples[0];
+    };
+    const first = read();
+    expect(first[0]).toBe(first[1]);
+    first[0].value = 1;
+    expect(Object.is(entry.value, -0)).toBe(true);
+    expect(Object.is(read()[0].value, -0)).toBe(true);
+  });
+
   test("a nested custom schema can fail, recover and change between calls", () => {
     let minimum = 0;
     const value = Schema.String.check(

@@ -202,19 +202,27 @@ const parameterShape = (root: AST, schema: Schema.Top): string | undefined => {
 const independentParameters = (spec: ToolSpec): Contracts.HostTool["parameters"] => {
   const original = parametersJsonSchema(spec);
   const parameters = { ...original };
-  const copies = new Map<object, object>([[original, parameters]]);
+  const copies = new Map<object, Record<string, unknown> | unknown[]>([[original, parameters]]);
+  const copy = (child: object) => {
+    const known = copies.get(child);
+    if (known) return known;
+    const result = Array.isArray(child) ? [...child] : { ...child };
+    if (Object.getPrototypeOf(child) === null) Object.setPrototypeOf(result, null);
+    copies.set(child, result);
+    return result;
+  };
   // Map iteration includes newly discovered children, even in deep examples.
   for (const result of copies.values()) {
-    for (const key of Object.keys(result)) {
-      const child: unknown = Reflect.get(result, key);
-      if (child === null || typeof child !== "object") continue;
-      let copy = copies.get(child);
-      if (!copy) {
-        copy = Array.isArray(child) ? [...child] : { ...child };
-        if (Object.getPrototypeOf(child) === null) Object.setPrototypeOf(copy, null);
-        copies.set(child, copy);
+    if (Array.isArray(result)) {
+      for (let i = 0; i < result.length; i++) {
+        const child = result[i];
+        if (child !== null && typeof child === "object") result[i] = copy(child);
       }
-      Reflect.set(result, key, copy);
+    } else {
+      for (const key of Object.keys(result)) {
+        const child = result[key];
+        if (child !== null && typeof child === "object") result[key] = copy(child);
+      }
     }
   }
   return parameters;
