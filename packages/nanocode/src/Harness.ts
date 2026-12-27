@@ -642,8 +642,10 @@ function makeEngine(
           const turn = yield* attempt(() => runtime.turn(name, row.id));
           if (turn?.last_seq != null && row.id !== entry.active)
             yield* attempt(() => inbox.clear(row.id));
-          else if (!turn)
-            yield* submit(session, row.id, row.text, row.model, row.images, row.files);
+          else if (!turn) {
+            const { images, files } = yield* attempt(row.media);
+            yield* submit(session, row.id, row.text, row.model, images, files);
+          }
         }
         return session;
       });

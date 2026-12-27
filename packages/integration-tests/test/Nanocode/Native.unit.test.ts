@@ -284,6 +284,71 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
       ),
     );
   });
+  test.effect("recovery reads split media only until the turn is durable", () =>
+    Effect.gen(function* () {
+      const storage = yield* Storage;
+      const sql = Effect.isEffect(storage.sql) ? yield* storage.sql : storage.sql;
+      const data = new Uint8Array(1024 * 1024);
+      data.set(report);
+      let interrupt = true;
+      let failCheckpoint = true;
+      let reads = 0;
+      const bounded = Layer.succeed(Storage, {
+        ...storage,
+        sql: {
+          ...sql,
+          value_limit: 2 * 1024 * 1024,
+          transaction(kind, op, statements, ...args) {
+            if (op === "checkpoint" && failCheckpoint) {
+              failCheckpoint = false;
+              throw new Error("before checkpoint");
+            }
+            const result = sql.transaction(kind, op, statements, ...args);
+            if (op === "inbox") {
+              if (statements.some(([query]) => query.startsWith("SELECT data FROM "))) reads++;
+              // SQLite committed the inbox batch, but submit never ran.
+              if (interrupt && statements.some(([query]) => query.includes("inbox_media SELECT"))) {
+                interrupt = false;
+                throw new Error("after inbox write");
+              }
+            }
+            return result;
+          },
+        },
+      });
+      const bodies: string[] = [];
+      const model = nativeModel(Direct, {
+        provider: "claude",
+        model: "claude-haiku-5-5",
+        claude_orchestration: "direct",
+        egress: { type: "direct", apiKey: Redacted.make("test-key") },
+        fetch: async (request) => {
+          bodies.push(await request.text());
+          return stream(claude);
+        },
+      });
+      const live = Layer.mergeAll(HarnessLive, RuntimeContext.phantom).pipe(
+        Layer.provideMerge(Layer.mergeAll(model, bounded)),
+      );
+      const send = (attach: boolean) =>
+        Effect.gen(function* () {
+          const session = (yield* Harness({ models: [Direct] })).session("recovery");
+          return yield* session.prompt("Read the report.", {
+            requestId: "report",
+            attachments: attach ? [{ mediaType: "application/pdf", data }] : [],
+          });
+        }).pipe(Effect.provide(live));
+
+      expect((yield* Effect.flip(send(true))).message).toContain("after inbox write");
+      expect(bodies).toHaveLength(0);
+      expect((yield* Effect.flip(send(false))).message).toContain("before checkpoint");
+      expect(reads).toBe(1);
+      expect(bodies[0]).toContain(bytesToBase64(data));
+      expect((yield* send(false)).text).toBe("Hello");
+      expect(reads).toBe(1);
+      expect(bodies).toHaveLength(1);
+    }).pipe(Effect.provide(SqliteStorage(":memory:"))),
+  );
   test.effect("Codex receives a 20 MiB PDF as an input_file without a workspace", () => {
     const data = new Uint8Array(20 * 1024 * 1024);
     data.set(report);
