@@ -903,7 +903,7 @@ describe("T3Code.Client", { tags: ["local", "provider:t3code"] }, () => {
     { timeout: 30_000 },
   );
 
-  const subscribing = Effect.fn(function* (feed: Stream.Stream<Schema.Json>) {
+  const serveShell = Effect.fn(function* (feed: Stream.Stream<Schema.Json>) {
     const Shell = RpcGroup.make(
       Rpc.make("orchestration.subscribeShell", {
         payload: {},
@@ -930,8 +930,11 @@ describe("T3Code.Client", { tags: ["local", "provider:t3code"] }, () => {
     );
     const { address } = Context.get(server, HttpServer.HttpServer);
     const { port } = address as { readonly port: number };
-    return yield* clientAt(`http://127.0.0.1:${port}`, "");
+    return `http://127.0.0.1:${port}`;
   });
+
+  const subscribing = (feed: Stream.Stream<Schema.Json>) =>
+    Effect.flatMap(serveShell(feed), (origin) => clientAt(origin, ""));
 
   test(
     "a project update keeps chat history and an empty full snapshot clears it",
@@ -1061,27 +1064,38 @@ describe("T3Code.Client", { tags: ["local", "provider:t3code"] }, () => {
   );
 
   test(
-    "reconnecting reports a finish once and remembers a silent timestamp change",
+    "reconnecting after a socket drop reports an offline finish once and remembers timestamps",
     Effect.gen(function* () {
       let opens = 0;
-      const client = yield* subscribing(
+      let a = chat("a");
+      let b = chat("b");
+      const origin = yield* serveShell(
         Stream.suspend(() => {
-          const first = opens++ === 0;
-          const thread = chat("a", { updatedAt: first ? at : later });
-          const other = first
-            ? chat("b")
-            : chat("b", { activeRunId: null, status: "completed", latestRunCompletedAt: later });
-          const snapshot = {
-            kind: "snapshot",
-            snapshot: { projects: [], threads: [thread, other] },
-          };
-          return first
-            ? Stream.make(snapshot)
-            : Stream.make(snapshot, update({ ...thread, title: "renamed" }));
+          const snapshot = { kind: "snapshot", snapshot: { projects: [], threads: [a, b] } };
+          // Only a socket drop can end the first subscription. End the second
+          // normally so the next connection replays the same finish.
+          if (++opens === 1) return Stream.make(snapshot).pipe(Stream.concat(Stream.never));
+          if (opens === 2) return Stream.make(snapshot);
+          return Stream.make(snapshot, update({ ...a, title: "renamed" }));
         }),
       );
-      const changes = yield* client.threadChanges.pipe(Stream.take(4), Stream.runCollect);
-      expect(opens).toBe(2);
+      const link = yield* cuttable(origin);
+      const client = yield* clientAt(link.url, "");
+      const changes = yield* client.threadChanges.pipe(
+        Stream.tap(({ thread }) =>
+          Effect.sync(() => {
+            if (thread.id !== "b" || thread.status !== "working") return;
+            link.cut();
+            a = chat("a", { updatedAt: later });
+            b = chat("b", { activeRunId: null, status: "completed", latestRunCompletedAt: later });
+            link.restore();
+          }),
+        ),
+        Stream.takeUntil(({ thread }) => thread.title === "renamed"),
+        Stream.runCollect,
+      );
+      expect(opens).toBe(3);
+      expect(changes[2].previous).toEqual(changes[1].thread);
       expect(
         changes.map(({ thread, previous }) => [
           thread.title,
