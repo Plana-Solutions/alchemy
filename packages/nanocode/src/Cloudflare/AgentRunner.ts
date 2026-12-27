@@ -126,7 +126,7 @@ async function started(bindings: Env, principal: App.Principal, name: string) {
   if (!name.startsWith(settings.process.name + "/")) return false;
   return (
     !settings.process.actorKeys.length ||
-    !!(await sessionObject(bindings.SESSIONS, principal.account, name).alchemyActor())
+    !!(await sessionObject(bindings.SESSIONS, principal.account, name).alchemyActor("presence"))
   );
 }
 
