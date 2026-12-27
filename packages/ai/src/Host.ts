@@ -42,6 +42,7 @@ import {
   type Session,
 } from "./Process.ts";
 import { SessionRequest, SessionSocket, type SessionFrame } from "./Session.ts";
+import { sessionFrames } from "./SessionFrames.ts";
 
 /** A value that crosses from a session's instance to its callers. */
 type Wire = unknown;
@@ -398,6 +399,7 @@ const socketsOf = (instance: Instance) =>
     }
     /** By the socket's id. */
     const followers = new Map<string, Following>();
+    const eventFrame = sessionFrames(frame);
     /** How many calls each session is carrying out. */
     const acting = new Map<string, number>();
     const lock = yield* Semaphore.make(1);
@@ -447,7 +449,7 @@ const socketsOf = (instance: Instance) =>
                 Effect.gen(function* () {
                   if (event.type !== "item" || event.seq > kept.after) {
                     // A socket that went away is closed by its handler, which stops this.
-                    yield* Effect.ignoreCause(socket.send(frame(event)));
+                    yield* Effect.ignoreCause(socket.send(eventFrame(kept.key, event)));
                   }
                   if (event.type === "item" && event.seq > kept.after) {
                     kept = { ...kept, after: event.seq };
