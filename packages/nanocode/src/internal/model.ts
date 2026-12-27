@@ -28,6 +28,22 @@ interface RequestBody {
   messages: Array<{ role: "user" | "system" | "assistant"; content: string | Block[] }>;
 }
 
+// Undici copies a byte body several times through Response.json(). The SDK
+// supplies UTF-8 objects. Leave streams, shared buffers and BOM handling to Fetch.
+export async function decodeMessages(
+  body: Uint8Array | ReadableStream<Uint8Array>,
+): Promise<RequestBody> {
+  if (
+    typeof process !== "undefined" &&
+    process.versions?.undici &&
+    body instanceof Uint8Array &&
+    body.buffer instanceof ArrayBuffer &&
+    body[0] === 0x7b
+  )
+    return JSON.parse(new TextDecoder().decode(body));
+  return new Response(body instanceof Uint8Array ? body.slice() : body).json();
+}
+
 const text = (content: string | Block[]) =>
   typeof content === "string"
     ? content

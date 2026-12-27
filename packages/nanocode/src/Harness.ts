@@ -37,7 +37,7 @@ import { type AgentRuntime, Contracts, Workspace as SDKWorkspace } from "nanocod
 import { Transport } from "nanocode-ts/client";
 import { ModelUnavailable, RecoveryError, UnsupportedAttachment } from "./Errors.ts";
 import { itemOf, Progress, publishedProgress } from "./internal/history.ts";
-import { messagesStream } from "./internal/model.ts";
+import { decodeMessages, messagesStream } from "./internal/model.ts";
 import * as Retry from "./internal/retry.ts";
 import { store } from "./internal/store.ts";
 import { modelCall, timings, type SessionMetric, type Metric } from "./internal/telemetry.ts";
@@ -519,11 +519,7 @@ function makeEngine(
           return run(
             Effect.gen(function* () {
               // The SDK is told of a malformed body by the parser's own error.
-              const body = (yield* Effect.promise(() =>
-                new Response(
-                  request.body instanceof Uint8Array ? request.body.slice() : request.body,
-                ).json(),
-              )) as Parameters<typeof messagesStream>[2];
+              const body = yield* Effect.promise(() => decodeMessages(request.body));
               const selected = yield* findModel(entry.model);
               return yield* messagesStream(selected, acting, body, signal);
             }),
