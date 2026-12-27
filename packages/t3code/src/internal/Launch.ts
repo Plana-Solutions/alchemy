@@ -7,6 +7,7 @@
  */
 
 import * as crypto from "node:crypto";
+import { watch } from "node:fs";
 import * as net from "node:net";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -455,8 +456,30 @@ const serve = Effect.fn(function* (app: string, releases: string) {
       );
       // The program writes the file once it has started. One that crashes before
       // that has said nothing, so T3's settings stay as they are.
-      const started = fs.readFileString(toolsFile).pipe(
-        Effect.retry(Schedule.spaced("100 millis")),
+      const started = Effect.gen(function* () {
+        // Watch before reading so a rename during the first read also wakes us.
+        // Some filesystems miss events or don't support watching at all.
+        const published = yield* Queue.sliding<void>(1);
+        yield* Effect.acquireRelease(
+          Effect.try(() => {
+            const watcher = watch(state, (event, name) => {
+              if (event === "rename" && name === path.basename(toolsFile)) {
+                Queue.offerUnsafe(published, undefined);
+              }
+            });
+            return watcher.on("error", () => watcher.close());
+          }),
+          (watcher) => Effect.sync(() => watcher.close()),
+        ).pipe(Effect.ignore);
+        for (;;) {
+          const offered = yield* fs
+            .readFileString(toolsFile)
+            .pipe(Effect.orElseSucceed(() => undefined));
+          if (offered !== undefined) return offered;
+          yield* Queue.take(published).pipe(Effect.timeoutOption("100 millis"));
+        }
+      }).pipe(
+        Effect.scoped,
         Effect.flatMap((offered) => syncTools(offered === "true")),
         Effect.andThen(Deferred.succeed(synced, undefined)),
         Effect.andThen(Effect.never),
