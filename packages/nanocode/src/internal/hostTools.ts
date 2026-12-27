@@ -67,16 +67,22 @@ export const nanocodeOutput = (spec: ToolSpec, result: ToolResult): unknown => {
   return "structured" in result ? result.structured : result.text;
 };
 
+// Effect can read a child more than once. Leave accessor-backed collections
+// and entries to the converter without invoking their getters here.
+const ownValue = <T extends object, K extends keyof T>(source: T, key: K): T[K] | undefined =>
+  Object.getOwnPropertyDescriptor(source, key)?.value;
+
 // Optional Int fields share the built-in check. Its array identity alone
 // doesn't tell us whether the conversion hook or its metadata has changed.
-const intChecks = Schema.Int.ast.checks;
-const intCheck = intChecks?.[0];
+const intChecks = ownValue(Schema.Int.ast, "checks");
+const intCheck = intChecks && ownValue(intChecks, 0);
 const intMetadata = Object.entries(intCheck?.annotations ?? {});
 const intRepresentation = intCheck?.annotations?.representation;
 
 const isBuiltinInt = (checks: NonNullable<AST["checks"]>): boolean => {
-  if (checks !== intChecks || checks.length !== 1 || checks[0] !== intCheck) return false;
-  const annotations = Object.getOwnPropertyDescriptor(checks[0], "annotations")?.value;
+  if (!intCheck || checks !== intChecks || checks.length !== 1 || ownValue(checks, 0) !== intCheck)
+    return false;
+  const annotations = Object.getOwnPropertyDescriptor(intCheck, "annotations")?.value;
   return (
     annotations != null &&
     intRepresentation != null &&
@@ -102,7 +108,9 @@ const parameterShape = (root: AST, schema: Schema.Top): string | undefined => {
     parent && Object.getOwnPropertyDescriptor(parent, key)?.value;
   const visit = (ast: AST, source: object | undefined): boolean => {
     if (ast.encoding || ast.context?.annotations) return false;
-    if (ast.checks && !isBuiltinInt(ast.checks)) return false;
+    const checks = Object.getOwnPropertyDescriptor(ast, "checks");
+    if (!checks || !("value" in checks) || (checks.value && !isBuiltinInt(checks.value)))
+      return false;
     const annotations = Object.getOwnPropertyDescriptor(ast, "annotations");
     if (!annotations || !("value" in annotations)) return false;
     if (annotations.value) {
@@ -148,7 +156,7 @@ const parameterShape = (root: AST, schema: Schema.Top): string | undefined => {
       }
       parts.push("optional");
     }
-    if (ast.checks) parts.push("integer");
+    if (checks.value) parts.push("integer");
     parts.push(ast._tag);
     // Avoid expanding shared subtrees repeatedly.
     if (ast._tag === "Objects" || ast._tag === "Arrays" || ast._tag === "Union") {
@@ -157,25 +165,37 @@ const parameterShape = (root: AST, schema: Schema.Top): string | undefined => {
     }
     switch (ast._tag) {
       case "Objects": {
-        if (ast.indexSignatures.length) return false;
+        const properties = ownValue(ast, "propertySignatures");
+        if (!properties || ownValue(ast, "indexSignatures")?.length !== 0) return false;
         const fields = child(source, "fields");
-        parts.push(ast.propertySignatures.length);
-        return ast.propertySignatures.every((field) => {
-          const name = Object.getOwnPropertyDescriptor(field, "name")?.value;
-          const type = Object.getOwnPropertyDescriptor(field, "type")?.value;
+        parts.push(properties.length);
+        for (let i = 0; i < properties.length; i++) {
+          const field = ownValue(properties, i);
+          if (!field) return false;
+          const name = ownValue(field, "name");
+          const type = ownValue(field, "type");
           if (typeof name !== "string" || !type) return false;
           parts.push(name);
-          return visit(type, child(fields, name));
-        });
+          if (!visit(type, child(fields, name))) return false;
+        }
+        return true;
       }
-      case "Arrays":
-        return (
-          ast.elements.length === 0 && ast.rest.length === 1 && visit(ast.rest[0], child(source, "value"))
-        );
+      case "Arrays": {
+        const rest = ownValue(ast, "rest");
+        if (ownValue(ast, "elements")?.length !== 0 || rest?.length !== 1) return false;
+        const item = ownValue(rest, 0);
+        return !!item && visit(item, child(source, "value"));
+      }
       case "Union": {
+        const types = ownValue(ast, "types");
+        if (!types || ast.options) return false;
         const members = child(source, "members");
-        parts.push(ast.types.length);
-        return !ast.options && ast.types.every((type, i) => visit(type, child(members, i)));
+        parts.push(types.length);
+        for (let i = 0; i < types.length; i++) {
+          const type = ownValue(types, i);
+          if (!type || !visit(type, child(members, i))) return false;
+        }
+        return true;
       }
       case "Literal": {
         // Only string literals, since JSON loses the sign of negative zero.
@@ -234,9 +254,14 @@ const parameterSchemas = new WeakMap<Schema.Top, { shape: string; json: string }
 const hostParameters = (spec: ToolSpec): Contracts.HostTool["parameters"] => {
   const schema: Schema.Top | undefined = Object.getOwnPropertyDescriptor(spec, "parameters")?.value;
   const ast: AST | undefined = schema && Object.getOwnPropertyDescriptor(schema, "ast")?.value;
-  if (!schema || ast?._tag !== "Objects" || ast.propertySignatures.length === 0) {
+  if (!schema || ast?._tag !== "Objects") {
     if (schema) parameterSchemas.delete(schema);
-    return ast?._tag === "Objects" && ast.indexSignatures.length === 0
+    return independentParameters(spec);
+  }
+  const properties = ownValue(ast, "propertySignatures");
+  if (!properties?.length) {
+    parameterSchemas.delete(schema);
+    return properties && ownValue(ast, "indexSignatures")?.length === 0
       ? { ...parametersJsonSchema(spec) }
       : independentParameters(spec);
   }

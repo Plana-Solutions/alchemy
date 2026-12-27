@@ -145,6 +145,24 @@ describe("Nanocode host tool descriptions", { tags: ["unit", "provider:nanocode"
     }
   });
 
+  test("a warm schema leaves reads of accessor-backed fields to Effect", () => {
+    const parameters = Schema.Struct({ query: Schema.String });
+    const spec = { description: "Search", parameters, success: Schema.String };
+    const read = () => describeTool("search", spec).parameters;
+    for (let i = 0; i < 3; i++) read();
+
+    const fields = parameters.ast.propertySignatures;
+    const first = fields[0];
+    const next = Schema.Struct({ query: Schema.Boolean }).ast.propertySignatures[0];
+    let reads = 0;
+    Object.defineProperty(fields, 0, { get: () => (reads++ === 0 ? first : next) });
+    const expected = parametersJsonSchema(spec);
+    const expectedReads = reads;
+    reads = 0;
+    expect(read()).toEqual(expected);
+    expect(reads).toBe(expectedReads);
+  });
+
   test("inherited field metadata stays live after repeated bindings", () => {
     const query = Schema.String.annotate({ description: "Query" });
     const parameters = Schema.Struct({ query, limit: Schema.optionalKey(Schema.Int) });
