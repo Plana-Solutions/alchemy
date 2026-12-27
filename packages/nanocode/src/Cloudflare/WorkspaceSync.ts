@@ -8,25 +8,34 @@ export const stopFile = (id: string) => state + ".stop-" + id;
 
 const script = `# Runs one shell command on a local copy of the bucket. The bucket's mount
 # cannot append, rename or link, so only changed files travel each way.
-import concurrent.futures, fcntl, json, os, shutil, signal, subprocess, sys, threading, time
+import concurrent.futures, errno, fcntl, json, os, shutil, signal, subprocess, sys, threading, time
+from itertools import islice
+from stat import S_ISREG
 
 REMOTE, LOCAL, STATE = sys.argv[1:4]
 CWD, SECONDS, COMMAND, STOP = sys.argv[4], float(sys.argv[5]), sys.argv[6], sys.argv[7]
 SKIP = {"node_modules", ".venv", "__pycache__"}
 
 
+def version(path):
+    s = os.stat(path)
+    if S_ISREG(s.st_mode):
+        return [s.st_size, s.st_mtime_ns]
+
+
 def files(root):
     found = {}
     for base, dirs, names in os.walk(root):
         dirs[:] = [d for d in dirs if d not in SKIP]
+        directory = os.path.relpath(base, root)
+        prefix = "" if directory == "." else directory + os.sep
         for name in names:
-            path = os.path.join(base, name)
             try:
-                s = os.stat(path)
+                current = version(os.path.join(base, name))
             except OSError:
                 continue
-            if os.path.isfile(path):
-                found[os.path.relpath(path, root)] = [s.st_size, s.st_mtime_ns]
+            if current is not None:
+                found[prefix + name] = current
     return found
 
 
@@ -38,17 +47,23 @@ def stat(root, rel):
     return [s.st_size, s.st_mtime_ns]
 
 
-def copy(rel, source, target):
+def copy(rel, source, target, expected):
+    src = os.path.join(source, rel)
     out = os.path.join(target, rel)
     os.makedirs(os.path.dirname(out), exist_ok=True)
-    shutil.copyfile(os.path.join(source, rel), out)
+    # Other commands run outside the sync lock. Recheck only paths we act on.
+    if version(src) != expected:
+        raise OSError(errno.EAGAIN, "file changed during sync", src)
+    shutil.copyfile(src, out)
     s = os.stat(out)
     return [s.st_size, s.st_mtime_ns]
 
 
-def remove(root, rel):
+def remove(root, rel, expected):
+    path = os.path.join(root, rel)
     try:
-        os.unlink(os.path.join(root, rel))
+        if version(path) == expected:
+            os.unlink(path)
     except FileNotFoundError:
         pass
 
@@ -71,22 +86,33 @@ class Sync:
 
     def __exit__(self, *_):
         with open(STATE + ".new", "w") as f:
-            json.dump(self.state, f)
+            # Keep the fast JSON encoder without materializing the entire state twice.
+            entries = iter(self.state.items())
+            f.write("{")
+            separator = ""
+            while batch := dict(islice(entries, 256)):
+                f.write(separator)
+                f.write(json.dumps(batch)[1:-1])
+                separator = ", "
+            f.write("}")
         os.replace(STATE + ".new", STATE)
         self.lock.close()
 
 
 def pull():
     with Sync() as state:
-        remote, local = files(REMOTE), files(LOCAL)
+        remote = files(REMOTE)
+        # Only remote deletions need a pre-fetch snapshot to protect local edits.
+        deleted = [r for r in state if r not in remote]
+        local = files(LOCAL) if deleted else {}
 
         def fetch(rel):
-            state[rel] = {"remote": remote[rel], "local": copy(rel, REMOTE, LOCAL)}
+            state[rel] = {"remote": remote[rel], "local": copy(rel, REMOTE, LOCAL, remote[rel])}
 
         each(fetch, [r for r in remote if state.get(r, {}).get("remote") != remote[r]])
-        for rel in [r for r in state if r not in remote]:
+        for rel in deleted:
             if local.get(rel) == state[rel]["local"]:
-                remove(LOCAL, rel)
+                remove(LOCAL, rel, local[rel])
             del state[rel]
 
 
@@ -100,14 +126,14 @@ def push():
                 # Someone else saved this file later. The next pull brings theirs.
                 if now and now != state.get(rel, {}).get("remote") and now[1] > local[rel][1]:
                     return
-                state[rel] = {"local": local[rel], "remote": copy(rel, LOCAL, REMOTE)}
+                state[rel] = {"local": local[rel], "remote": copy(rel, LOCAL, REMOTE, local[rel])}
             except OSError as error:
                 return f"{rel}: {error.strerror}"
 
         failed = [f for f in each(send, [r for r in local if state.get(r, {}).get("local") != local[r]]) if f]
         for rel in [r for r in state if r not in local]:
             if stat(REMOTE, rel) == state[rel]["remote"]:
-                remove(REMOTE, rel)
+                remove(REMOTE, rel, state[rel]["remote"])
             del state[rel]
     for line in failed:
         print("workspace: not saved, " + line, file=sys.stderr)
