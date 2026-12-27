@@ -174,17 +174,20 @@ export const Edit = AI.Edit.make(
         found = prefix?.found ?? 0;
         let at = prefix ? find(prefix.end) : index;
         // Count consecutive matches in groups, even when the gaps between
-        // runs vary. Bound the group to 1,024 code units and stop at a short run.
+        // runs vary. Try smaller groups once a full group no longer fits.
         if (width <= 32 && at >= 0 && before.length - at >= 5120) {
-          const group = oldText.repeat(32);
-          while (at >= 0 && before.startsWith(group, at)) {
-            const start = at;
-            do {
-              at += group.length;
-            } while (before.startsWith(group, at));
-            while (before.startsWith(oldText, at)) at += width;
-            found += (at - start) / width;
-            at = find(at);
+          for (const size of [32, 8]) {
+            if (at < 0) break;
+            const group = oldText.repeat(size);
+            while (at >= 0 && before.startsWith(group, at)) {
+              const start = at;
+              do {
+                at += group.length;
+              } while (before.startsWith(group, at));
+              while (before.startsWith(oldText, at)) at += width;
+              found += (at - start) / width;
+              at = find(at);
+            }
           }
         }
         for (; at >= 0; at = find(at + width)) found++;

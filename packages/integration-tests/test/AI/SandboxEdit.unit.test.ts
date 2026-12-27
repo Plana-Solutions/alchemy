@@ -36,6 +36,8 @@ describe("Sandbox edit", { tags: ["unit"] }, () => {
         ["界".repeat(3_001) + "🙂" + "界".repeat(3_033), "界", 6_034],
         ["a".repeat(5_001) + "x" + "a".repeat(129), "aa", 2_564],
         ["ab".repeat(33) + "x" + "ab".repeat(31) + "y".repeat(5_000) + "ab", "ab", 65],
+        [[32, 8, 7, 2_600].map((n) => "ab".repeat(n)).join("!"), "ab", 2_647],
+        [Array.from({ length: 960 }, (_, i) => ",".repeat(8 + (i % 24)) + i).join(""), ",", 18_720],
         ["🙂".repeat(4_096), "\ude42", 4_096],
         ["🙂".repeat(10_000), "🙂", 10_000],
         ["", "", -1],
