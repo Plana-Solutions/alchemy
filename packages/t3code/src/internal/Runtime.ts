@@ -172,11 +172,16 @@ const extractPatched = Effect.fn(function* (
   yield* fs.makeDirectory(to, { recursive: true });
   yield* tar(["-xf", archive, "-C", to]);
   yield* fs.remove(archive);
-  for (const [file, digest] of Object.entries(record.files)) {
+  const verify = Effect.fnUntraced(function* (file: string, digest: string) {
     if (sha256(yield* fs.readFile(path.join(to, file))) !== digest) {
       return yield* new RuntimeError({ message: `The patched client's ${file} is damaged` });
     }
-  }
+  });
+  // Read ahead, but report both read and checksum failures in manifest order.
+  yield* Stream.fromIterable(Object.entries(record.files)).pipe(
+    Stream.mapEffect(([file, digest]) => Effect.result(verify(file, digest)), { concurrency: 12 }),
+    Stream.runForEach(Effect.fromResult),
+  );
 });
 
 /**
