@@ -144,7 +144,11 @@ const sessionOf = (body: string): string | null | undefined => {
  * T3's record of the browser's session as JSON, `null` when it has none, or
  * `undefined` when T3 doesn't answer with one.
  */
-const readSession = (request: http.IncomingMessage, t3Port: number) =>
+const readSession = (
+  request: http.IncomingMessage,
+  t3Port: number,
+  downstream?: http.ServerResponse,
+) =>
   new Promise<string | null | undefined>((resolve) => {
     // T3 leaves requests without an `Origin` to the cookie's SameSite rule.
     const site = request.headers["sec-fetch-site"];
@@ -164,7 +168,7 @@ const readSession = (request: http.IncomingMessage, t3Port: number) =>
         return value === undefined ? [] : [[name, value]];
       }),
     );
-    http
+    const lookup = http
       .get({ host: LOOPBACK, port: t3Port, path: "/api/auth/session", headers }, (response) => {
         let body = "";
         response.setEncoding("utf8");
@@ -179,6 +183,12 @@ const readSession = (request: http.IncomingMessage, t3Port: number) =>
         this.destroy(new Error("T3 Code did not answer"));
       })
       .on("error", () => resolve(undefined));
+    if (downstream) {
+      // A completed request body can still be waiting for its reply.
+      const cancel = () => lookup.destroy();
+      downstream.once("close", cancel);
+      lookup.once("close", () => downstream.off("close", cancel));
+    }
   });
 
 const waitForPort = async (port: number): Promise<boolean> => {
@@ -209,10 +219,11 @@ interface Refusal {
 const route = async (
   request: http.IncomingMessage,
   options: GatewayOptions,
+  response?: http.ServerResponse,
 ): Promise<Target | Refusal> => {
   const url = request.url ?? "/";
   if (!isApi(url)) return { port: options.t3Port, path: url, headers: forwarded(request) };
-  const session = await readSession(request, options.t3Port);
+  const session = await readSession(request, options.t3Port, response);
   if (session === undefined) return { status: 502, message: "T3 Code is not running" };
   if (session === null) return { status: 401, message: "Sign in to T3 Code first" };
   if (!(await waitForPort(options.programPort))) {
@@ -252,7 +263,7 @@ const onRequest =
     }
     const allowed = isApi(url) ? cors(request) : [];
     if (isApi(url) && isPreflight(request)) return allowRequest(request, response);
-    const target = await route(request, options);
+    const target = await route(request, options, response);
     if (response.destroyed) return;
     if ("status" in target) return refuse(response, target, allowed);
     // Without this, Node sends a chunked body of a GET or DELETE unframed, and
