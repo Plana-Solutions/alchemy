@@ -328,6 +328,7 @@ export default {
       if (readModel && url.searchParams.has("exists"))
         return Response.json({ exists: !!(await stub.alchemySessionId()) });
       if (readModel && url.searchParams.has("history")) {
+        const finalCheckpoint = url.searchParams.get("finalCheckpoint") === "1";
         const take = Number(url.searchParams.get("take") ?? 50);
         const after = url.searchParams.has("after")
           ? Number(url.searchParams.get("after"))
@@ -363,6 +364,7 @@ export default {
           const result = await stub.alchemyIndex({
             head,
             events: page.events,
+            finalCheckpoint,
             history: more ? undefined : { order, take: Math.min(take, 500), after },
           });
           if (result.snapshot) return Response.json(result.snapshot);

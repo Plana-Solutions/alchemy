@@ -329,6 +329,8 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           if (options.models) {
             const query = new URLSearchParams({
               history: "1",
+              // Only the last page supplies state and the cursor for live events.
+              ...(history.take ? { finalCheckpoint: "1" } : {}),
               order: history.order ?? "asc",
               take: String(history.take ?? 50),
             });
