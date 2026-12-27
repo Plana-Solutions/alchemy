@@ -41,9 +41,14 @@ function snapshot(event: SessionEvent, original: WeakSet<object>) {
   return fields;
 }
 
+// Keep room for several results delivered in one batch. A single-entry cache
+// thrashes when each follower reads the same batch in turn.
+const MAX_FRAME_CHARS = 2 * 1024 * 1024;
+
 /** One encoder per host instance. */
 export function sessionFrames(encode: (event: SessionEvent) => string) {
-  const frames = new WeakMap<SessionEvent, { key: string; fields: unknown[]; text: string }>();
+  let used = 0;
+  let frames = new WeakMap<SessionEvent, { key: string; fields: unknown[]; text: string }>();
   return (key: string, event: SessionEvent) => {
     const original = originals.get(event);
     if (!original) return encode(event);
@@ -60,7 +65,17 @@ export function sessionFrames(encode: (event: SessionEvent) => string) {
     )
       return cached.text;
     const text = encode(event);
-    frames.set(event, { key, fields, text });
+    // A subscriber may retain every event. Rotate the weak map instead of
+    // retaining every encoding with it. Count writes conservatively, even if
+    // the old event was collected, replaced or invalidated.
+    if (used + text.length > MAX_FRAME_CHARS) {
+      frames = new WeakMap();
+      used = 0;
+    }
+    if (text.length <= MAX_FRAME_CHARS) {
+      frames.set(event, { key, fields, text });
+      used += text.length;
+    }
     return text;
   };
 }

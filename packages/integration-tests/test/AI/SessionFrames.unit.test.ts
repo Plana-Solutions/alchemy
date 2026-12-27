@@ -70,6 +70,30 @@ describe("Session socket frames", { tags: ["unit"] }, () => {
       }),
   );
 
+  test.effect("bounds encodings even if a subscriber holds every event", () =>
+    Effect.sync(() => {
+      let calls = 0;
+      const frame = sessionFrames((event) => {
+        calls++;
+        return JSON.stringify(event);
+      });
+      const held = Array.from({ length: 4 }, () => itemEvent(result("x".repeat(600_000))));
+      for (const event of held.slice(0, 3)) frame("one", event);
+      for (const event of held.slice(0, 3)) frame("one", event);
+      expect(calls).toBe(3);
+      frame("one", held[3]);
+      frame("one", held[3]);
+      expect(calls).toBe(4);
+      expect(frame("one", held[0])).toBe(JSON.stringify(held[0]));
+      expect(calls).toBe(5);
+
+      const oversized = itemEvent(result("x".repeat(2 * 1024 * 1024)));
+      frame("one", oversized);
+      frame("one", oversized);
+      expect(calls).toBe(7);
+    }),
+  );
+
   test.effect("keeps nested extensions live and preserves field order", () =>
     Effect.sync(() => {
       const frame = sessionFrames((event) => JSON.stringify(event));

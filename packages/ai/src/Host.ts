@@ -399,7 +399,7 @@ const socketsOf = (instance: Instance) =>
     }
     /** By the socket's id. */
     const followers = new Map<string, Following>();
-    const eventFrame = sessionFrames(frame);
+    let eventFrame = sessionFrames(frame);
     /** How many calls each session is carrying out. */
     const acting = new Map<string, number>();
     const lock = yield* Semaphore.make(1);
@@ -485,6 +485,8 @@ const socketsOf = (instance: Instance) =>
               Effect.ensuring(
                 Effect.suspend(() => {
                   if (followers.get(kept.id) === self) followers.delete(kept.id);
+                  // Other subscribers can outlive the last socket following here.
+                  if (!followers.size) eventFrame = sessionFrames(frame);
                   return Effect.andThen(
                     Deferred.succeed(self.ended, undefined),
                     Deferred.succeed(started, undefined),
