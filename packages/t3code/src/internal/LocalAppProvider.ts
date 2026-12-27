@@ -137,7 +137,7 @@ export const LocalAppProvider = () =>
           const watch = Effect.fnUntraced(function* (
             directory: string,
             bundle: BundleOptions,
-            onChange: Effect.Effect<unknown, PlatformError>,
+            onChange: (output: Bundle.BundleOutput) => Effect.Effect<unknown, PlatformError>,
           ) {
             const first = yield* Deferred.make<void>();
             yield* Bundle.watch(...outputTo(root, directory, bundle)).pipe(
@@ -146,7 +146,7 @@ export const LocalAppProvider = () =>
                   if (event._tag === "Start") return;
                   if (event._tag === "Error") return yield* event.error;
                   yield* writeFiles(app, inDirectory(directory, event.output));
-                  if (!(yield* Deferred.succeed(first, undefined))) yield* onChange;
+                  if (!(yield* Deferred.succeed(first, undefined))) yield* onChange(event.output);
                 }).pipe(
                   Effect.catchCause((cause) =>
                     Effect.andThen(
@@ -165,11 +165,29 @@ export const LocalAppProvider = () =>
             yield* watch(
               UI_DIR,
               yield* uiBundle(product.ui),
-              Effect.gen(function* () {
+              Effect.fnUntraced(function* (output: Bundle.BundleOutput) {
                 const client = path.join(app, "runtime", "client");
-                yield* fs.copy(path.join(app, UI_DIR), path.join(client, UI_PATH), {
-                  overwrite: true,
-                });
+                const from = path.join(app, UI_DIR);
+                const to = path.join(client, UI_PATH);
+                const current = yield* fs.lstat(to).pipe(
+                  Effect.catchIf(
+                    (error) => error.reason._tag === "NotFound",
+                    () => Effect.void,
+                  ),
+                );
+                if (!current) {
+                  // Restore earlier chunks too if the client lost its UI directory.
+                  yield* fs.copy(from, to, { overwrite: true });
+                } else if (current.type !== "SymbolicLink") {
+                  // After a failed first build, placeUi links directly to the files just written.
+                  // For a copy, leave earlier chunks in place for tabs that still import them.
+                  for (const file of output.files) {
+                    const target = path.join(to, file.path);
+                    const parent = path.dirname(target);
+                    if (parent !== to) yield* fs.makeDirectory(parent, { recursive: true });
+                    yield* fs.copyFile(path.join(from, file.path), target);
+                  }
+                }
                 // T3 Code's desktop app reloads a custom frontend when this file is written.
                 const index = path.join(client, "index.html");
                 yield* fs.writeFile(`${index}.next`, yield* fs.readFile(index));
@@ -179,9 +197,7 @@ export const LocalAppProvider = () =>
             );
           }
           if (product.main) {
-            yield* watch(
-              PROGRAM_DIR,
-              yield* programBundle(product.main),
+            yield* watch(PROGRAM_DIR, yield* programBundle(product.main), () =>
               Effect.andThen(
                 Queue.offer(reload, `${RELOAD}\n`),
                 Effect.logInfo("Rebuilt the server program, which starts again."),
