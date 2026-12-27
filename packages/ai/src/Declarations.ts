@@ -57,6 +57,7 @@ type Kind = "interface" | "error";
 
 interface Named {
   readonly name: string;
+  readonly order: number;
   readonly kind: Kind;
   readonly ast: SchemaAST.AST;
   readonly description: string | undefined;
@@ -102,8 +103,12 @@ const shape = (lines: ReadonlyArray<string>, indent: string, compact: boolean): 
 };
 
 /** Renders one namespace's types, collecting the named schemas it meets. */
-const makeScope = (namespace: string) => {
+const makeScope = (namespace: string, newErrors?: Named[]) => {
   const named = new Map<string, Named>();
+  const register = (entry: Named) => {
+    named.set(entry.name, entry);
+    if (entry.kind === "error") newErrors?.push(entry);
+  };
   // Depth inside unnamed `Suspend`s: a `thunk` may build a new AST each time,
   // so a cycle can't be found by identity. Past two levels it is `unknown`.
   let suspended = 0;
@@ -114,8 +119,9 @@ const makeScope = (namespace: string) => {
     const identifier = toIdentifier(name);
     const existing = named.get(identifier);
     if (existing === undefined) {
-      named.set(identifier, {
+      register({
         name: identifier,
+        order: named.size,
         kind,
         ast,
         description: SchemaAST.resolveDescription(ast),
@@ -127,7 +133,7 @@ const makeScope = (namespace: string) => {
         message: `Two different schemas in \`${namespace}\` are named \`${identifier}\`. Rename one, or move it to its own namespace.`,
       });
     } else if (kind === "error" && existing.kind !== "error") {
-      named.set(identifier, { ...existing, kind });
+      register({ ...existing, kind });
     }
     return identifier;
   };
@@ -457,19 +463,18 @@ export interface Manifest {
 export const manifestOf = (tools: Omit<DeclaredNamespace, "name">): Manifest => {
   const out: { tools: ManifestTool[]; classes: ManifestClass[] } = { tools: [], classes: [] };
   const visit = (namespace: Omit<DeclaredNamespace, "name">, path: ReadonlyArray<string>) => {
-    const scope = makeScope(["tools", ...path].join("."));
-    const declared = new Set<string>();
+    const newErrors: Named[] = [];
+    const scope = makeScope(["tools", ...path].join("."), newErrors);
     for (const tool of namespace.tools ?? []) {
       const failures: Record<string, string> = {};
       scope.failures(tool.failure?.ast);
-      for (const entry of scope.named.values()) {
-        if (entry.kind !== "error") continue;
+      // An interface promoted to an error keeps its original place in the scope.
+      if (newErrors.length > 1) newErrors.sort((a, b) => a.order - b.order);
+      for (const entry of newErrors) {
         const tag = fieldsOf(entry.ast).tag ?? entry.name;
-        if (!declared.has(entry.name)) {
-          declared.add(entry.name);
-          out.classes.push({ path, name: entry.name, tag });
-        }
+        out.classes.push({ path, name: entry.name, tag });
       }
+      newErrors.length = 0;
       for (const name of scope.failures(tool.failure?.ast)) {
         const entry = scope.named.get(name);
         if (entry !== undefined) failures[fieldsOf(entry.ast).tag ?? entry.name] = entry.name;

@@ -216,3 +216,53 @@ describe("AI.renderDeclarations", { tags: ["unit"] }, () => {
     );
   });
 });
+
+describe("AI.manifestOf", { tags: ["unit"] }, () => {
+  test("promoted failures keep scope order within the tool that declares them", () => {
+    const detail = Schema.Struct({ first: AccountFrozen, second: InsufficientFunds });
+    const denied = Schema.Struct({ _tag: Schema.Literal("Denied") }).annotate({
+      identifier: "Access-Denied",
+    });
+    const manifest = AI.manifestOf({
+      tools: [
+        { ...add, failure: detail },
+        { ...add, name: "check", failure: denied },
+        withdraw,
+        { ...add, name: "retry", failure: Schema.Union([denied, AccountFrozen, denied]) },
+      ],
+      namespaces: [bank],
+    });
+    expect(manifest.classes).toEqual([
+      { path: [], name: "Access_Denied", tag: "Denied" },
+      { path: [], name: "AccountFrozen", tag: "AccountFrozen" },
+      { path: [], name: "InsufficientFunds", tag: "InsufficientFunds" },
+      { path: ["bank"], name: "AccountFrozen", tag: "AccountFrozen" },
+    ]);
+    expect(manifest.tools.map((tool) => tool.failures)).toEqual([
+      {},
+      { Denied: "Access_Denied" },
+      { InsufficientFunds: "InsufficientFunds", AccountFrozen: "AccountFrozen" },
+      { Denied: "Access_Denied", AccountFrozen: "AccountFrozen" },
+      { AccountFrozen: "AccountFrozen" },
+    ]);
+  });
+
+  test("equivalent failures share a class and conflicting definitions fail in their namespace", () => {
+    const failure = (field: Schema.Top) =>
+      Schema.Struct({ value: field }).annotate({ identifier: "Problem" });
+    const tools = [
+      { ...add, failure: failure(Schema.String) },
+      { ...add, name: "retry", failure: failure(Schema.String) },
+    ];
+    expect(AI.manifestOf({ tools }).classes).toEqual([
+      { path: [], name: "Problem", tag: "Problem" },
+    ]);
+    expect(() =>
+      AI.manifestOf({
+        namespaces: [
+          { name: "my-bank", tools: [...tools, { ...add, failure: failure(Schema.Number) }] },
+        ],
+      }),
+    ).toThrow(/Two different schemas in `tools.my_bank` are named `Problem`/);
+  });
+});
