@@ -152,12 +152,18 @@ const untilServing = Effect.fn(function* (
   );
   const check = http.pipe(HttpClient.filterStatusOk).get(`${urlOf(host, port)}/api/auth/session`);
   const answers = Effect.gen(function* () {
-    // T3's announcement can shorten one wait. Only a successful request lets us proceed.
+    const retryMs = 200;
     while (!(yield* Deferred.isDone(ready))) {
       if (yield* Effect.isSuccess(check)) return;
-      yield* Deferred.await(ready).pipe(Effect.timeoutOption("200 millis"));
+      const start = yield* Clock.monotonicTimeNanos;
+      const signal = yield* Deferred.await(ready).pipe(Effect.timeoutOption(retryMs));
+      if (Option.isNone(signal)) continue;
+      // If T3 announced too soon, keep the original deadline for the next poll.
+      if (yield* Effect.isSuccess(check)) return;
+      const elapsedMs = Number((yield* Clock.monotonicTimeNanos) - start) / 1_000_000;
+      if (elapsedMs < retryMs) yield* Effect.sleep(retryMs - elapsedMs);
     }
-    yield* check.pipe(Effect.retry(Schedule.spaced("200 millis")));
+    yield* check.pipe(Effect.retry(Schedule.spaced(retryMs)));
   });
   const notice = Console.log(
     "Still waiting for T3 Code. After an upgrade it first updates its database, which can take a while.",
