@@ -292,26 +292,38 @@ function makeEngine(
 
     const storedSession = (name: string, options: EngineSessionOptions) =>
       Effect.gen(function* () {
-        // A handle may have been claimed before entering this uninterruptible section.
         const claimed = sessions.get(name);
         if (claimed) return claimed;
-        let probe = probes.get(name);
-        if (!probe) {
-          probe = {
-            options,
-            ready: Deferred.makeUnsafe<StoredSession | undefined, HarnessError>(),
-          };
-          probes.set(name, probe);
-          const result = yield* Effect.exit(
-            Effect.gen(function* () {
-              const raw = yield* values.get("session:" + name);
-              return raw ? { session: session(name, options), raw } : undefined;
-            }),
-          );
-          probes.delete(name);
-          Deferred.doneUnsafe(probe.ready, result);
+        // Queue behind the last reader. Pass success down the queue, but let
+        // just the next caller read after a failure, even during an outage.
+        const previous = probes.get(name);
+        const probe = {
+          options: previous?.options ?? options,
+          ready: Deferred.makeUnsafe<StoredSession | undefined, HarnessError>(),
+        };
+        // A handle claimed from here on waits for the tail. Further callers
+        // then use that handle's lock instead of joining this queue.
+        probes.set(name, probe);
+        if (previous) {
+          const prior = yield* Effect.exit(Deferred.await(previous.ready));
+          if (Exit.isSuccess(prior)) {
+            Deferred.doneUnsafe(probe.ready, prior);
+            return prior.value?.session;
+          }
         }
-        return (yield* Deferred.await(probe.ready))?.session;
+        const result = yield* Effect.exit(
+          Effect.gen(function* () {
+            const raw = yield* values.get("session:" + name);
+            return raw ? { session: session(name, options), raw } : undefined;
+          }).pipe(
+            Effect.catchDefect((defect) =>
+              Effect.fail(defect instanceof HarnessError ? defect : failure(defect)),
+            ),
+          ),
+        );
+        if (Exit.isSuccess(result) || probes.get(name) === probe) probes.delete(name);
+        Deferred.doneUnsafe(probe.ready, result);
+        return (yield* result)?.session;
       }).pipe(Effect.uninterruptible);
 
     const check = (found: ManagedSession | undefined) =>

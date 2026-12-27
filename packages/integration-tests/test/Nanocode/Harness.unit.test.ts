@@ -17,6 +17,7 @@ import { base64ToBytes } from "alchemy/Util/base64";
 import type { Prompt } from "effect/ai";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -75,6 +76,47 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       expect(error.cause).toBeInstanceOf(SyntaxError);
       yield* engine.values.delete("session:Notes/race");
       expect(yield* status).toEqual({ status: "idle", queued: [] });
+    }).pipe(Effect.provide(layer(":memory:"))),
+  );
+
+  test.effect("a failed cold status read only fails its caller", () =>
+    Effect.gen(function* () {
+      const notes = yield* Notes;
+      const engine = yield* (yield* AI.Harness).open;
+      const get = engine.values.get;
+      for (const kind of ["failure", "defect"]) {
+        const status = notes.get(kind).status;
+        const release = yield* Deferred.make<void>();
+        const cause = new Error("storage unavailable");
+        const error = new AI.HarnessError({ message: cause.message, cause });
+        let reads = 0;
+        Object.assign(engine.values, {
+          get: (key: string) =>
+            ++reads === 1
+              ? Effect.andThen(
+                  Deferred.await(release),
+                  kind === "failure" ? Effect.fail(error) : Effect.die(cause),
+                )
+              : get(key),
+        });
+        const readers = yield* Effect.forEach(Array.from({ length: 32 }), () =>
+          Effect.forkChild(Effect.result(status), { startImmediately: true }),
+        );
+        yield* Deferred.succeed(release, undefined);
+        const results = yield* Effect.forEach(readers, (reader) => Fiber.join(reader));
+        Object.assign(engine.values, { get });
+        expect(results[0]).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "HarnessError", cause },
+        });
+        for (const result of results.slice(1)) {
+          expect(result).toMatchObject({
+            _tag: "Success",
+            success: { status: "idle", queued: [] },
+          });
+        }
+        expect(reads).toBe(2);
+      }
     }).pipe(Effect.provide(layer(":memory:"))),
   );
 
