@@ -468,7 +468,7 @@ const serve = Effect.fn(function* (app: string, releases: string) {
         Effect.andThen(
           Effect.logError(`The server program stopped, so it starts again. ${message}`),
           // A rebuild can fix the crash. Consume its signal before starting the new child.
-          Effect.raceFirst(Effect.sleep("1 second"), Queue.take(reload)),
+          Effect.timeoutOption(Queue.take(reload), "1 second"),
         ),
       ),
       Effect.ensuring(Deferred.succeed(synced, undefined)),
