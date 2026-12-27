@@ -137,9 +137,24 @@ def fit(width, height):
         edge -= 1
 
 
-def encode(image, **options):
-    out = io.BytesIO()
-    image.save(out, **options)
+class TooLarge(Exception):
+    pass
+
+
+class LimitedBuffer(io.BytesIO):
+    # PNG and JPEG append chunks, so an oversized candidate can never fit.
+    def write(self, chunk):
+        if self.tell() + len(chunk) > BYTES:
+            raise TooLarge
+        return super().write(chunk)
+
+
+def encode(image, *, limited=True, **options):
+    out = LimitedBuffer() if limited else io.BytesIO()
+    try:
+        image.save(out, **options)
+    except TooLarge:
+        return None
     return out.getvalue()
 
 
@@ -158,9 +173,9 @@ def shrink(data):
         image = image.resize(size, Image.LANCZOS)
     result = encode(image, format="PNG")
     for quality in (90, 80, 60, 40, 20, 10):
-        if len(result) <= BYTES:
+        if result is not None:
             break
-        result = encode(image, format="JPEG", quality=quality)
+        result = encode(image, format="JPEG", quality=quality, limited=quality != 10)
     return result
 
 
