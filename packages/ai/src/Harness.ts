@@ -246,9 +246,18 @@ export const makeHarness = <R>(
       /** Yield the agent's harness, then run the per-instance setup it asked for. */
       const start = Effect.gen(function* () {
         const pending: Array<Effect.Effect<void, never, RuntimeContext>> = [];
-        const context = registrations
-          .reduce<Context.Context<never>>((all, each) => Context.merge(all, each.context), own)
-          .pipe(Context.omit(Scope.Scope));
+        // Merge in order without copying the growing context for each process.
+        // Bound each spread so even very large registries fit the argument limit.
+        const batchSize = 1024;
+        let contexts = registrations.map((each) => each.context);
+        while (contexts.length > batchSize) {
+          const batches = [];
+          for (let i = 0; i < contexts.length; i += batchSize) {
+            batches.push(Context.mergeAll(...contexts.slice(i, i + batchSize)));
+          }
+          contexts = batches;
+        }
+        const context = Context.mergeAll(own, ...contexts).pipe(Context.omit(Scope.Scope));
         // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the processes' contexts hold what their models and tools need
         const built = yield* make({
           resume: (name) => {
