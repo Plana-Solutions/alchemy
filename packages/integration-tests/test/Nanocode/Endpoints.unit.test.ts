@@ -116,6 +116,31 @@ describe("a model request as its backend takes it", { tags: ["unit", "provider:n
     }),
   );
 
+  test("direct Claude folds a UTF-8 byte view and keeps its metadata", async () => {
+    const model = "claude-sonnet-4-6";
+    const metadata = { user_id: "session" };
+    const user = { role: "user", content: "こんにちは" };
+    const rule = { role: "system", content: "later 🌲" };
+    const body = JSON.stringify({ model, metadata, messages: [user, rule] });
+    const bytes = new TextEncoder().encode(`!${body}!`).subarray(1, -1);
+    const pending = outbound("claude", { type: "direct" }, "key", {
+      ...messages(model, "tools,mid-conversation-system-2026-04-07"),
+      body: bytes,
+    });
+    bytes.fill(0); // Fetch takes a snapshot before the caller can reuse the buffer.
+    const out = await pending;
+    expect(out?.headers.get("anthropic-beta")).toBe("tools");
+    expect(out?.headers.has("content-length")).toBe(false);
+    expect(await new Response(out?.body).text()).toBe(
+      JSON.stringify({
+        model,
+        metadata,
+        messages: [user],
+        system: [{ type: "text", text: rule.content }],
+      }),
+    );
+  });
+
   test("Bedrock folds the beta by model and drops metadata only for Messages", async () => {
     const beta = "mid-conversation-system-2026-04-07";
     const model = "claude-opus-5-5";
@@ -154,15 +179,24 @@ describe("a model request as its backend takes it", { tags: ["unit", "provider:n
     );
   });
 
-  test("Bedrock rejects invalid beta bodies even for a known modern model", async () => {
+  test("Claude rejects invalid beta bodies even for a known modern model", async () => {
     const model = "claude-opus-5-5";
     const request = {
       ...messages(model, "mid-conversation-system-2026-04-07"),
       model,
     };
-    await expect(
-      routed("claude", "bedrock", { ...request, body: '{"messages":[' }),
-    ).rejects.toBeInstanceOf(SyntaxError);
+    const malformed = '{"messages":[';
+    for (const body of [malformed, new TextEncoder().encode(malformed)]) {
+      const error = await new Response(body).json().catch((cause: unknown) => cause);
+      if (!(error instanceof SyntaxError)) throw error;
+      const expected = { name: error.name, message: error.message };
+      await expect(routed("claude", "bedrock", { ...request, body })).rejects.toMatchObject(
+        expected,
+      );
+      await expect(
+        outbound("claude", { type: "direct" }, "key", { ...request, body }),
+      ).rejects.toMatchObject(expected);
+    }
     for (const body of ["null", "1e309"])
       await expect(routed("claude", "bedrock", { ...request, body })).rejects.toBeInstanceOf(
         TypeError,

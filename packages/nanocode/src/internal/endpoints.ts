@@ -107,6 +107,8 @@ export function authorize(
 const legacyClaude = (model: string) =>
   /^(?:claude-)?(?:(?:haiku|sonnet|opus)-)?[34](?:[.-]|$)/i.test(model.trim().split("/").at(-1)!);
 
+const usesUndici = typeof process !== "undefined" && !!process.versions?.undici;
+
 /** Decode a Claude request and fold conversation system messages for older models. */
 async function claudePayload(headers: Headers, body: BodyInit, beta?: string, model?: string) {
   const payload: {
@@ -114,7 +116,15 @@ async function claudePayload(headers: Headers, body: BodyInit, beta?: string, mo
     metadata?: unknown;
     system?: string | unknown[];
     messages: { role: string; content: string | unknown[] }[];
-  } = await new Response(body).json();
+  } =
+    // Undici copies the SDK's UTF-8 bytes through a Response. Decode JSON objects
+    // starting with "{" directly, leaving BOMs, shared buffers and streams to Fetch.
+    usesUndici &&
+    body instanceof Uint8Array &&
+    body.buffer instanceof ArrayBuffer &&
+    body[0] === 0x7b
+      ? JSON.parse(new TextDecoder().decode(body))
+      : await new Response(body).json();
   if (!beta) return payload;
   if (!legacyClaude(model ?? payload.model ?? "")) {
     // Match the beta JSON round trip even for an overflowing top-level number.
