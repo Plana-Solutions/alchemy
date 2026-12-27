@@ -687,8 +687,13 @@ function makeEngine(
         const turns = yield* attempt(() => runtime.pending(name));
         update({ ...state, queued: queued(turns) });
       });
-      const queueChanged = (runtime: AgentRuntime.AgentRuntime) =>
-        driving && current?.active && !followers.size ? Effect.void : refreshQueue(runtime);
+      const queueChanged = (runtime: AgentRuntime.AgentRuntime) => {
+        if (!driving || !current?.active || followers.size) return refreshQueue(runtime);
+        // Drop the stale queue once per unobserved burst. Callers may still
+        // hold the previous state or its array, so replace both in one step.
+        if (state.queued.length) state = { ...state, queued: [] };
+        return Effect.void;
+      };
       const flushQueue = Effect.gen(function* () {
         if (queueDirty) yield* refreshQueue((yield* open()).runtime);
       });

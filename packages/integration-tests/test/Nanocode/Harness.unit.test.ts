@@ -380,8 +380,13 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
           expect((yield* Effect.flip(session.withdraw("two"))).message).toContain(
             "inbox unavailable",
           );
-          expect((yield* session.status).queued.map((q) => q.id)).toEqual(["one"]);
+          const before = yield* session.status;
+          expect(before.queued.map((q) => q.id)).toEqual(["one"]);
           yield* session.withdraw("one");
+          // Neither a returned status nor an event from a former subscriber
+          // should change when the harness discards its own queue snapshot.
+          expect(before.queued.map((q) => q.id)).toEqual(["one"]);
+          expect(first).toMatchObject({ value: { queued: [{ id: "one" }, { id: "two" }] } });
           expect(yield* session.events().pipe(Stream.runHead)).toMatchObject({
             value: { type: "status", queued: [] },
           });
