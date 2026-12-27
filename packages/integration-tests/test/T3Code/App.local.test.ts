@@ -10,6 +10,7 @@ import * as Alchemy from "alchemy";
 import { rootDir } from "alchemy/Auth/Paths";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -998,6 +999,35 @@ describe("T3Code.Client", { tags: ["local", "provider:t3code"] }, () => {
       ]);
       expect(parent.status).toBe("needs-input");
       expect(removed.message).toBe("No chat has the id b");
+    }).pipe(Effect.scoped),
+    { timeout: 30_000 },
+  );
+
+  test(
+    "canceling one subscription leaves the other subscriber's chat state intact",
+    Effect.gen(function* () {
+      const approval = yield* Deferred.make<Schema.Json>();
+      let title = "first";
+      const client = yield* subscribing(
+        Stream.suspend(() => {
+          const snapshot = { projects: [], threads: [chat("a", { title })] };
+          return Stream.make({ kind: "snapshot", snapshot }).pipe(
+            Stream.concat(Stream.fromEffect(Deferred.await(approval))),
+          );
+        }),
+      );
+      const pull = yield* Stream.toPull(client.threadChanges);
+      const [first] = yield* pull;
+      title = "second";
+      const [second] = yield* client.threadChanges.pipe(Stream.take(1), Stream.runCollect);
+      expect(second.thread.title).toBe("second");
+      expect(second.previous).toBeUndefined();
+
+      const child = chat("child", { pendingRuntimeRequest: { kind: "command" } }, inside("a"));
+      yield* Deferred.succeed(approval, update(child));
+      const [changed] = yield* pull;
+      expect(changed.previous).toEqual(first.thread);
+      expect(changed.thread).toMatchObject({ title: "first", status: "needs-input" });
     }).pipe(Effect.scoped),
     { timeout: 30_000 },
   );
