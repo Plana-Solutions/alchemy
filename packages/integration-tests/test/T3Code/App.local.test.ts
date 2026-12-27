@@ -1037,17 +1037,24 @@ describe("T3Code.Client", { tags: ["local", "provider:t3code"] }, () => {
     Effect.gen(function* () {
       const parent = (id: string) => chat("parent", {}, inside(id));
       const child = chat("child", { pendingRuntimeRequest: { kind: "command" } }, inside("parent"));
-      const threads = [chat("a"), chat("b"), parent("a"), child];
+      const snapshot = (...threads: Schema.Json[]) => ({
+        kind: "snapshot",
+        snapshot: { projects: [], threads },
+      });
       const client = yield* subscribing(
         Stream.make(
-          { kind: "snapshot", snapshot: { projects: [], threads } },
+          snapshot(chat("a"), chat("b"), parent("a"), child),
           update(chat("b", { updatedAt: later })),
           update(parent("b")),
           update(chat("b", { title: "renamed", updatedAt: later })),
           { kind: "thread.removed", threadId: "child" },
+          // A refresh moves the subtree back to a. The next one drops it entirely.
+          snapshot(chat("a"), parent("a"), child),
+          update(chat("a", { title: "reopened" })),
+          snapshot(chat("a", { title: "alone" })),
         ),
       );
-      const changes = yield* client.threadChanges.pipe(Stream.take(6), Stream.runCollect);
+      const changes = yield* client.threadChanges.pipe(Stream.take(9), Stream.runCollect);
       expect(
         changes.map(({ thread, previous }) => [thread.title, thread.status, previous?.updatedAt]),
       ).toEqual([
@@ -1057,6 +1064,9 @@ describe("T3Code.Client", { tags: ["local", "provider:t3code"] }, () => {
         ["b", "needs-input", later],
         ["renamed", "needs-input", later],
         ["renamed", "working", later],
+        ["a", "needs-input", at],
+        ["reopened", "needs-input", at],
+        ["alone", "working", at],
       ]);
     }).pipe(Effect.scoped),
     { timeout: 30_000 },
