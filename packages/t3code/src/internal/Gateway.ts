@@ -181,9 +181,10 @@ const readSession = (request: http.IncomingMessage, t3Port: number) =>
       .on("error", () => resolve(undefined));
   });
 
-const waitForPort = async (port: number): Promise<boolean> => {
+const waitForPort = async (port: number, client: net.Socket): Promise<boolean> => {
   const deadline = Date.now() + PROGRAM_WAIT_MS;
-  for (;;) {
+  // An upgrade can leave the socket half-open after the peer disconnects.
+  while (!client.destroyed && !client.readableEnded) {
     const open = await new Promise<boolean>((resolve) => {
       const socket = net.connect(port, LOOPBACK, () => {
         socket.destroy();
@@ -194,6 +195,8 @@ const waitForPort = async (port: number): Promise<boolean> => {
     if (open || Date.now() > deadline) return open;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
+  client.destroy();
+  return false;
 };
 
 interface Target {
@@ -215,7 +218,7 @@ const route = async (
   const session = await readSession(request, options.t3Port);
   if (session === undefined) return { status: 502, message: "T3 Code is not running" };
   if (session === null) return { status: 401, message: "Sign in to T3 Code first" };
-  if (!(await waitForPort(options.programPort))) {
+  if (!(await waitForPort(options.programPort, request.socket))) {
     return { status: 503, message: "The product's server program is not running" };
   }
   return {
