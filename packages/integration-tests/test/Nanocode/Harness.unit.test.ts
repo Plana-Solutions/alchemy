@@ -36,6 +36,48 @@ large.set(report);
 const largePdf = { mediaType: "application/pdf", data: large, fileName: "large.pdf" } as const;
 
 describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
+  test.effect("a status miss leaves no handle and preserves handles already handed out", () =>
+    Effect.gen(function* () {
+      const notes = yield* Notes;
+      const engine = yield* (yield* AI.Harness).open;
+      const options = { instructions: "", tools: [], model: Canned };
+      const prior = engine.session("Notes/prior", options);
+      expect(yield* notes.get("prior").status).toEqual({ status: "idle", queued: [] });
+      expect(engine.session("Notes/prior", options)).toBe(prior);
+
+      const status = notes.get("fresh").status;
+      expect(yield* status).toEqual({ status: "idle", queued: [] });
+      expect(yield* engine.values.get("session:Notes/fresh")).toBeUndefined();
+      // The first real handle must use its own options. A retained Notes
+      // handle would silently open on Canned instead of rejecting Vision.
+      const fresh = engine.session("Notes/fresh", { ...options, model: Vision });
+      const error = yield* Effect.flip(fresh.open());
+      expect(error.message).toContain("Model is not registered: vision");
+      yield* fresh.open({ model: Canned });
+      expect(engine.session("Notes/fresh", options)).toBe(fresh);
+      expect(yield* status).toEqual({ status: "idle", queued: [] });
+      yield* notes.delete("fresh");
+      expect(yield* status).toEqual({ status: "idle", queued: [] });
+    }).pipe(Effect.provide(layer(":memory:"))),
+  );
+
+  test.effect("a status read racing a start shares its handle and reports corrupt rows", () =>
+    Effect.gen(function* () {
+      const notes = yield* Notes;
+      const engine = yield* (yield* AI.Harness).open;
+      const status = notes.get("race").status;
+      yield* Effect.all([status, notes.start("race"), status], { concurrency: "unbounded" });
+      const session = engine.session("Notes/race", { instructions: "", tools: [], model: Vision });
+      expect(yield* session.exists).toBe(true);
+      yield* notes.delete("race");
+      yield* engine.values.put("session:Notes/race", "{");
+      const error = yield* Effect.flip(status);
+      expect(error.cause).toBeInstanceOf(SyntaxError);
+      yield* engine.values.delete("session:Notes/race");
+      expect(yield* status).toEqual({ status: "idle", queued: [] });
+    }).pipe(Effect.provide(layer(":memory:"))),
+  );
+
   for (const [name, options, attachment, detail] of [
     ["an image for a model without images", {}, png, "does not accept images"],
     ["a PDF for a model without pdfs", { images: true }, pdf, "does not accept PDFs"],

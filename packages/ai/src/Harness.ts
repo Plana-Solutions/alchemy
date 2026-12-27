@@ -135,6 +135,11 @@ export interface EngineValues {
 /** A harness that is open: the sessions it runs. */
 export interface Engine {
   readonly session: (name: string, options: EngineSessionOptions) => EngineSession;
+  /** Like session followed by exists, without keeping a handle for a miss. @internal */
+  readonly existingSession?: (
+    name: string,
+    options: EngineSessionOptions,
+  ) => Effect.Effect<EngineSession | undefined, HarnessError, RuntimeContext>;
   /** Where a session's own values are kept: who it acts as. The model never reads them. */
   readonly values: EngineValues;
   /**

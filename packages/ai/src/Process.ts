@@ -1252,14 +1252,22 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
       harness,
     );
 
+    const ready = Effect.tap(harness.open, naming);
+    const optionsOn = (engine: Engine) => ({
+      instructions: instructionsOn(engine),
+      tools: every,
+      model: defaultModel,
+    });
     const sessionOf = (key: string) =>
-      Effect.map(Effect.tap(harness.open, naming), (engine) =>
-        engine.session(`${definition.name}/${key}`, {
-          instructions: instructionsOn(engine),
-          tools: every,
-          model: defaultModel,
-        }),
-      );
+      Effect.map(ready, (engine) => engine.session(`${definition.name}/${key}`, optionsOn(engine)));
+    const existingSession = (key: string) =>
+      Effect.flatMap(ready, (engine) => {
+        const name = `${definition.name}/${key}`;
+        const options = optionsOn(engine);
+        if (engine.existingSession) return engine.existingSession(name, options);
+        const session = engine.session(name, options);
+        return Effect.map(session.exists, (exists) => (exists ? session : undefined));
+      });
     yield* harness.add({
       sessions: { prefix: definition.name + "/", get: sessionOf },
       models,
@@ -1293,7 +1301,8 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
     service = {
       "~definition": definition,
       "~state": storeOf,
-      "~exists": (key: string) => Effect.flatMap(sessionOf(key), (session) => session.exists),
+      "~exists": (key: string) =>
+        Effect.map(existingSession(key), (session) => session !== undefined),
       "~model": (name: string) => state.models.get(name),
       "~stored": (as: Context.Context<never>) =>
         encoders.length === 0
@@ -1360,8 +1369,8 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
             }),
           ),
         status: Effect.gen(function* () {
-          const session = yield* sessionOf(key);
-          if (!(yield* session.exists)) return IDLE;
+          const session = yield* existingSession(key);
+          if (!session) return IDLE;
           if (session.state !== undefined) return yield* session.state;
           // The first event of a session's stream is where it stands.
           const first = Option.getOrUndefined(yield* Stream.runHead(session.events()));
