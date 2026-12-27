@@ -43,6 +43,42 @@ const fingerprintOf = (publicKey: string) =>
     .slice(0, 24)
     .replace(/.{4}(?=.)/g, "$& ");
 
+/** LocalAppProvider publishes each UI build by renaming index.html.next over index.html. */
+const watchIndex = (index: string, restart: () => void) => {
+  // Both sources can report the same replacement, and a queued poll can be
+  // older than the latest rename. Always compare the file currently in place.
+  const version = () => {
+    try {
+      const stat = fs.statSync(index, { bigint: true });
+      if (stat.mtimeNs > 0n) return `${stat.ino}:${stat.mtimeNs}:${stat.ctimeNs}`;
+    } catch {
+      // The file may be temporarily unavailable during a rebuild.
+    }
+  };
+  let last = version();
+  const check = () => {
+    const current = version();
+    if (current === undefined || current === last) return;
+    last = current;
+    restart();
+  };
+
+  fs.watchFile(index, { interval: 300 }, check);
+  let directory: fs.FSWatcher | undefined;
+  try {
+    directory = fs.watch(path.dirname(index), (event, name) => {
+      if (event === "rename" && name === "index.html") check();
+    });
+    directory.on("error", () => directory?.close());
+  } catch {
+    // Polling also covers filesystems without directory notifications.
+  }
+  return () => {
+    directory?.close();
+    fs.unwatchFile(index, check);
+  };
+};
+
 /** Serves `directory` until the scope closes. A new `index.html` in it reloads the desktop app. */
 export const serveFrontend = (options: {
   readonly host: string;
@@ -129,23 +165,20 @@ export const serveFrontend = (options: {
         instance = crypto.randomUUID();
         for (const watcher of watchers) watcher.end();
       };
-      fs.watchFile(index, { interval: 300 }, (now) => {
-        if (now.mtimeMs > 0) restart();
-      });
-
       server.once("error", (error) => resume(Effect.fail(error)));
-      server.listen(options.port, options.host, () =>
+      server.listen(options.port, options.host, () => {
+        const unwatch = watchIndex(index, restart);
         resume(
           Effect.succeed({
             fingerprint: fingerprintOf(publicKey),
             stop: () => {
-              fs.unwatchFile(index);
+              unwatch();
               server.close();
               server.closeAllConnections();
             },
           }),
-        ),
-      );
+        );
+      });
     }),
     ({ stop }) => Effect.sync(stop),
   );
