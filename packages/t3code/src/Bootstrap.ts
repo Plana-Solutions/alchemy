@@ -25,6 +25,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Ref from "effect/Ref";
+import * as Semaphore from "effect/Semaphore";
 import { ClientLive } from "./Client.ts";
 import { DataDirectoryLive } from "./DataDirectory.ts";
 import {
@@ -86,36 +87,22 @@ const AgentToolsLive = Layer.effect(
 /** Answers what agents send to the program's tools. */
 const makeToolsEndpoint = Effect.fnUntraced(function* (instructions: string) {
   const { shell } = yield* programConnection;
-  // Zero TTL shares only pending reads. Invalidate to release the large
-  // snapshot immediately, even if this endpoint never gets another call.
-  let pending: symbol | undefined;
-  const [snapshot, invalidate] = yield* Effect.cachedInvalidateWithTTL(
-    Effect.suspend((): typeof shell => {
-      const read = Symbol();
-      pending = read;
-      return Effect.onExit(shell, () => {
-        // An interrupted read may finish cleaning up after its replacement starts.
-        if (pending !== read) return Effect.void;
-        pending = undefined;
-        return invalidate;
-      });
-    }),
+  // Let a fresh read pass one slow read. Further callers share the queued batch.
+  const reads = yield* Semaphore.make(2);
+  // Give simultaneous calls one turn to join, then close the batch before
+  // reading so later calls can't inherit an older snapshot or a pending failure.
+  const [snapshot, closeBatch] = yield* Effect.cachedInvalidateWithTTL(
+    Effect.andThen(Effect.yieldNow, (): typeof shell =>
+      reads.withPermit(Effect.andThen(closeBatch, shell)),
+    ),
     0,
   );
-  const projectOf = Effect.fnUntraced(
-    function* (threadId: string) {
-      // Among all chats, because a subagent's isn't listed by itself.
-      const lookup = Effect.map(
-        snapshot,
-        ({ threads }) => threads.find(({ id }) => id === threadId)?.projectId,
-      );
-      const joined = pending !== undefined;
-      const projectId = yield* lookup;
-      // A joined read might predate this chat. Check a newer snapshot once.
-      return joined && projectId === undefined ? yield* lookup : projectId;
-    },
-    Effect.orElseSucceed(() => undefined),
-  );
+  // Among all chats, because a subagent's isn't listed by itself.
+  const projectOf = (threadId: string) =>
+    snapshot.pipe(
+      Effect.map(({ threads }) => threads.find(({ id }) => id === threadId)?.projectId),
+      Effect.orElseSucceed(() => undefined),
+    );
   const callers = McpServer.middleware<{ provides: Caller }>()(
     (call, { headers }) =>
       Effect.gen(function* () {
