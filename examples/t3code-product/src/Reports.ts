@@ -5,6 +5,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -13,6 +14,7 @@ import { Reports } from "./Api.ts";
 import { writeWhole } from "./writeWhole.ts";
 
 const ReportsFile = Schema.fromJsonString(Reports);
+type Update = { threadId: string; text: string; at: string };
 
 const Report = Tool.make("report_progress", {
   description: "Tells the person who gave you the task how it is going, in one or two sentences.",
@@ -41,13 +43,29 @@ export const makeReports = Effect.gen(function* () {
       yield* SubscriptionRef.set(reports, saved);
     }),
   );
-  const save = Effect.fnUntraced(function* (threadId: string, text: string, at: string) {
+  const save = Effect.fnUntraced(function* (
+    updates: readonly Update[],
+    source: "progress" | "answer",
+  ) {
     yield* loaded;
-    yield* SubscriptionRef.updateEffect(reports, (current) =>
+    yield* SubscriptionRef.updateSomeEffect(reports, (current) =>
       Effect.gen(function* () {
-        const next = { ...current, [threadId]: { text: text.trim().slice(0, 500), at } };
+        // A tool call may have saved newer progress while we fetched the answer.
+        const fresh = updates.filter(
+          ({ threadId, at }) => source === "progress" || at > (current[threadId]?.at ?? ""),
+        );
+        if (!fresh.length) return Option.none();
+        const next = {
+          ...current,
+          ...Object.fromEntries(
+            fresh.map(({ threadId, text, at }) => [
+              threadId,
+              { text: text.trim().slice(0, 500), at },
+            ]),
+          ),
+        };
         yield* writeWhole(fs, file, yield* Schema.encodeEffect(ReportsFile)(next));
-        return next;
+        return Option.some(next);
       }),
     );
   });
@@ -59,7 +77,8 @@ export const makeReports = Effect.gen(function* () {
           report_progress: Effect.fnUntraced(function* ({ text }) {
             const { threadId } = yield* T3Code.Caller;
             if (!threadId) return "Nobody can see this report. Carry on with the task.";
-            yield* Effect.orDie(save(threadId, text, DateTime.formatIso(yield* DateTime.now)));
+            const at = DateTime.formatIso(yield* DateTime.now);
+            yield* Effect.orDie(save([{ threadId, text, at }], "progress"));
             return "The report is saved. Carry on with the task.";
           }),
         }),
@@ -71,16 +90,61 @@ export const makeReports = Effect.gen(function* () {
     },
   );
 
+  const warn = (error: unknown) => Effect.logWarning("Couldn't save a report", error);
+  const readAnswer = (thread: T3Code.ServerThread) =>
+    Effect.gen(function* () {
+      // Also an answer from while the program restarted, but none twice.
+      const known = (yield* SubscriptionRef.get(reports))[thread.id];
+      if (!thread.finishedAt || thread.finishedAt <= (known?.at ?? "")) return;
+      const answer = (yield* t3.messages(thread.id)).findLast(({ role }) => role === "assistant");
+      const text = thread.error ?? answer?.text;
+      if (text) return { threadId: thread.id, text, at: thread.finishedAt };
+    }).pipe(Effect.catch(warn));
+
+  const saveAnswers = (answers: readonly Update[]) =>
+    save(answers, "answer").pipe(
+      Effect.catch((error) =>
+        answers.length === 1
+          ? warn(error)
+          : // Isolate a failed write so one bad report can't discard the rest.
+            Effect.forEach(answers, (answer) => save([answer], "answer").pipe(Effect.catch(warn)), {
+              discard: true,
+            }),
+      ),
+    );
+
+  const catchUp = Effect.fnUntraced(function* (threads: T3Code.ServerThread[]) {
+    if (threads.length === 1) {
+      const answer = yield* readAnswer(threads[0]);
+      if (answer) yield* saveAnswers([answer]);
+      return;
+    }
+    yield* Stream.fromArray(threads).pipe(
+      Stream.mapEffect(readAnswer, { concurrency: 8, unordered: true }),
+      Stream.filter((answer): answer is Update => !!answer),
+      // Drain only answers already available. Never wait for a full batch or
+      // hold the file lock while reading a slow chat.
+      Stream.buffer({ capacity: 32 }),
+      Stream.runForEachArray(saveAnswers),
+    );
+  });
+
   const keepAnswers = t3.threadChanges.pipe(
-    Stream.runForEach(({ thread }) =>
+    Stream.runForEachArray((changes) =>
       Effect.gen(function* () {
-        // Also an answer from while the program restarted, but none twice.
-        const known = (yield* SubscriptionRef.get(reports))[thread.id];
-        if (!thread.finishedAt || thread.finishedAt <= (known?.at ?? "")) return;
-        const answer = (yield* t3.messages(thread.id)).findLast(({ role }) => role === "assistant");
-        const text = thread.error ?? answer?.text;
-        if (text) yield* save(thread.id, text, thread.finishedAt);
-      }).pipe(Effect.catch((error) => Effect.logWarning("Couldn't save a report", error))),
+        const current = yield* SubscriptionRef.get(reports);
+        const pending = new Map<string, T3Code.ServerThread>();
+        for (const { thread } of changes) {
+          if (!thread.finishedAt || thread.finishedAt <= (current[thread.id]?.at ?? "")) continue;
+          // Finish the previous occurrence before reading the same chat again.
+          if (pending.has(thread.id)) {
+            yield* catchUp([...pending.values()]);
+            pending.clear();
+          }
+          pending.set(thread.id, thread);
+        }
+        if (pending.size) yield* catchUp([...pending.values()]);
+      }),
     ),
   );
   const host = yield* ServerHost;
