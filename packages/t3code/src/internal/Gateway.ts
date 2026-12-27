@@ -181,10 +181,18 @@ const readSession = (request: http.IncomingMessage, t3Port: number) =>
       .on("error", () => resolve(undefined));
   });
 
-const waitForPort = async (port: number, client: net.Socket): Promise<boolean> => {
+const waitForPort = async (
+  port: number,
+  client: net.Socket,
+  webSocket: boolean,
+): Promise<boolean> => {
   const deadline = Date.now() + PROGRAM_WAIT_MS;
-  // An upgrade can leave the socket half-open after the peer disconnects.
-  while (!client.destroyed && !client.readableEnded) {
+  while (!client.destroyed) {
+    // WebSockets need both directions. Other upgrades can still receive a reply after a FIN.
+    if (webSocket && client.readableEnded) {
+      client.destroy();
+      return false;
+    }
     const open = await new Promise<boolean>((resolve) => {
       const socket = net.connect(port, LOOPBACK, () => {
         socket.destroy();
@@ -195,7 +203,6 @@ const waitForPort = async (port: number, client: net.Socket): Promise<boolean> =
     if (open || Date.now() > deadline) return open;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  client.destroy();
   return false;
 };
 
@@ -212,13 +219,14 @@ interface Refusal {
 const route = async (
   request: http.IncomingMessage,
   options: GatewayOptions,
+  webSocket = false,
 ): Promise<Target | Refusal> => {
   const url = request.url ?? "/";
   if (!isApi(url)) return { port: options.t3Port, path: url, headers: forwarded(request) };
   const session = await readSession(request, options.t3Port);
   if (session === undefined) return { status: 502, message: "T3 Code is not running" };
   if (session === null) return { status: 401, message: "Sign in to T3 Code first" };
-  if (!(await waitForPort(options.programPort, request.socket))) {
+  if (!(await waitForPort(options.programPort, request.socket, webSocket))) {
     return { status: 503, message: "The product's server program is not running" };
   }
   return {
@@ -298,7 +306,8 @@ const onUpgrade =
   (options: GatewayOptions) =>
   async (request: http.IncomingMessage, socket: Duplex, head: Buffer) => {
     socket.on("error", () => socket.destroy());
-    const target = await route(request, options);
+    const webSocket = request.headers.upgrade?.toLowerCase() === "websocket";
+    const target = await route(request, options, webSocket);
     if (socket.destroyed) return;
     if ("status" in target) {
       socket.end(
