@@ -8,6 +8,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcGroup from "effect/rpc/RpcGroup";
@@ -63,6 +64,10 @@ const Shell = Schema.Struct({
   ),
   threads: Schema.Array(ShellThread),
 });
+
+// Validate each caller's own chat so an unreadable chat doesn't hide other callers' projects.
+const CallerShell = Schema.Struct({ ...Shell.fields, threads: Schema.Array(Schema.Unknown) });
+const isShellThread = Schema.is(ShellThread);
 
 /**
  * One struct for every kind, so that a chat this package can't read is an
@@ -205,10 +210,20 @@ export const connect = Effect.fnUntraced(function* <E, R>(
 
   // A rejected status leaves its body unread. Close it when the shell lookup
   // ends, even if the server is still sending the error response.
-  const shell = prepare(HttpClientRequest.get("/api/orchestration/shell")).pipe(
+  const shellResponse = prepare(HttpClientRequest.get("/api/orchestration/shell")).pipe(
     Effect.flatMap(HttpClient.withScope(http).execute),
+  );
+  const shell = shellResponse.pipe(
     Effect.flatMap(HttpClientResponse.schemaBodyJson(Shell)),
     Effect.scoped,
+  );
+  const callerProjects = shellResponse.pipe(
+    Effect.flatMap(HttpClientResponse.schemaBodyJson(CallerShell)),
+    Effect.scoped,
+    Effect.map(({ threads }) => (threadId: string) => {
+      const thread = threads.find((t) => Predicate.hasProperty(t, "id") && t.id === threadId);
+      return isShellThread(thread) ? thread.projectId : undefined;
+    }),
   );
 
   /** A client on a WebSocket of its own, which closes with the scope. */
@@ -242,7 +257,7 @@ export const connect = Effect.fnUntraced(function* <E, R>(
       Effect.timeout("30 seconds"),
     );
 
-  return { request, shell, open, call };
+  return { request, shell, callerProjects, open, call };
 });
 
 /** Reaches the T3 Code that the launcher started this program beside. */

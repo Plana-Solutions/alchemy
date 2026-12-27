@@ -86,7 +86,7 @@ const AgentToolsLive = Layer.effect(
 
 /** Answers what agents send to the program's tools. */
 const makeToolsEndpoint = Effect.fnUntraced(function* (instructions: string) {
-  const { shell } = yield* programConnection;
+  const { callerProjects } = yield* programConnection;
   // If both reads stay busy, let one queued batch use a third slot after
   // 100 ms. Race only for capacity so each batch still issues one request.
   const reads = yield* Semaphore.make(2);
@@ -98,15 +98,15 @@ const makeToolsEndpoint = Effect.fnUntraced(function* (instructions: string) {
   // Give simultaneous calls one turn to join, then close the batch before
   // reading so later calls can't inherit an older snapshot or a pending failure.
   const [snapshot, closeBatch] = yield* Effect.cachedInvalidateWithTTL(
-    Effect.andThen(Effect.yieldNow, (): typeof shell =>
-      Effect.scoped(Effect.andThen(permit, Effect.andThen(closeBatch, shell))),
+    Effect.andThen(Effect.yieldNow, (): typeof callerProjects =>
+      Effect.scoped(Effect.andThen(permit, Effect.andThen(closeBatch, callerProjects))),
     ),
     0,
   );
   // Among all chats, because a subagent's isn't listed by itself.
   const projectOf = (threadId: string) =>
     snapshot.pipe(
-      Effect.map(({ threads }) => threads.find(({ id }) => id === threadId)?.projectId),
+      Effect.map((lookup) => lookup(threadId)),
       Effect.orElseSucceed(() => undefined),
     );
   const callers = McpServer.middleware<{ provides: Caller }>()(
