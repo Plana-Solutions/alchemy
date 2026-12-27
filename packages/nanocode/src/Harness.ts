@@ -290,30 +290,39 @@ function makeEngine(
       return found;
     }
 
-    const existingSession = (name: string, options: EngineSessionOptions) =>
+    const storedSession = (name: string, options: EngineSessionOptions) =>
       Effect.gen(function* () {
-        let found = sessions.get(name);
-        if (!found) {
-          let probe = probes.get(name);
-          if (!probe) {
-            probe = {
-              options,
-              ready: Deferred.makeUnsafe<StoredSession | undefined, HarnessError>(),
-            };
-            probes.set(name, probe);
-            const result = yield* Effect.exit(
-              Effect.gen(function* () {
-                const raw = yield* values.get("session:" + name);
-                return raw ? { session: session(name, options), raw } : undefined;
-              }),
-            );
-            probes.delete(name);
-            Deferred.doneUnsafe(probe.ready, result);
-          }
-          found = (yield* Deferred.await(probe.ready))?.session;
+        // A handle may have been claimed before entering this uninterruptible section.
+        const claimed = sessions.get(name);
+        if (claimed) return claimed;
+        let probe = probes.get(name);
+        if (!probe) {
+          probe = {
+            options,
+            ready: Deferred.makeUnsafe<StoredSession | undefined, HarnessError>(),
+          };
+          probes.set(name, probe);
+          const result = yield* Effect.exit(
+            Effect.gen(function* () {
+              const raw = yield* values.get("session:" + name);
+              return raw ? { session: session(name, options), raw } : undefined;
+            }),
+          );
+          probes.delete(name);
+          Deferred.doneUnsafe(probe.ready, result);
         }
-        return found && (yield* found.exists) ? found : undefined;
+        return (yield* Deferred.await(probe.ready))?.session;
       }).pipe(Effect.uninterruptible);
+
+    const check = (found: ManagedSession | undefined) =>
+      found
+        ? Effect.map(found.exists, (exists) => (exists ? found : undefined))
+        : Effect.succeed(undefined);
+    const existingSession = (name: string, options: EngineSessionOptions) =>
+      Effect.suspend(() => {
+        const found = sessions.get(name);
+        return found ? check(found) : Effect.flatMap(storedSession(name, options), check);
+      });
 
     function make(
       name: string,
