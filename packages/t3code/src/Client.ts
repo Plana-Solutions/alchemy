@@ -249,12 +249,15 @@ const isSame = (a: ServerThread, b: ServerThread) =>
 
 // Revisit isSame when either the public fields or the decoded model grows.
 type AssertNever<T extends never> = T;
-type _UncomparedFields = AssertNever<
-  | Exclude<
-      keyof Omit<ServerThread, "updatedAt">,
-      "id" | "projectId" | "title" | "model" | "status" | "finishedAt" | "error" | "createdAt"
-    >
-  | Exclude<keyof Model | keyof ShellThread["modelSelection"], "instanceId" | "model">
+type _UncomparedChatFields = AssertNever<
+  Exclude<
+    keyof Omit<ServerThread, "updatedAt">,
+    "id" | "projectId" | "title" | "model" | "status" | "finishedAt" | "error" | "createdAt"
+  >
+>;
+type _UncomparedModelFields = AssertNever<Exclude<keyof Model, "instanceId" | "model">>;
+type _UncomparedSelectionFields = AssertNever<
+  Exclude<keyof ShellThread["modelSelection"], "instanceId" | "model">
 >;
 
 const isMessage = Schema.Literals(["user_message", "assistant_message"]);
