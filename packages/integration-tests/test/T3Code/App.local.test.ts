@@ -893,16 +893,39 @@ describe("T3Code.Client", { tags: ["local", "provider:t3code"] }, () => {
     { timeout: 30_000 },
   );
 
+  const subscribing = Effect.fn(function* (feed: Stream.Stream<Schema.Json>) {
+    const Shell = RpcGroup.make(
+      Rpc.make("orchestration.subscribeShell", {
+        payload: {},
+        success: Schema.Json,
+        stream: true,
+      }),
+    );
+    const server = yield* Layer.build(
+      HttpRouter.serve(
+        Layer.merge(
+          HttpRouter.add(
+            "POST",
+            "/api/auth/websocket-ticket",
+            HttpServerResponse.jsonUnsafe({ ticket: "ticket" }),
+          ),
+          RpcServer.layerHttp({ group: Shell, path: "/ws" }).pipe(
+            Layer.provide([
+              Shell.toLayer({ "orchestration.subscribeShell": () => feed }),
+              RpcSerialization.layerJson,
+            ]),
+          ),
+        ),
+      ).pipe(Layer.provideMerge(NodeHttpServer.layerTest)),
+    );
+    const { address } = Context.get(server, HttpServer.HttpServer);
+    const { port } = address as { readonly port: number };
+    return yield* clientAt(`http://127.0.0.1:${port}`, "");
+  });
+
   test(
     "what T3 Code finds out about projects later doesn't make the client forget chats",
     Effect.gen(function* () {
-      const Shell = RpcGroup.make(
-        Rpc.make("orchestration.subscribeShell", {
-          payload: {},
-          success: Schema.Json,
-          stream: true,
-        }),
-      );
       const idle = chat("a", { activeRunId: null, status: "completed" });
       const thread = { ...idle, title: "renamed" };
       const feed = Stream.make(
@@ -914,31 +937,88 @@ describe("T3Code.Client", { tags: ["local", "provider:t3code"] }, () => {
         },
         { kind: "thread.updated", location: "active", thread },
       );
-      const server = yield* Layer.build(
-        HttpRouter.serve(
-          Layer.merge(
-            HttpRouter.add(
-              "POST",
-              "/api/auth/websocket-ticket",
-              HttpServerResponse.jsonUnsafe({ ticket: "ticket" }),
-            ),
-            RpcServer.layerHttp({ group: Shell, path: "/ws" }).pipe(
-              Layer.provide([
-                Shell.toLayer({ "orchestration.subscribeShell": () => feed }),
-                RpcSerialization.layerJson,
-              ]),
-            ),
-          ),
-        ).pipe(Layer.provideMerge(NodeHttpServer.layerTest)),
-      );
-      const { address } = Context.get(server, HttpServer.HttpServer);
-      const { port } = address as { readonly port: number };
-      const client = yield* clientAt(`http://127.0.0.1:${port}`, "");
+      const client = yield* subscribing(feed);
       const changes = yield* client.threadChanges.pipe(Stream.take(3), Stream.runCollect);
       expect(changes.map(({ thread, previous }) => [previous?.title, thread.title])).toEqual([
         [undefined, "a"],
         [undefined, "b"],
         ["a", "renamed"],
+      ]);
+    }).pipe(Effect.scoped),
+    { timeout: 30_000 },
+  );
+
+  test(
+    "batched changes keep independent histories and propagate a hidden chat's request",
+    Effect.gen(function* () {
+      const later = "2026-01-01T00:01:00.000Z";
+      const update = (thread: Schema.Json) => ({
+        kind: "thread.updated",
+        location: "active",
+        thread,
+      });
+      const child = chat(
+        "child",
+        { pendingRuntimeRequest: { kind: "user_input" } },
+        { parentThreadId: "a", relationshipToParent: "subagent" },
+      );
+      const client = yield* subscribing(
+        Stream.make(
+          { kind: "snapshot", snapshot: { projects: [], threads: [chat("a"), chat("b"), child] } },
+          update(chat("b", { updatedAt: later })),
+          update(chat("b", { title: "renamed", updatedAt: later })),
+          { kind: "thread.removed", threadId: "b" },
+          update(chat("b")),
+          // The parent stops answering its subagent, then the subagent goes away.
+          update(chat("a", { activeRunId: null })),
+          { kind: "thread.removed", threadId: "child" },
+        ),
+      );
+      const collect = client.threadChanges.pipe(Stream.take(6), Stream.runCollect);
+      const [changes, again, parent, removed] = yield* Effect.all(
+        [collect, collect, client.waitForThread("a"), Effect.flip(client.waitForThread("b"))],
+        { concurrency: "unbounded" },
+      );
+      expect(again).toEqual(changes);
+      expect(
+        changes.map(({ thread, previous }) => [thread.title, thread.status, previous?.updatedAt]),
+      ).toEqual([
+        ["a", "working", undefined],
+        ["b", "working", undefined],
+        ["renamed", "working", later],
+        ["b", "working", undefined],
+        ["a", "needs-input", at],
+        ["a", "idle", at],
+      ]);
+      expect(parent.status).toBe("needs-input");
+      expect(removed.message).toBe("No chat has the id b");
+    }).pipe(Effect.scoped),
+    { timeout: 30_000 },
+  );
+
+  test(
+    "a new connection skips unchanged chats and remembers their latest timestamps",
+    Effect.gen(function* () {
+      const later = "2026-01-01T00:01:00.000Z";
+      let opens = 0;
+      const client = yield* subscribing(
+        Stream.suspend(() => {
+          const thread = chat("a", { updatedAt: opens++ === 0 ? at : later });
+          const snapshot = { kind: "snapshot", snapshot: { projects: [], threads: [thread] } };
+          return opens === 1
+            ? Stream.make(snapshot)
+            : Stream.make(snapshot, {
+                kind: "thread.updated",
+                location: "active",
+                thread: { ...thread, title: "renamed" },
+              });
+        }),
+      );
+      const changes = yield* client.threadChanges.pipe(Stream.take(2), Stream.runCollect);
+      expect(opens).toBe(2);
+      expect(changes.map(({ thread, previous }) => [thread.title, previous?.updatedAt])).toEqual([
+        ["a", undefined],
+        ["renamed", later],
       ]);
     }).pipe(Effect.scoped),
     { timeout: 30_000 },

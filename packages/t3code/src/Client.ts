@@ -183,8 +183,10 @@ const isWorking = ({ activeRunId, status, pendingBackgroundTasks = [] }: ShellTh
  * The chats that wait for a person, by the rules of T3's own sidebar. What a
  * chat inside another one waits for shows on the listed chat above it.
  */
-const waitingChats = (threads: ReadonlyArray<ShellThread>): ReadonlySet<string> => {
-  const byId = new Map(threads.map((thread) => [thread.id, thread]));
+const waitingChats = (
+  threads: ReadonlyArray<ShellThread>,
+  byId: ReadonlyMap<string, ShellThread> = new Map(threads.map((thread) => [thread.id, thread])),
+): ReadonlySet<string> => {
   const waiting = new Set<string>();
   for (const thread of threads) {
     const { lineage, pendingRuntimeRequest: request } = thread;
@@ -211,8 +213,11 @@ const waitingChats = (threads: ReadonlyArray<ShellThread>): ReadonlySet<string> 
   return waiting;
 };
 
-const toServerThreads = (threads: ReadonlyArray<ShellThread>): ReadonlyArray<ServerThread> => {
-  const waiting = waitingChats(threads);
+const toServerThreads = (
+  threads: ReadonlyArray<ShellThread>,
+  byId?: ReadonlyMap<string, ShellThread>,
+): ReadonlyArray<ServerThread> => {
+  const waiting = waitingChats(threads, byId);
   return threads.filter(isListed).map((thread) => {
     const status = waiting.has(thread.id)
       ? "needs-input"
@@ -271,6 +276,18 @@ const toError = (cause: { readonly message: string }) =>
 const noChat = (threadId: string) =>
   ClientError.make({ message: `No chat has the id ${threadId}` });
 
+interface ShellState {
+  readonly threads: Map<string, ShellThread>;
+  /** Absent until the first full projection on this connection. */
+  readonly hiddenParents?: ReadonlySet<string>;
+}
+
+interface Projection {
+  /** Undefined replaces the whole list. A single id with no threads removes it. */
+  readonly changedId: string | undefined;
+  readonly threads: ReadonlyArray<ServerThread>;
+}
+
 /** Connects to the T3 Code the launcher started this program beside. */
 export const ClientLive = Layer.effect(
   Client,
@@ -281,26 +298,55 @@ export const ClientLive = Layer.effect(
       run: Parameters<typeof connection.call<A, E>>[0],
     ) => Effect.mapError(connection.call(run), toError);
 
-    /** The chats now and after each change, for as long as the connection holds. */
+    /**
+     * Keep the mutable shell private to one connection. Only emit projected values,
+     * since several events can arrive together before the next stage runs.
+     */
     const connected = Stream.unwrap(
       Effect.map(connection.open, (client) => client["orchestration.subscribeShell"]({})),
     ).pipe(
       Stream.mapAccum(
-        (): ReadonlyMap<string, ShellThread> => new Map(),
-        (threads, { kind, snapshot, resolvedRepositoryIdentityRoots, location, ...change }) => {
+        (): ShellState => ({ threads: new Map() }),
+        (
+          state,
+          { kind, snapshot, resolvedRepositoryIdentityRoots, location, ...change },
+        ): [ShellState, ReadonlyArray<Projection>] => {
+          const { threads, hiddenParents } = state;
           if (kind === "snapshot" && snapshot && resolvedRepositoryIdentityRoots === undefined) {
-            const all = new Map(snapshot.threads.map((thread) => [thread.id, thread]));
-            return [all, [all]];
+            threads.clear();
+            for (const thread of snapshot.threads) threads.set(thread.id, thread);
+          } else {
+            const id = change.thread?.id ?? change.threadId;
+            if (!kind.startsWith("thread.") || id === undefined) return [state, []];
+            const before = threads.get(id);
+            const after = location === "active" ? change.thread : undefined;
+            if (after) threads.set(id, after);
+            else threads.delete(id);
+
+            // Waiting propagates up through hidden chats and stops at the first
+            // listed one. Only an independent listed chat can change in isolation.
+            if (
+              hiddenParents &&
+              !hiddenParents.has(id) &&
+              (!before || isListed(before)) &&
+              (!after || isListed(after))
+            ) {
+              const listed = after ? toServerThreads([after], threads) : [];
+              return [state, [{ changedId: id, threads: listed }]];
+            }
           }
-          const id = change.thread?.id ?? change.threadId;
-          if (!kind.startsWith("thread.") || id === undefined) return [threads, []];
-          const next = new Map(threads);
-          if (change.thread && location === "active") next.set(id, change.thread);
-          else next.delete(id);
-          return [next, [next]];
+
+          const all = [...threads.values()];
+          const parents = new Set<string>();
+          for (const thread of all) {
+            if (!isListed(thread)) parents.add(thread.lineage.parentThreadId ?? "");
+          }
+          return [
+            { threads, hiddenParents: parents },
+            [{ changedId: undefined, threads: toServerThreads(all, threads) }],
+          ];
         },
       ),
-      Stream.map((threads) => toServerThreads([...threads.values()])),
       Stream.concat(
         Stream.fail({ _tag: "Closed" as const, message: "T3 Code closed the connection" }),
       ),
@@ -435,20 +481,26 @@ export const ClientLive = Layer.effect(
       threadChanges: listed.pipe(
         // Outside what is retried, or every new connection would announce every chat.
         Stream.mapAccum(
-          (): ReadonlyMap<string, ServerThread> => new Map(),
-          (known, threads) => [
-            new Map(threads.map((thread) => [thread.id, thread])),
-            threads.flatMap((thread): ReadonlyArray<ThreadChange> => {
+          () => new Map<string, ServerThread>(),
+          (known, { changedId, threads }) => {
+            const next = changedId === undefined ? new Map<string, ServerThread>() : known;
+            if (changedId !== undefined && threads.length === 0) next.delete(changedId);
+            const changes: ThreadChange[] = [];
+            for (const thread of threads) {
               const previous = known.get(thread.id);
-              return previous && isSame(previous, thread) ? [] : [{ thread, previous }];
-            }),
-          ],
+              // Keep even timestamp-only changes for the next visible change.
+              next.set(thread.id, thread);
+              if (!previous || !isSame(previous, thread)) changes.push({ thread, previous });
+            }
+            return [next, changes];
+          },
         ),
       ),
       // On a connection of its own, whose first chats are never older than this call.
       waitForThread: (threadId) =>
         listed.pipe(
-          Stream.mapEffect((threads) => {
+          Stream.filter(({ changedId }) => changedId === undefined || changedId === threadId),
+          Stream.mapEffect(({ threads }) => {
             const thread = threads.find(({ id }) => id === threadId);
             return thread ? Effect.succeed(thread) : Effect.fail(noChat(threadId));
           }),
