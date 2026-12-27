@@ -249,8 +249,9 @@ export function makeToolService<R>(
       const directRefs = resolvedCodeMode === "shared" ? direct : listed;
       const runnerWorkspace =
         resolvedCodeMode === "shared" ? declaration?.sharedWorkspace : declaration?.nativeWorkspace;
-      const directCodeTools: string[] = [];
+      let directCodeTools: string[] = [];
       if (resolvedCodeMode === "native" && mixed) {
+        const names = new Set<string>();
         for (const tool of direct) {
           if (isMcpServer(tool)) {
             return yield* Effect.die(
@@ -260,8 +261,9 @@ export function makeToolService<R>(
             );
           }
           const name = nativeDirectToolName(tool, runnerWorkspace);
-          if (name && !directCodeTools.includes(name)) directCodeTools.push(name);
+          if (name) names.add(name);
         }
+        directCodeTools = [...names];
       }
       for (const tool of directRefs) {
         if (isMcpServer(tool) && declaration?.mcp.includes(tool.serverName)) continue;
