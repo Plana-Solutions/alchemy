@@ -85,11 +85,15 @@ export function index(storage: NativeDurableObjectState["storage"], append?: App
                 ? "SELECT seq,body FROM alchemy_transcript WHERE seq>0 AND seq<? ORDER BY seq DESC LIMIT ?"
                 : "SELECT seq,body FROM alchemy_transcript WHERE seq>? ORDER BY seq LIMIT ?",
               after ?? (desc ? Number.MAX_SAFE_INTEGER : 0),
-              take + 1,
+              take,
             )
             .toArray()
             .map(({ seq, body }): SessionEntry => ({ seq, item: JSON.parse(body) }));
-    const next = entries.length > take ? entries[take - 1]?.seq : undefined;
-    return { head, snapshot: { checkpoint, entries: entries.slice(0, take), next } };
+    // SplitLog assigns contiguous item sequences from 1 through checkpoint.ordinal.
+    // Avoid loading a potentially large tool result just to check for another page.
+    const last = entries.length === take ? entries.at(-1)?.seq : undefined;
+    const next =
+      last !== undefined && (desc ? last > 1 : last < checkpoint.ordinal) ? last : undefined;
+    return { head, snapshot: { checkpoint, entries, next } };
   });
 }
