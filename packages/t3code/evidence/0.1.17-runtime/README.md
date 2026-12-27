@@ -19,3 +19,11 @@ The [reproduction steps](../../CONTRIBUTING.md#source-built-runtime-checks) use 
 The Chromium and desktop tests set the local fixture path in the disposable user profile. The Docker test uses the compiled provider defaults. The probe executes the deterministic agent in `packages/integration-tests/test/T3Code/fixtures/agent.mjs`. Its command path is supplied by the test image. This run covers completed-turn persistence. It does not establish model inference, mid-turn recovery, native steering, Cloudflare deployment or bit-identical rebuilds.
 
 The first archive loaded the builder's libatomic. The build now sets the same RUNPATH as upstream. The first container could not read dependencies packaged under umask 077. The archive and Docker preparation now ensure read and traversal permission. The first chat launch failed because provider registration and project authorization read different defaults. The SDK now updates the shared defaults used to authorize unconfigured instances.
+
+## Nanocode process
+
+[Reproduce the Nanocode check](../../CONTRIBUTING.md#nanocode-process-check) with the Alchemy AI and Nanocode packages at `9d703bf589894222c2b65bdf12a1d89eed381c6c`. They pin nanocode-ts build `6c7052a`. The test adds a local ACP instance to the disposable profile and disables Echo. No Nanocode dependency is bundled in the runtime archive.
+
+Chromium sent two distinct messages through Foreman on the source-built server. T3 ran the Bun ACP fixture with Nanocode HarnessLive, WASM, SQLite and the deterministic Notes model. Each turn reopened the harness and replayed its request before sending the answer back. Both replays preserved the reply and transcript length with one model invocation per original request. The browser saw one matching assistant message per turn.
+
+The first test sent a bare marker. The model's word-boundary matcher on serialized prompts returned its fallback response. Including the marker inside a sentence made the test exercise the expected match. That first run also showed a worktree branch naming warning. The fixture does not produce structured branch names. Automatic naming remains unverified. These results cover a test process, with no live model inference or interrupted tool execution.

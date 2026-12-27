@@ -235,3 +235,20 @@ cd packages/integration-tests/test/T3Code
 pnpm exec playwright test Products.spec.ts -g 'a chat on 0.1.17 catches up'
 test -x "$T3CODE_DESKTOP_APP" && pnpm exec playwright test Desktop.spec.ts
 ```
+
+### Nanocode process check
+
+Use a separate installation of the pinned Alchemy AI and Nanocode packages. This keeps the two SDK dependency graphs independent. The Nanocode test runs a Bun ACP process from the test profile with the upstream Notes fixture, its deterministic model and a real Nanocode WASM engine. Keep `T3_RUNTIME_MANIFEST` set to the absolute path from the previous step. Run from this repository's root with Chromium installed.
+
+```sh
+export T3_NANOCODE_SDK=$(mktemp -d)
+git -C "$T3_NANOCODE_SDK" init
+git -C "$T3_NANOCODE_SDK" fetch --depth=1 https://github.com/alchemy-run/alchemy.git 9d703bf589894222c2b65bdf12a1d89eed381c6c
+git -C "$T3_NANOCODE_SDK" checkout --detach FETCH_HEAD
+git -C "$T3_NANOCODE_SDK" submodule update --init --depth=1 submodules/distilled
+pnpm -C "$T3_NANOCODE_SDK" install --frozen-lockfile
+cd packages/integration-tests/test/T3Code
+pnpm exec playwright test Nanocode.spec.ts
+```
+
+The test sends two messages through Foreman. Before returning each answer, the fixture closes the harness, reopens SQLite and repeats the request with its original ID. It checks that the transcript length and answer are unchanged and counts one model call across both attempts. The fixture accepts text only. It does not implement tool dispatch, live model authentication or recovery of an interrupted tool.
