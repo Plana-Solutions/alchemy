@@ -15,6 +15,7 @@ import type { AnyModel, ModelService } from "@alchemy.run/ai/Model";
 import { storedAs } from "@alchemy.run/ai/Process";
 import { Sandboxes } from "@alchemy.run/ai/Sandbox";
 import type { SessionLive, SessionEntry } from "@alchemy.run/ai/Session";
+import { itemEvent } from "@alchemy.run/ai/SessionFrames";
 import { ThreadStateStore, threadStateStoreOf } from "@alchemy.run/ai/ThreadState";
 import { isTool, isToolTag } from "@alchemy.run/ai/Tool";
 import { makeCallback, type Callback } from "alchemy/Callback";
@@ -304,6 +305,12 @@ function makeEngine(
       const emit = (event: SessionEvent) => {
         for (const listener of followers) listener(event);
       };
+      const publish = (entries: SessionEntry[]) => {
+        if (!followers.size) return;
+        for (const entry of entries) {
+          emit(followers.size > 1 ? itemEvent(entry) : { type: "item", ...entry });
+        }
+      };
       const status = () => {
         const { live: _, ...rest } = state;
         return { type: "status" as const, ...rest };
@@ -470,7 +477,7 @@ function makeEngine(
                 size === undefined ? undefined : id,
                 size,
               );
-              for (const item of entries) emit({ type: "item", ...item });
+              publish(entries);
             }).pipe(
               task,
               Effect.catchCause(() =>
@@ -745,7 +752,7 @@ function makeEngine(
         for (const call of calls) metric(call);
         timing?.finish(report.status, runtime.memoryBytes);
         Object.assign(entry, checkpoint);
-        for (const item of entries) emit({ type: "item", ...item });
+        publish(entries);
         const waiter = waiters.get(report.request_id);
         if (waiter) {
           waiters.delete(report.request_id);
