@@ -147,6 +147,7 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         yield* Effect.gen(function* () {
           const session = (yield* Notes).get("fault");
           expect(yield* session.status).toMatchObject({ status: "idle", stopReason: "error" });
+          expect((yield* session.history({ order: "desc", after: 1 })).items).toHaveLength(0);
           expect(opens).toBe(1);
           const { items } = yield* session.history();
           expect(items).toMatchObject([
@@ -163,7 +164,20 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
           expect((yield* session.prompt("first-marker", { requestId: "one" })).text).toBe(
             "first-marker",
           );
-          expect((yield* session.prompt("second-marker")).text).toBe("second-marker");
+          fail = true;
+          const second = session.prompt("second-marker", { requestId: "two" });
+          expect((yield* Effect.flip(second)).message).toContain("checkpoint unavailable");
+          const paused = opens;
+          expect(yield* session.history({ order: "desc", after: 3, take: 1 })).toEqual({
+            items: [items[1]],
+            next: 2,
+          });
+          expect(opens).toBe(paused);
+          const crossing = yield* session.history({ order: "desc", after: 4, take: 2 });
+          expect(crossing.items.map(({ seq }) => seq)).toEqual([3, 2]);
+          expect(crossing.next).toBe(2);
+          expect(opens).toBe(paused + 1);
+          expect((yield* second).text).toBe("second-marker");
           expect(dispatches).toBe(2);
           expect((yield* session.history()).items).toHaveLength(4);
         }).pipe(Effect.provide(live));

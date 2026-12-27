@@ -992,6 +992,15 @@ function makeEngine(
           ? yield* attempt(() => tables(entry.id).history.page(after, limit, desc))
           : [];
         if (!entry.active || (!desc && saved.length === limit)) return saved;
+        // The active transcript starts at size + 1 and descending cursors are exclusive.
+        if (
+          desc &&
+          after !== undefined &&
+          Number.isSafeInteger(entry.size) &&
+          entry.size >= 0 &&
+          after <= entry.size + 1
+        )
+          return saved.slice(0, limit);
         const page = (reader: AgentRuntime.AgentRuntime) =>
           transcript(reader, name, entry.active, entry.size);
         const tail = runtime
