@@ -1,0 +1,66 @@
+import { Edit } from "@alchemy.run/ai/CodingTools";
+import { Sandbox, Sandboxes } from "@alchemy.run/ai/Sandbox";
+import { Edit as SandboxEdit } from "@alchemy.run/ai/SandboxCodingTools";
+import { ThreadStateStore } from "@alchemy.run/ai/ThreadState";
+import { callTool, ToolCall } from "@alchemy.run/ai/Tool";
+import { describe, expect, test } from "@alchemy.run/test";
+import { RuntimeContext } from "alchemy/RuntimeContext";
+import * as Effect from "effect/Effect";
+
+describe("Sandbox edit", { tags: ["unit"] }, () => {
+  test.effect("counts nonoverlapping matches and writes only a unique nonempty match", () =>
+    Effect.gen(function* () {
+      const edit = yield* Edit;
+      if (edit.kind !== "tool") return yield* Effect.die("Expected the sandbox tool");
+      const writes: Array<[string, string | Uint8Array]> = [];
+      const call = (text: string, oldText: string) =>
+        callTool(edit.spec, edit.handler, { path: "data", oldText, newText: "$&🙂" }).pipe(
+          Effect.provideService(Sandbox, {
+            exec: () => Effect.die("unused"),
+            readFile: () => Effect.die("unused"),
+            readTextFile: () => Effect.succeed(text),
+            writeFile: (path, content) =>
+              Effect.sync(() => {
+                writes.push([path, content]);
+              }),
+          }),
+        );
+
+      for (const [text, oldText, count] of [
+        ["abc", "x", 0],
+        ["aaaaa", "aa", 2],
+        ["🙂".repeat(10_000), "🙂", 10_000],
+        ["", "", -1],
+        ["a", "", 0],
+        ["🙂", "", 1],
+      ] as const) {
+        const result = yield* call(text, oldText);
+        expect(result.isError).toEqual(true);
+        expect(result.text).toEqual(
+          count === 0
+            ? "oldText was not found in data"
+            : `oldText matches ${count} places in data: add surrounding lines so it matches one`,
+        );
+      }
+      expect(writes).toEqual([]);
+
+      const result = yield* call("baaa", "aa");
+      expect(result.structured).toEqual({ bytes: 8 });
+      expect(writes).toEqual([["data", "b$&🙂a"]]);
+    }).pipe(
+      Effect.provide(SandboxEdit),
+      Effect.provideService(Sandboxes, {
+        open: () => Effect.die("unused"),
+        suspend: () => Effect.void,
+        remove: () => Effect.void,
+      }),
+      Effect.provideService(ToolCall, { conversationId: "test", callId: "edit" }),
+      Effect.provideService(ThreadStateStore, {
+        get: () => Effect.succeed(undefined),
+        put: () => Effect.void,
+        swap: () => Effect.succeed(false),
+      }),
+      Effect.provide(RuntimeContext.phantom),
+    ),
+  );
+});

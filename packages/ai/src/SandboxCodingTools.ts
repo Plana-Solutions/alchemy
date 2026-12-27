@@ -139,7 +139,16 @@ export const Edit = AI.Edit.make(
     Effect.fn(function* ({ path, oldText, newText }) {
       const sandbox = yield* Sandbox;
       const before = yield* sandbox.readTextFile(path);
-      const found = before.split(oldText).length - 1;
+      const index = before.indexOf(oldText);
+      let found = 0;
+      if (oldText.length === 0) {
+        // Preserve the diagnostic from split(""), which splits into UTF-16 code units.
+        found = before.length - 1;
+      } else {
+        for (let at = index; at !== -1; at = before.indexOf(oldText, at + oldText.length)) {
+          found++;
+        }
+      }
       if (oldText.length === 0 || found !== 1) {
         return yield* Effect.fail(
           found === 0
@@ -147,7 +156,6 @@ export const Edit = AI.Edit.make(
             : `oldText matches ${found} places in ${path}: add surrounding lines so it matches one`,
         );
       }
-      const index = before.indexOf(oldText);
       const after = `${before.slice(0, index)}${newText}${before.slice(index + oldText.length)}`;
       yield* sandbox.writeFile(path, after);
       return { bytes: new TextEncoder().encode(after).length };
