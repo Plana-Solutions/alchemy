@@ -116,6 +116,59 @@ describe("a model request as its backend takes it", { tags: ["unit", "provider:n
     }),
   );
 
+  test("Bedrock folds the beta by model and drops metadata only for Messages", async () => {
+    const beta = "mid-conversation-system-2026-04-07";
+    const model = "claude-opus-5-5";
+    const user = { role: "user", content: "hi" };
+    const rule = { type: "text", text: "later rule" };
+    const conversation = [user, { role: "system", content: [rule] }];
+    const metadata = { user_id: "{}" };
+    const request = {
+      ...messages(model, beta),
+      body: JSON.stringify({ model, metadata, messages: conversation }, null, 2),
+    };
+    const current = await outbound("claude", { type: "bedrock", region: "us-east-1" }, "key", {
+      ...request,
+      body: new Response(request.body).body,
+    });
+    expect(current?.headers.get("anthropic-beta")).toBe(beta);
+    expect(current?.headers.has("content-length")).toBe(false);
+    expect(await new Response(current?.body).text()).toBe(
+      JSON.stringify({ model, messages: conversation }),
+    );
+
+    // The embedded dispatcher's explicit model wins over the model in the body.
+    const legacy = { ...request, model: "claude-sonnet-4-6" };
+    const sent = await routed("claude", "bedrock", legacy);
+    expect(sent?.headers).toEqual({});
+    expect(await new Response(sent?.body).text()).toBe(
+      JSON.stringify({ model, messages: [user], system: [rule] }),
+    );
+    const count = await routed("claude", "bedrock", {
+      ...legacy,
+      url: new URL("https://api.anthropic.com/v1/messages/count_tokens"),
+    });
+    expect(count?.headers).toEqual({});
+    expect(await new Response(count?.body).text()).toBe(
+      JSON.stringify({ model, metadata, messages: [user], system: [rule] }),
+    );
+  });
+
+  test("Bedrock rejects invalid beta bodies even for a known modern model", async () => {
+    const model = "claude-opus-5-5";
+    const request = {
+      ...messages(model, "mid-conversation-system-2026-04-07"),
+      model,
+    };
+    await expect(
+      routed("claude", "bedrock", { ...request, body: '{"messages":[' }),
+    ).rejects.toBeInstanceOf(SyntaxError);
+    for (const body of ["null", "1e309"])
+      await expect(routed("claude", "bedrock", { ...request, body })).rejects.toBeInstanceOf(
+        TypeError,
+      );
+  });
+
   test.effect("a binding takes the same request with its operation and without a credential", () =>
     Effect.gen(function* () {
       const beta = "tools-2024, mid-conversation-system-2026-04-07";

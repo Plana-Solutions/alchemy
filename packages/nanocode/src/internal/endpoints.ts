@@ -107,20 +107,21 @@ export function authorize(
 const legacyClaude = (model: string) =>
   /^(?:claude-)?(?:(?:haiku|sonnet|opus)-)?[34](?:[.-]|$)/i.test(model.trim().split("/").at(-1)!);
 
-/** Older Claude models reject system messages in the conversation: fold them into `system`. */
-async function withoutConversationSystem(headers: Headers, body: BodyInit, model?: string) {
-  const beta = headers.get("anthropic-beta");
-  if (!beta?.includes("mid-conversation-system")) return body;
-  const blocks = (value: string | unknown[]) =>
-    typeof value === "string" ? [{ type: "text", text: value }] : value;
+/** Decode a Claude request and fold conversation system messages for older models. */
+async function claudePayload(headers: Headers, body: BodyInit, beta?: string, model?: string) {
   const payload: {
     model?: string;
+    metadata?: unknown;
     system?: string | unknown[];
     messages: { role: string; content: string | unknown[] }[];
   } = await new Response(body).json();
-  const encoded = () => new TextEncoder().encode(JSON.stringify(payload));
-  headers.delete("content-length");
-  if (!legacyClaude(model ?? payload.model ?? "")) return encoded();
+  if (!beta) return payload;
+  if (!legacyClaude(model ?? payload.model ?? "")) {
+    // Match the beta JSON round trip even for an overflowing top-level number.
+    return typeof payload === "number" && !Number.isFinite(payload) ? null : payload;
+  }
+  const blocks = (value: string | unknown[]) =>
+    typeof value === "string" ? [{ type: "text", text: value }] : value;
   const system = payload.messages.filter((m) => m.role === "system");
   if (system.length) {
     payload.system = [...blocks(payload.system ?? []), ...system.flatMap((m) => blocks(m.content))];
@@ -131,7 +132,7 @@ async function withoutConversationSystem(headers: Headers, body: BodyInit, model
     .filter((value) => !value.trim().startsWith("mid-conversation-system-"));
   if (betas.length) headers.set("anthropic-beta", betas.join(","));
   else headers.delete("anthropic-beta");
-  return encoded();
+  return payload;
 }
 
 interface ModelRequest {
@@ -151,16 +152,32 @@ async function normalized(
   headers: Headers,
   request: ModelRequest,
 ) {
-  let body = request.body ?? undefined;
-  if (body !== undefined && wire === "claude")
-    body = await withoutConversationSystem(headers, body, request.model);
-  if (body !== undefined && backend === "bedrock" && request.url.pathname === "/v1/messages") {
-    // Bedrock checks metadata against its own pattern and refuses the SDK's session metadata.
-    const { metadata: _, ...payload }: Record<string, unknown> = await new Response(body).json();
-    body = new TextEncoder().encode(JSON.stringify(payload));
-    headers.delete("content-length");
-  }
-  return body;
+  const body = request.body ?? undefined;
+  if (body === undefined) return;
+  const beta = wire === "claude" ? headers.get("anthropic-beta") : null;
+  const conversationBeta = beta?.includes("mid-conversation-system") ? beta : undefined;
+  const stripMetadata = backend === "bedrock" && request.url.pathname === "/v1/messages";
+  if (!conversationBeta && !stripMetadata) return body;
+
+  // Both edits can apply to the same image-heavy request. Decode and encode it only once.
+  const parsed = claudePayload(headers, body, conversationBeta, request.model);
+  let payload;
+  if (stripMetadata) {
+    // Bedrock refuses the SDK's session metadata. Destructuring also rejects a null body.
+    const { metadata, ...rest } = (await parsed)!;
+    // The beta used to serialize even discarded fields. Preserve depth errors for
+    // nested metadata without serializing the messages or the SDK's flat user_id twice.
+    if (
+      conversationBeta &&
+      metadata &&
+      typeof metadata === "object" &&
+      Object.values(metadata).some((value) => value && typeof value === "object")
+    )
+      JSON.stringify({ metadata });
+    payload = rest;
+  } else payload = await parsed;
+  headers.delete("content-length");
+  return new TextEncoder().encode(JSON.stringify(payload));
 }
 
 /**
