@@ -5,7 +5,7 @@ import { agentEvent } from "./history.ts";
 import { SplitLog, type Checkpoint } from "./splitLog.ts";
 
 export interface Snapshot {
-  checkpoint: Checkpoint;
+  checkpoint?: Checkpoint;
   entries: SessionEntry[];
   next?: number;
 }
