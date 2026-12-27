@@ -3,6 +3,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -12,9 +13,13 @@ const make = Effect.gen(function* () {
   const t3 = yield* UI.Client;
   const api = yield* HttpApiClient.make(Api, { baseUrl: UI.apiUrl });
   const preferences = yield* SubscriptionRef.make(defaults);
-  // The board works on the defaults until the program answers.
+  // Only the initial value is the defaults object. A save can finish before this read.
   yield* api.preferences().pipe(
-    Effect.flatMap((saved) => SubscriptionRef.set(preferences, saved)),
+    Effect.flatMap((saved) =>
+      SubscriptionRef.updateSome(preferences, (current) =>
+        current === defaults ? Option.some(saved) : Option.none(),
+      ),
+    ),
     Effect.ignore,
     Effect.forkScoped,
   );
