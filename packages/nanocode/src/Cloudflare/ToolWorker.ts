@@ -392,7 +392,7 @@ export function makeToolService<R>(
         ...Array.from(handlers, ([name, tool]) => describe(name, tool.spec)),
         ...(sharedRunner ? [sharedRunner.spec] : []),
       ];
-      const convertPdf = pdfPagesClient(
+      const pdfClient = pdfPagesClient(
         () => (env as { NANOCODE_PDF?: { fetch: typeof fetch } }).NANOCODE_PDF,
       );
       const limits = declaration?.effectModels
@@ -455,9 +455,9 @@ export function makeToolService<R>(
           if (!model) return Response.empty({ status: 403 });
           if (declaration.effectModels) {
             const service = Context.getUnsafe(context, model);
-            const convert = pdfPagesForPrompt(convertPdf);
+            const convertPdf = pdfPagesForPrompt(pdfClient);
             return Response.fromWeb(
-              yield* effectModel(raw, service, as, wireModel(model, true), convert),
+              yield* effectModel(raw, service, as, wireModel(model, true), convertPdf),
             );
           }
           const egress = env.MODEL_EGRESS as App.PrivateBinding;
