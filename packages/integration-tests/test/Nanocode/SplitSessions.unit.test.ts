@@ -565,3 +565,38 @@ describe("AgentSessions", { tags: ["unit", "provider:nanocode"] }, () => {
     },
   );
 });
+
+describe("Split history pagination", { tags: ["unit", "provider:nanocode"] }, () => {
+  test.effect("stops after the first extra item and reads through non-item pages", () => {
+    const pages = new Map([
+      [0, running],
+      [140, [logged(160, "model.call.started")]],
+      [160, [logged(180, "assistant.message", { text: "answer" })]],
+      [180, [logged(200, "run.completed", { status: "completed" })]],
+    ]);
+    const reads: number[] = [];
+    return Effect.gen(function* () {
+      const session = (yield* Notes).get("one");
+      const first = yield* session.history({ take: 1 });
+      expect(first.items.map((entry) => entry.seq)).toEqual([1]);
+      expect(first.next).toBe(1);
+      expect(reads.splice(0)).toEqual([0, 140, 160]);
+      const last = yield* session.history({ after: first.next, take: 1 });
+      expect(last.items.map((entry) => entry.seq)).toEqual([2]);
+      expect(last.next).toBeUndefined();
+      expect(reads.splice(0)).toEqual([0, 140, 160, 180]);
+      expect((yield* session.status).status).toBe("idle");
+      expect(reads).toEqual([0, 140, 160, 180]);
+    }).pipe(
+      Effect.provide(
+        client(async (request) => {
+          const after = Number(new URL(request.url).searchParams.get("after"));
+          reads.push(after);
+          const events = pages.get(after)!;
+          const cursor = events.at(-1)!.seq;
+          return Response.json({ events, next_cursor: cursor, has_more: pages.has(cursor) });
+        }),
+      ),
+    );
+  });
+});
