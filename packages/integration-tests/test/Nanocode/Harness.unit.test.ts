@@ -332,6 +332,66 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
     { timeout: 20000 },
   );
   test.effect(
+    "replays the current queue and refreshes it after a partially failed withdrawal",
+    () =>
+      Effect.gen(function* () {
+        const storage = yield* Storage;
+        const host = Effect.isEffect(storage.sql) ? yield* storage.sql : storage.sql;
+        const entered = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const wait = Effect.andThen(Deferred.succeed(entered, undefined), Deferred.await(release));
+        let fail = false;
+        const live = Layer.mergeAll(HarnessLive, RuntimeContext.phantom, cannedLive(wait)).pipe(
+          Layer.provideMerge(
+            Layer.succeed(Storage, {
+              ...storage,
+              sql: {
+                ...host,
+                transaction: (kind, op, ...args) => {
+                  if (fail && op === "inbox") {
+                    fail = false;
+                    throw new Error("inbox unavailable");
+                  }
+                  return host.transaction(kind, op, ...args);
+                },
+              },
+            }),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const session = (yield* Harness({ models: [Canned] })).session("queue");
+          yield* session.send("first-marker", { requestId: "active" });
+          yield* Deferred.await(entered);
+          yield* session.send("keep", { requestId: "one" });
+          yield* session.send("remove", { requestId: "two" });
+          yield* session.send("duplicate", { requestId: "one" });
+          const first = yield* session.events().pipe(Stream.runHead);
+          expect(first).toMatchObject({
+            value: {
+              type: "status",
+              queued: [
+                { id: "one", text: "keep" },
+                { id: "two", text: "remove" },
+              ],
+            },
+          });
+          // The SDK has already cancelled the turn when clearing the inbox fails.
+          fail = true;
+          expect((yield* Effect.flip(session.withdraw("two"))).message).toContain(
+            "inbox unavailable",
+          );
+          expect((yield* session.status).queued.map((q) => q.id)).toEqual(["one"]);
+          yield* session.withdraw("one");
+          expect(yield* session.events().pipe(Stream.runHead)).toMatchObject({
+            value: { type: "status", queued: [] },
+          });
+          yield* Deferred.succeed(release, undefined);
+          yield* session.prompt("first-marker", { requestId: "active" });
+        }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)), Effect.provide(live));
+      }).pipe(Effect.provide(SqliteStorage(":memory:"))),
+    { timeout: 10000 },
+  );
+  test.effect(
     "withdraw a queued turn and interrupt the active one",
     () =>
       Effect.gen(function* () {

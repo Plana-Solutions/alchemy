@@ -293,6 +293,7 @@ function makeEngine(
       };
       const timing = metered && timings(metric);
       let state = idle;
+      let queueDirty = false;
       let driving = false;
       let wake = Deferred.makeUnsafe<void>();
       let interrupted = Deferred.makeUnsafe<void>();
@@ -310,6 +311,7 @@ function makeEngine(
       };
       const update = (next: SessionState) => {
         state = next;
+        queueDirty = false;
         emit(status());
       };
       const live = (live: SessionLive) => {
@@ -679,6 +681,17 @@ function makeEngine(
             text: String((t.metadata as { text: string }).text),
             delivery: "queue" as const,
           }));
+      // Only the status snapshot can wait. The drain always reads the SDK queue
+      // itself, and a full state transition (including pause) supersedes it.
+      const refreshQueue = Effect.fnUntraced(function* (runtime: AgentRuntime.AgentRuntime) {
+        const turns = yield* attempt(() => runtime.pending(name));
+        update({ ...state, queued: queued(turns) });
+      });
+      const queueChanged = (runtime: AgentRuntime.AgentRuntime) =>
+        driving && current?.active && !followers.size ? Effect.void : refreshQueue(runtime);
+      const flushQueue = Effect.gen(function* () {
+        if (queueDirty) yield* refreshQueue((yield* open()).runtime);
+      });
       const reply = (
         report: Contracts.TurnReport,
         entries: readonly SessionEntry[],
@@ -952,6 +965,8 @@ function makeEngine(
                   );
             if (alarm && !driving)
               yield* alarm.schedule(name, { every: "10 seconds", payload: name });
+            // A write can take effect even if the SDK subsequently rejects.
+            if (driving) queueDirty = true;
             if (!existing) {
               yield* attempt(() => inbox.add(id, prompt, sent.model?.modelName, images, files));
               yield* submit(session, id, prompt, sent.model?.modelName, images, files);
@@ -961,8 +976,7 @@ function makeEngine(
               entry.error = undefined;
               yield* save(entry);
             }
-            if (driving)
-              update({ ...state, queued: queued(yield* attempt(() => runtime.pending(name))) });
+            if (driving) yield* queueChanged(runtime);
             start();
             if (delivery !== "prompt") return accepted;
             const waiter = waiters.get(id) ?? Deferred.makeUnsafe<Reply, HarnessError>();
@@ -1171,6 +1185,7 @@ function makeEngine(
               const entry = yield* identity;
               if (entry && id !== entry.active) {
                 const { runtime, inbox } = yield* open();
+                if (driving) queueDirty = true;
                 const result = yield* attempt(() => runtime.cancel(name, id, {}));
                 if (result.dequeued || result.turn?.report.status === "cancelled") {
                   yield* attempt(() => inbox.clear(id));
@@ -1182,13 +1197,14 @@ function makeEngine(
                     );
                   waiters.delete(id);
                 }
-                update({ ...state, queued: queued(yield* attempt(() => runtime.pending(name))) });
+                yield* queueChanged(runtime);
               }
             }),
           ),
         state: task(
           Effect.gen(function* () {
             yield* resume;
+            yield* flushQueue;
             if (!driving && alarm) yield* alarm.cancel(name);
             return state;
           }),
@@ -1207,6 +1223,7 @@ function makeEngine(
                 Effect.gen(function* () {
                   const before = revision;
                   const entries = yield* read(after);
+                  yield* flushQueue;
                   let seen = entries.at(-1)?.seq ?? after;
                   const follow = (event: SessionEvent) => {
                     if (event.type === "item") {
