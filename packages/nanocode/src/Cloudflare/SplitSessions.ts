@@ -354,8 +354,6 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           const all = entries.filter(
             ({ seq }) => after === undefined || (desc ? seq < after : seq > after),
           );
-          // A subscriber resumes this log with full status and live events.
-          log.itemsOnly = false;
           return {
             log,
             entries: all.slice(0, take),
@@ -573,6 +571,8 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
                 entries.push(...page.entries);
               }
               const log = page.log;
+              // A subscriber resumes this log with full status and live events.
+              log.itemsOnly = false;
               const initial: SessionEvent[] = [log.status()];
               for (const entry of entries)
                 if (entry.seq > after) initial.push({ type: "item", ...entry });
