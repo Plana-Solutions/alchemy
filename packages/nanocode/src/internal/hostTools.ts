@@ -132,17 +132,23 @@ export interface ProgrammedTool {
 export const namespaceOf = (
   programmed: ReadonlyArray<ProgrammedTool>,
 ): Omit<DeclaredNamespace, "name"> => {
-  const namespaces = new Map<string, DeclaredTool[]>();
+  const tools: DeclaredTool[] = [];
+  const namespaces: DeclaredNamespace[] = [];
+  const byName = new Map<string, DeclaredTool[]>();
   for (const { declared, namespace } of programmed) {
-    if (namespace === undefined) continue;
-    namespaces.set(namespace, [...(namespaces.get(namespace) ?? []), declared]);
+    if (namespace === undefined) {
+      tools.push(declared);
+      continue;
+    }
+    let group = byName.get(namespace);
+    if (group === undefined) {
+      group = [];
+      byName.set(namespace, group);
+      namespaces.push({ name: namespace, tools: group });
+    }
+    group.push(declared);
   }
-  return {
-    tools: programmed.flatMap(({ declared, namespace }) =>
-      namespace === undefined ? [declared] : [],
-    ),
-    namespaces: [...namespaces].map(([name, tools]) => ({ name, tools })),
-  };
+  return { tools, namespaces };
 };
 
 export const sharedCodeModeSpec = (convention: Convention): Contracts.HostTool => ({
