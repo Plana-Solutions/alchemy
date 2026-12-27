@@ -50,39 +50,31 @@ export function BoardNavigation() {
   );
 }
 
-// Snapshots can recreate every thread and project. Compare what the card shows
-// and the two IDs that route both actions, even when the titles stay the same.
-const Card = memo(
-  CardView,
-  (prev, next) =>
-    prev.thread.environmentId === next.thread.environmentId &&
-    prev.thread.threadId === next.thread.threadId &&
-    prev.thread.title === next.thread.title &&
-    prev.thread.status === next.thread.status &&
-    prev.project?.title === next.project?.title &&
-    prev.report === next.report,
-);
-
-function CardView({
-  thread,
-  project,
+const Card = memo(function Card({
+  environmentId,
+  threadId,
+  title,
+  projectTitle,
+  canAsk,
   report,
-}: {
-  thread: UI.Thread;
-  project: UI.Project | undefined;
+}: UI.ThreadRef & {
+  title: string;
+  projectTitle: string | undefined;
+  canAsk: boolean;
   report: string | undefined;
 }) {
+  const thread = { environmentId, threadId };
   const open = UI.useAction(() => Effect.flatMap(UI.Client, (t3) => t3.openThread(thread)));
   const ask = UI.useAction(() => askForUpdate(thread));
   return (
     <li className="foreman-card">
       <button type="button" className="foreman-card-title" onClick={() => open.run()}>
-        {thread.title}
+        {title}
       </button>
-      <span className="foreman-muted">{project?.title}</span>
+      <span className="foreman-muted">{projectTitle}</span>
       {report && <p className="foreman-card-report">{report}</p>}
       {/* A message would answer an agent that waits for a decision. */}
-      {!needsYou(thread) && (
+      {canAsk && (
         <UI.Button size="sm" variant="outline" disabled={ask.pending} onClick={() => ask.run()}>
           Ask for an update
         </UI.Button>
@@ -94,7 +86,7 @@ function CardView({
       )}
     </li>
   );
-}
+});
 
 /** Every chat by what it needs, or one project's when the address names it. */
 export const Board = Effect.gen(function* () {
@@ -121,8 +113,11 @@ export const Board = Effect.gen(function* () {
                   {shown.filter(inColumn(statuses)).map((thread) => (
                     <Card
                       key={thread.key}
-                      thread={thread}
-                      project={projects.find((p) => p.key === thread.projectKey)}
+                      environmentId={thread.environmentId}
+                      threadId={thread.threadId}
+                      title={thread.title}
+                      projectTitle={projects.find((p) => p.key === thread.projectKey)?.title}
+                      canAsk={!needsYou(thread)}
                       report={reports?.[thread.threadId]?.text}
                     />
                   ))}
