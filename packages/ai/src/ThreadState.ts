@@ -46,8 +46,8 @@ export interface ThreadStateValues {
   readonly put: (key: string, value: string) => Effect.Effect<void, unknown, RuntimeContext>;
 }
 
-/** One lock per session's stored states, for as long as the instance that owns the storage lives. */
-const locks = new WeakMap<object, Map<string, Semaphore.Semaphore>>();
+/** A session shares a lock while any writer is running or waiting for it. */
+const locks = new WeakMap<object, Map<string, { lock: Semaphore.Semaphore; users: number }>>();
 
 /**
  * Where the session `id` keeps every state it has, in a harness's values:
@@ -69,13 +69,22 @@ export const threadStateStoreOf = (
 ): ThreadStateStore["Service"] => {
   const key = threadStateKey(id);
   /** One writer at a time to the session's states, so a swap compares and stores as one step. */
-  const alone = <A, E, R>(effect: Effect.Effect<A, E, R>) => {
-    let held = locks.get(values);
-    if (held === undefined) locks.set(values, (held = new Map()));
-    let lock = held.get(key);
-    if (lock === undefined) held.set(key, (lock = Semaphore.makeUnsafe(1)));
-    return lock.withPermits(1)(effect);
-  };
+  const alone = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        let held = locks.get(values);
+        if (held === undefined) locks.set(values, (held = new Map()));
+        const entry = held.get(key) ?? { lock: Semaphore.makeUnsafe(1), users: 0 };
+        entry.users++;
+        held.set(key, entry);
+        return entry;
+      }),
+      ({ lock }) => lock.withPermits(1)(effect),
+      (entry) =>
+        Effect.sync(() => {
+          if (--entry.users === 0) locks.get(values)?.delete(key);
+        }),
+    );
   /** Every state of the session, by name, as the JSON each encodes to. */
   const all = Effect.map(
     Effect.orDie(values.get(key)),

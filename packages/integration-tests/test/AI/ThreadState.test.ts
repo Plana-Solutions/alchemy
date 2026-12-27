@@ -1,8 +1,11 @@
 import * as AI from "@alchemy.run/ai";
+import { threadStateStoreOf } from "@alchemy.run/ai/ThreadState";
 import { describe, expect, it } from "@alchemy.run/test";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { LanguageModel } from "effect/ai";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { recording } from "./fixtures/recording.ts";
@@ -91,6 +94,39 @@ const run = <A, E>(
   });
 
 describe("a session's state", { tags: ["unit"] }, () => {
+  it.effect("a reused swap waits for the current writer even when a queued writer cancels", () =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      const data = new Map<string, string>();
+      const values = {
+        get: (key: string) => Effect.sync(() => data.get(key)),
+        put: (key: string, value: string) =>
+          Effect.gen(function* () {
+            yield* Deferred.await(release);
+            data.set(key, value);
+          }),
+      };
+      const store = threadStateStoreOf(values, "a");
+      const swap = store.swap("phase", "pending", "done");
+      expect(yield* swap).toBe(false);
+
+      const fork = Effect.forkChild({ startImmediately: true });
+      const writer = yield* fork(threadStateStoreOf(values, "a").put("phase", "pending"));
+      const cancelled = yield* fork(store.put("phase", "cancelled"));
+      const first = yield* fork(swap);
+      yield* Fiber.interrupt(cancelled);
+      const second = yield* fork(swap);
+      expect(first.pollUnsafe()).toBeUndefined();
+      expect(second.pollUnsafe()).toBeUndefined();
+
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(writer);
+      expect(yield* Fiber.join(first)).toBe(true);
+      expect(yield* Fiber.join(second)).toBe(false);
+      expect(yield* store.get("phase")).toBe("done");
+    }).pipe(Effect.provide(RuntimeContext.phantom)),
+  );
+
   it.effect("a tool reads and writes the state of the session whose model called it", () =>
     run((harness) =>
       Effect.gen(function* () {
