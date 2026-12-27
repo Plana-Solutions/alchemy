@@ -1,4 +1,5 @@
 import { strict as assert } from "node:assert";
+import { createHook } from "node:async_hooks";
 import { registerHooks } from "node:module";
 import { SqliteStorage } from "@alchemy.run/nanocode/Node";
 import { Storage } from "@alchemy.run/nanocode/Runtime";
@@ -27,12 +28,24 @@ const hook = registerHooks({
     return next(specifier, context);
   },
 });
+// Even resolving a promise can synchronously open another store.
+let armed = true;
+let early: ReturnType<typeof open> | undefined;
+const onPromise = createHook({
+  promiseResolve() {
+    if (!armed) return;
+    armed = false;
+    early = open();
+  },
+});
 try {
+  onPromise.enable();
   const first = await open();
-  const second = await nested[0]!;
-  assert.ok(Result.isFailure(first) && Result.isFailure(second));
-  assert.equal(first.failure.cause, failure);
-  assert.equal(second.failure.cause, failure);
+  assert.ok(early);
+  for (const result of [first, await early, await nested[0]!]) {
+    assert.ok(Result.isFailure(result));
+    assert.equal(result.failure.cause, failure);
+  }
 
   const retry = await open();
   const joined = await nested[1]!;
@@ -40,5 +53,6 @@ try {
   assert.equal(retry.success, joined.success);
   assert.equal(attempts, 2);
 } finally {
+  onPromise.disable();
   hook.deregister();
 }

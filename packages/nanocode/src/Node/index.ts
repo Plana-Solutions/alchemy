@@ -19,10 +19,14 @@ const loadModule = async () => {
   // opening request's AsyncLocalStorage context after the store closes.
   const cached = compiled?.deref();
   if (cached) return cached;
+
+  // Promise creation can itself run a synchronous Node hook that opens a store.
+  // Check for a competing load after allocation and publish before resolving the file.
+  const pending = Promise.withResolvers<WebAssembly.Module>();
   if (compiling) return compiling;
+  compiling = pending.promise;
   try {
-    // Publish the promise before a synchronous resolver or file hook can open another store.
-    compiling = Promise.resolve().then(compile);
+    pending.resolve(compile());
     const module = await compiling;
     compiled = new WeakRef(module);
     return module;
