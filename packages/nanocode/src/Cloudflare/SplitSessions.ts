@@ -282,7 +282,11 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           return chosen;
         });
 
-      const follow = (key: string, log: SplitLog) =>
+      const follow = (
+        key: string,
+        log: SplitLog,
+        catchUp: (event: Contracts.LoggedEvent) => ReturnType<typeof replay>,
+      ) =>
         stream(
           Remote.streamEvents({
             session: nameOf(key),
@@ -306,23 +310,20 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
             // A contiguous first frame doesn't rule out later gaps. Replay
             // before advancing past one, then accept the frame only if unseen.
             if (!transient && event.seq > log.cursor + 1 && !Contracts.isChildSeq(event.seq))
-              return Stream.concat(
-                replay(key, log),
-                Stream.suspend(() => Stream.fromArray(log.accept(event))),
-              );
+              return catchUp(event);
             return Stream.fromArray(log.accept(event, transient));
           }),
           Stream.concat(Stream.fail(new HarnessError({ message: "Nanocode event stream ended" }))),
         );
 
-      const replay = (key: string, log: SplitLog) =>
+      const replay = (key: string, log: SplitLog, through = 0) =>
         Stream.paginate(log.cursor, (after) =>
           Effect.gen(function* () {
             const page = yield* remote(Remote.listEvents({ session: nameOf(key), after })).pipe(
               Effect.mapError(remoteFailure),
             );
             const updates = page.events.flatMap((event) => log.accept(event));
-            if (!page.has_more || Contracts.isChildSeq(page.next_cursor))
+            if (log.cursor >= through && (!page.has_more || Contracts.isChildSeq(page.next_cursor)))
               return [updates, Option.none<number>()] as const;
             if (log.cursor <= after)
               return yield* new HarnessError({ message: "Nanocode log cursor did not advance" });
@@ -590,12 +591,26 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
               for (const entry of entries)
                 if (entry.seq > after) initial.push({ type: "item", ...entry });
               initial.push(log.draft());
+              // A final page can lag behind a persisted frame. Keep the frame
+              // across retries until no unseen parent can precede it.
+              let gap: Contracts.LoggedEvent | undefined;
+              const catchUp = (event = gap) => {
+                if (!event) return replay(key, log);
+                gap = event;
+                return Stream.concat(
+                  replay(key, log, event.seq - 1),
+                  Stream.suspend(() => {
+                    gap = undefined;
+                    return Stream.fromArray(log.accept(event));
+                  }),
+                );
+              };
               // After eviction the live hub may have lost its recent events.
               // Catch up from the persisted log before reopening the stream.
               let first = true;
               const updates = Stream.suspend(() => {
-                const live = Stream.suspend(() => follow(key, log));
-                if (!first) return Stream.concat(replay(key, log), live);
+                const live = Stream.suspend(() => follow(key, log, catchUp));
+                if (!first) return Stream.concat(catchUp(), live);
                 first = false;
                 return live;
               });

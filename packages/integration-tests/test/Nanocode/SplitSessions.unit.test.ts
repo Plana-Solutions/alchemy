@@ -262,6 +262,78 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       ),
     );
   });
+  test.effect("keeps a sparse frame pending across short and stalled catch-up pages", () => {
+    const first = logged(160, "assistant.message", { text: "first" });
+    const missed = logged(179, "assistant.message", { text: "missed" });
+    const published = logged(180, "assistant.message", { text: "published" });
+    const pages = [running, [first], [], [], [missed]];
+    const reads: number[] = [];
+    const live: number[] = [];
+    return Effect.gen(function* () {
+      const session = (yield* Notes).get("one");
+      const subscription = yield* session.events({ after: 1 }).pipe(
+        Stream.takeUntil((event) => event.type === "status" && event.status === "idle"),
+        Stream.runCollect,
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("10 seconds");
+      const events = yield* Fiber.join(subscription);
+      expect(events.filter((event) => event.type === "item")).toMatchObject([
+        { seq: 2, item: { text: "first" } },
+        { seq: 3, item: { text: "missed" } },
+        { seq: 4, item: { text: "published" } },
+      ]);
+      expect(reads).toEqual([0, 140, 160, 160, 160]);
+      expect(live).toEqual([140, 180]);
+    }).pipe(
+      Effect.provide(
+        client(async (request) => {
+          const params = new URL(request.url).searchParams;
+          const after = Number(params.get("after"));
+          if (params.has("live")) {
+            live.push(after);
+            const event = live.length === 1 ? published : logged(181, "run.completed");
+            return sse("data: " + JSON.stringify(event) + "\n\n");
+          }
+          reads.push(after);
+          const events = pages.shift() ?? [];
+          return Response.json({
+            events,
+            has_more: false,
+            next_cursor: events.at(-1)?.seq ?? after,
+          });
+        }),
+      ),
+      Effect.provide(TestClock.layer()),
+    );
+  });
+  test.effect("fails after bounded retries when a sparse frame stays ahead of the log", () => {
+    const published = logged(180, "assistant.message", { text: "published" });
+    const reads: number[] = [];
+    return Effect.gen(function* () {
+      const session = (yield* Notes).get("one");
+      const result = yield* session.events({ after: 1 }).pipe(
+        Stream.filter((event) => event.type === "item"),
+        Stream.runHead,
+        Effect.flip,
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("60 seconds");
+      expect((yield* Fiber.join(result)).message).toBe("Nanocode log cursor did not advance");
+      expect(reads).toEqual(Array(9).fill(140));
+    }).pipe(
+      Effect.provide(
+        client(async (request) => {
+          const params = new URL(request.url).searchParams;
+          if (params.has("live")) return sse("data: " + JSON.stringify(published) + "\n\n");
+          const after = Number(params.get("after"));
+          if (after) reads.push(after);
+          return Response.json({ events: after ? [] : running, has_more: false, next_cursor: 140 });
+        }),
+      ),
+      Effect.provide(TestClock.layer()),
+    );
+  });
   test.live("a live frame cannot overtake a pending catch-up page", () => {
     const missed = logged(160, "assistant.message", { text: "missed" });
     const late = logged(170, "assistant.message", { text: "late" });
@@ -335,6 +407,12 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
                 has_more: false,
                 next_cursor: 180,
               });
+            if (params.get("after") === "180")
+              return Response.json({
+                events: [logged(190, "run.completed")],
+                has_more: false,
+                next_cursor: 190,
+              });
             return Response.json({ events: running, has_more: false, next_cursor: 140 });
           }
           cursors.push(params.get("after")!);
@@ -373,6 +451,10 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
         { ...logged(170, "run.started"), request_id: "turn/b" },
         { ...delta, request_id: "turn/b" },
       ];
+      const page = (after: number) => {
+        const events = after ? frames.filter((frame) => frame.seq > after).slice(0, 1) : running;
+        return Response.json({ events, next_cursor: events.at(-1)?.seq ?? after, has_more: false });
+      };
       return Effect.gen(function* () {
         const session = (yield* Notes).get("one");
         const events = yield* session.events({ after: 1 }).pipe(
@@ -405,7 +487,7 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
                     )
                     .join(""),
                 )
-              : Response.json({ events: running, next_cursor: 140, has_more: false }),
+              : page(Number(new URL(request.url).searchParams.get("after"))),
           ),
         ),
       );
