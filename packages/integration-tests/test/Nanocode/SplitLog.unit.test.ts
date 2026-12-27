@@ -4,6 +4,7 @@ import { SplitLog } from "../../../nanocode/src/internal/splitLog.ts";
 describe("SplitLog", { tags: ["unit", "provider:nanocode"] }, () => {
   test("snapshot replay keeps every transition without projecting intermediate status or drafts", () => {
     const snapshot = new SplitLog();
+    snapshot.itemsOnly = true;
     const live = new SplitLog();
     snapshot.status = snapshot.draft = () => {
       throw new Error("Unexpected snapshot projection");
@@ -23,7 +24,7 @@ describe("SplitLog", { tags: ["unit", "provider:nanocode"] }, () => {
         created_at: 0,
         event: { source: "agent", event: { type, payload } },
       };
-      expect(snapshot.accept(event, false, "items")).toEqual(
+      expect(snapshot.accept(event)).toEqual(
         live.accept(event).filter((update) => update.type === "item"),
       );
       expect(snapshot.checkpoint()).toEqual(live.checkpoint());

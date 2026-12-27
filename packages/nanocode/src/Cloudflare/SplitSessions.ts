@@ -301,13 +301,13 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           Stream.concat(Stream.fail(new HarnessError({ message: "Nanocode event stream ended" }))),
         );
 
-      const replay = (key: string, log: SplitLog, view: "all" | "items" = "all") =>
+      const replay = (key: string, log: SplitLog) =>
         Stream.paginate(log.cursor, (after) =>
           Effect.gen(function* () {
             const page = yield* remote(Remote.listEvents({ session: nameOf(key), after })).pipe(
               Effect.mapError(remoteFailure),
             );
-            const updates = page.events.flatMap((event) => log.accept(event, false, view));
+            const updates = page.events.flatMap((event) => log.accept(event));
             if (!page.has_more || Contracts.isChildSeq(page.next_cursor))
               return [updates, Option.none<number>()] as const;
             if (log.cursor <= after)
@@ -339,8 +339,9 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
             return { log: new SplitLog(size, checkpoint), entries, next };
           }
           const log = new SplitLog(size);
+          log.itemsOnly = true;
           const entries: SessionEntry[] = [];
-          yield* replay(key, log, "items").pipe(
+          yield* replay(key, log).pipe(
             Stream.runForEach((update) =>
               Effect.sync(() => {
                 if (update.type === "item") entries.push({ seq: update.seq, item: update.item });
@@ -353,6 +354,8 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           const all = entries.filter(
             ({ seq }) => after === undefined || (desc ? seq < after : seq > after),
           );
+          // A subscriber resumes this log with full status and live events.
+          log.itemsOnly = false;
           return {
             log,
             entries: all.slice(0, take),
