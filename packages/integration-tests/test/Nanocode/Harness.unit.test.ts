@@ -21,6 +21,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
+import { store } from "../../../nanocode/src/internal/store.ts";
 import { Notes, Canned, cannedLive } from "./fixtures/Notes.ts";
 import { report, reportBase64 } from "./fixtures/Pdf.ts";
 import { Vision, vision, draw, pixel } from "./fixtures/Vision.ts";
@@ -98,6 +99,36 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       });
     }).pipe(Effect.provide(live));
   });
+
+  test.effect("PostgreSQL batches history within one checkpoint and isolates large items", () =>
+    Effect.promise(async () => {
+      const transactions: Contracts.Statement[][] = [];
+      const { tables } = store(
+        {
+          dialect: "postgres",
+          transaction: (_, op, statements) => {
+            expect(op).toBe("checkpoint");
+            transactions.push(statements);
+            return [];
+          },
+        },
+        "entity:",
+      );
+      const id = Contracts.sessionUuid();
+      const entries = Array.from({ length: 131 }, (_, i) => ({
+        seq: i + 1,
+        item: { type: "user" as const, text: i === 129 ? "界".repeat(400_000) : "?' " + i },
+      }));
+      await tables(id).history.commit(entries, "session:a", "saved", "turn");
+      expect(transactions).toHaveLength(1);
+      const inserts = transactions[0]!.filter(([sql]) => sql.startsWith("INSERT"));
+      expect(inserts.map((statement) => (statement.length - 1) / 3)).toEqual([128, 1, 1, 1]);
+      for (const [sql, ...args] of inserts) expect(sql.match(/\?/g)).toHaveLength(args.length);
+      expect(inserts.flatMap((statement) => statement.slice(1))).toEqual(
+        entries.flatMap(({ seq, item }) => ["entity:" + id, seq, JSON.stringify(item)]),
+      );
+    }),
+  );
 
   test.effect(
     "a checkpoint failure stays paused across readers until an explicit retry",

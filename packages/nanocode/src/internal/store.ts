@@ -158,6 +158,33 @@ export function store(sql: Contracts.SqlHost, entity = "", gates?: Gates.Gates) 
       },
     };
     function history() {
+      function inserts(entries: SessionEntry[]) {
+        if (!postgres)
+          return entries.map(({ seq, item }) =>
+            historyRows.insert("seq,item", "", seq, JSON.stringify(item)),
+          );
+
+        // PostgreSQL awaits each statement. Bound batches to 384 parameters and
+        // about 1 MiB, letting an oversized item travel alone as it did before.
+        const batches: Contracts.Statement[] = [];
+        let batch: Contracts.Statement | undefined;
+        let bytes = 0;
+        for (const { seq, item } of entries) {
+          const value = JSON.stringify(item);
+          // At most three UTF-8 bytes per UTF-16 code unit, plus sequence and framing.
+          const size = 3 * (session.length + value.length) + 64;
+          if (!batch || batch.length === 1 + 128 * 3 || bytes + size > 1024 * 1024) {
+            batch = historyRows.insert("seq,item", "", seq, value);
+            batches.push(batch);
+            bytes = size;
+          } else {
+            batch[0] += ",(?,?,?)";
+            batch.push(session, seq, value);
+            bytes += size;
+          }
+        }
+        return batches;
+      }
       return {
         // A turn and its checkpoint commit together. GateLog offsets can change after reopening.
         commit: async (
@@ -170,9 +197,7 @@ export function store(sql: Contracts.SqlHost, entity = "", gates?: Gates.Gates) 
           const statements: Contracts.Statement[] = [
             ...historyRows.init,
             ...(entries[0]?.seq === 1 || turn === undefined ? [historyRows.remove()] : []),
-            ...entries.map(({ seq, item }) =>
-              historyRows.insert("seq,item", "", seq, JSON.stringify(item)),
-            ),
+            ...inserts(entries),
             ["UPDATE alchemy_nanocode SET value=? WHERE key=?", checkpoint, entity + key],
           ];
           if (turn !== undefined) statements.push(...clearMessage(turn));
