@@ -1,6 +1,6 @@
 import { describe, expect, test } from "@alchemy.run/test";
 import * as Effect from "effect/Effect";
-import { decodeMessages } from "../../../nanocode/src/internal/model.ts";
+import { decodeMessages } from "../../../nanocode/src/internal/effectModel.ts";
 
 describe("Embedded model requests", { tags: ["unit", "provider:nanocode"] }, () => {
   test.effect("decodes SDK view boundaries and streamed UTF-8 like Fetch", () =>

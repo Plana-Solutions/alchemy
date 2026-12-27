@@ -5,6 +5,22 @@ import * as Effect from "effect/Effect";
 import { messagesStream } from "./model.ts";
 import type { ConvertPdf } from "./pdfPages.ts";
 
+// Undici copies a byte body several times through Response.json(). The SDK
+// supplies UTF-8 objects. Leave streams, shared buffers and BOM handling to Fetch.
+export async function decodeMessages(
+  body: Uint8Array | ReadableStream<Uint8Array>,
+): Promise<Parameters<typeof messagesStream>[2]> {
+  if (
+    typeof process !== "undefined" &&
+    process.versions?.undici &&
+    body instanceof Uint8Array &&
+    body.buffer instanceof ArrayBuffer &&
+    body[0] === 0x7b
+  )
+    return JSON.parse(new TextDecoder().decode(body));
+  return new Response(body instanceof Uint8Array ? body.slice() : body).json();
+}
+
 const invalid = (status: number, message: string) =>
   Response.json({ error: { type: "invalid_request_error", message } }, { status });
 const object = (v: unknown): v is Record<string, unknown> =>
