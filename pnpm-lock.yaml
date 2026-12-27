@@ -10428,6 +10428,34 @@ importers:
         specifier: workspace:*
         version: link:../../packages/alchemy-test
 
+  examples/t3code-docker:
+    dependencies:
+      '@alchemy.run/docker':
+        specifier: workspace:*
+        version: link:../../packages/docker
+      '@alchemy.run/t3code':
+        specifier: workspace:*
+        version: link:../../packages/t3code
+      '@effect/platform-bun':
+        specifier: 'catalog:'
+        version: 4.2.0(effect@4.2.0)
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.0(effect@4.2.0)(redis@6.2.1(@opentelemetry/api@1.10.0))
+      alchemy:
+        specifier: workspace:*
+        version: link:../../packages/alchemy
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+      t3:
+        specifier: 0.1.17
+        version: 0.1.17
+    devDependencies:
+      '@playwright/test':
+        specifier: 'catalog:'
+        version: 1.64.0
+
   examples/t3code-product:
     dependencies:
       '@alchemy.run/t3code':

@@ -68,5 +68,5 @@ The `t3` dependency is the T3 Code release your app runs. Bump it to one that is
 - [T3 Code on alchemy.run](https://alchemy.run/t3code)
 - [Setup](https://alchemy.run/t3code/setup), [your own UI](https://alchemy.run/t3code/ui), [a server program](https://alchemy.run/t3code/server-program)
 - [Deploy](https://alchemy.run/t3code/deploy) and [upgrade](https://alchemy.run/t3code/upgrade)
-- Examples: [stock](https://github.com/alchemy-run/alchemy/tree/main/examples/t3code-stock) and [a product](https://github.com/alchemy-run/alchemy/tree/main/examples/t3code-product)
+- Examples: [stock](https://github.com/alchemy-run/alchemy/tree/main/examples/t3code-stock), [Docker with agents](https://github.com/alchemy-run/alchemy/tree/main/examples/t3code-docker) and [a product](https://github.com/alchemy-run/alchemy/tree/main/examples/t3code-product)
 - [How to add a T3 Code release](https://github.com/alchemy-run/alchemy/blob/main/packages/t3code/CONTRIBUTING.md)

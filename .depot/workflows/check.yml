@@ -169,3 +169,7 @@ jobs:
       - name: Test the container
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: pnpm test:integration test/T3Code/Container.test.ts --retry 0 --sequential
+
+      - name: Deploy the T3 Code Docker example and recover a chat
+        if: ${{ !cancelled() && matrix.system == 'Linux x64' }}
+        run: pnpm -C examples/t3code-docker test

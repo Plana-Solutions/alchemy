@@ -272,6 +272,9 @@
       "path": "./examples/cloudflare-git-service/tsconfig.json"
     },
     {
+      "path": "./examples/t3code-docker/tsconfig.json"
+    },
+    {
       "path": "./examples/t3code-product/tsconfig.json"
     },
     {
