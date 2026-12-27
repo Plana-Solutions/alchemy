@@ -372,15 +372,16 @@ const makeClient = <E extends { readonly message: string; readonly _tag: string 
             message: "Connect to the remote environment before launching a thread there.",
           });
         }
-        const { projects, threads } = yield* shell;
-        const recent = threads
-          .filter((thread) => isListed(thread) && thread.projectId === projectId)
-          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-        const modelSelection =
-          model ??
-          projects.find(({ id }) => id === projectId)?.defaultModelSelection ??
-          recent?.modelSelection ??
-          (yield* models).find(({ isDefault }) => isDefault);
+        let modelSelection = model;
+        if (modelSelection == null) {
+          const { projects, threads } = yield* shell;
+          modelSelection =
+            projects.find(({ id }) => id === projectId)?.defaultModelSelection ??
+            threads
+              .filter((thread) => isListed(thread) && thread.projectId === projectId)
+              .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]?.modelSelection ??
+            (yield* models).find(({ isDefault }) => isDefault);
+        }
         if (!modelSelection) {
           return yield* ClientError.make({
             message:
