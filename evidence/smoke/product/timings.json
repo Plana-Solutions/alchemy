@@ -1,0 +1,75 @@
+{
+  "elapsedMs": 132503,
+  "durations": [
+    {
+      "target": "product",
+      "files": [
+        "scenarios/add-project-tab-reaches-submit.e2e.ts"
+      ],
+      "elapsedMs": 8282
+    },
+    {
+      "target": "product",
+      "files": [
+        "scenarios/adding-folder-keeps-current-thread.e2e.ts"
+      ],
+      "elapsedMs": 12575
+    },
+    {
+      "target": "product",
+      "files": [
+        "scenarios/appearance-contrast-strengthens-pressed-toggle.e2e.ts"
+      ],
+      "elapsedMs": 12806
+    },
+    {
+      "target": "product",
+      "files": [
+        "scenarios/archive-lists-thread-archived-elsewhere.e2e.ts"
+      ],
+      "elapsedMs": 10688
+    },
+    {
+      "target": "product",
+      "files": [
+        "scenarios/browser-tab-follows-page-title.e2e.ts"
+      ],
+      "elapsedMs": 12718
+    },
+    {
+      "target": "product",
+      "files": [
+        "scenarios/chat-link-modifiers.e2e.ts"
+      ],
+      "elapsedMs": 12779
+    },
+    {
+      "target": "product",
+      "files": [
+        "scenarios/closed-settings-stays-closed-on-forward.e2e.ts"
+      ],
+      "elapsedMs": 13102
+    },
+    {
+      "target": "product",
+      "files": [
+        "scenarios/editing-default-shortcut-keeps-the-other.e2e.ts"
+      ],
+      "elapsedMs": 6293
+    },
+    {
+      "target": "product",
+      "files": [
+        "scenarios/navigation-shortcuts-work-from-composer.e2e.ts"
+      ],
+      "elapsedMs": 12839
+    },
+    {
+      "target": "product",
+      "files": [
+        "scenarios/sidebar-drag-escape-announces-cancellation.e2e.ts"
+      ],
+      "elapsedMs": 7015
+    }
+  ]
+}

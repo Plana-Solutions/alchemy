@@ -1,0 +1,34 @@
+{
+  "product": {
+    "scenarios/add-project-tab-reaches-submit.e2e.ts": [
+      "passed"
+    ],
+    "scenarios/adding-folder-keeps-current-thread.e2e.ts": [
+      "passed"
+    ],
+    "scenarios/appearance-contrast-strengthens-pressed-toggle.e2e.ts": [
+      "passed"
+    ],
+    "scenarios/archive-lists-thread-archived-elsewhere.e2e.ts": [
+      "passed"
+    ],
+    "scenarios/browser-tab-follows-page-title.e2e.ts": [
+      "passed"
+    ],
+    "scenarios/chat-link-modifiers.e2e.ts": [
+      "passed"
+    ],
+    "scenarios/closed-settings-stays-closed-on-forward.e2e.ts": [
+      "passed"
+    ],
+    "scenarios/editing-default-shortcut-keeps-the-other.e2e.ts": [
+      "passed"
+    ],
+    "scenarios/navigation-shortcuts-work-from-composer.e2e.ts": [
+      "passed"
+    ],
+    "scenarios/sidebar-drag-escape-announces-cancellation.e2e.ts": [
+      "passed"
+    ]
+  }
+}

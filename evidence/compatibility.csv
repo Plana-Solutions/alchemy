@@ -1,0 +1,771 @@
+release,scenario,initial Foreman,initial official control,Foreman retest,Foreman supplemental inputs,Depot fresh Foreman,additional official control,additional Foreman retest,fresh result,Depot shard,elapsed ms including server start
+0.1.16,acp-failed-compaction-drops-cleared-summary,timed-out,timed-out,,passed,timed-out,,,"both failed, supplemental passed",1,304699
+0.1.16,acp-location-only-update-names-edited-file,passed,,,,passed,,,passed,6,9282
+0.1.16,acp-mode-change-keeps-literal-choice,passed,,,,passed,,,passed,7,19764
+0.1.16,acp-question-requires-enough-choices,passed,,,,passed,,,passed,6,24454
+0.1.16,acp-refresh-keeps-deleted-session-removed,passed,,,,passed,,,passed,8,13628
+0.1.16,acp-refused-model-keeps-native-session,failed,failed,,passed,failed,,,"both failed, supplemental passed",7,8388
+0.1.16,acp-session-list-keeps-empty-cursor,passed,,,,passed,,,passed,2,13121
+0.1.16,acp-session-list-keeps-full-pages,passed,,,,passed,,,passed,3,13085
+0.1.16,acp-session-list-keeps-pagination-token,passed,,,,passed,,,passed,4,12646
+0.1.16,acp-short-answer-stays-visible,passed,,,,passed,,,passed,5,11501
+0.1.16,acp-sign-in-error-keeps-whole-characters,passed,,,,passed,,,passed,6,9187
+0.1.16,acp-title-uses-replacement-after-clear,passed,,,,passed,,,passed,1,10663
+0.1.16,acp-titled-empty-choice-label,passed,,,,passed,,,passed,7,31980
+0.1.16,action-shortcut-error-retries-same-id,passed,,,,passed,,,passed,8,18414
+0.1.16,add-project-tab-reaches-submit,passed,,,,passed,,,passed,7,9069
+0.1.16,add-project-takes-the-draft,passed,,,,passed,,,passed,2,8622
+0.1.16,adding-folder-keeps-current-thread,passed,,,,passed,,,passed,3,13127
+0.1.16,agent-browser-devtools-port-not-a-server,passed,,,,passed,,,passed,4,10770
+0.1.16,annotated-image-download-uses-new-format,passed,,,,passed,,,passed,5,11769
+0.1.16,appearance-contrast-strengthens-pressed-toggle,passed,,,,passed,,,passed,6,13761
+0.1.16,arabic-lines-in-markdown-fence-read-right-to-left,passed,,,,passed,,,passed,1,10426
+0.1.16,archive-lists-thread-archived-elsewhere,passed,,,,passed,,,passed,8,11582
+0.1.16,archive-member-size-follows-app-language,passed,,,,passed,,,passed,7,11643
+0.1.16,attachment-paste-survives-thread-switch,passed,,,,passed,,,passed,2,15433
+0.1.16,auto-machine-keeps-new-base,flaky,failed,,,passed,,,passed,4,19058
+0.1.16,auto-machine-uses-destination-workspace,passed,,,,passed,,,passed,3,14628
+0.1.16,back-keeps-repository-lookup-dismissed,failed,failed,,,failed,,,both failed,8,40534
+0.1.16,branch-checkout-keeps-draft-workspace,passed,,,,passed,,,passed,4,9180
+0.1.16,branch-checkout-keeps-moved-draft-project,passed,,,,passed,,,passed,5,8619
+0.1.16,branch-picker-distinguishes-colliding-refs,passed,,,,passed,,,passed,6,8329
+0.1.16,branch-picker-drops-deleted-branch,passed,,,,passed,,,passed,1,7018
+0.1.16,branch-picker-keeps-offline-refs,passed,,,,passed,,,passed,8,15463
+0.1.16,branch-picker-sees-external-worktree,passed,,,,passed,,,passed,7,14581
+0.1.16,branch-picker-shortcut-closes-open-popups,passed,,,,passed,,,passed,2,8220
+0.1.16,browser-dialog-keeps-whole-emoji,failed,passed,passed,,passed,,,passed,6,13409
+0.1.16,browser-history-keeps-visits-from-both-tabs,failed,failed,,,failed,,,both failed,7,42335
+0.1.16,browser-paste-keeps-whole-flag,failed,passed,passed,,passed,,,passed,5,13437
+0.1.16,browser-search-engine-read-only-in-project,passed,,,,passed,,,passed,3,6767
+0.1.16,browser-tab-follows-page-title,failed,passed,passed,,passed,,,passed,4,12710
+0.1.16,cancelled-thread-drop-stays-cancelled,passed,,,,passed,,,passed,4,13096
+0.1.16,cancelled-worktree-setup-removes-its-worktree,passed,,,,failed,failed,,both failed,5,6527
+0.1.16,caret-onto-trigger-leaves-keys-with-text,passed,,,,failed,passed,failed,intermittent on both (see caret-0.1.16.csv),6,29922
+0.1.16,changes-breakdown-follows-file-kind,failed,failed,,,failed,,,both failed,3,40679
+0.1.16,changes-follows-in-place-branch-checkout,passed,,,,passed,,,passed,1,11136
+0.1.16,changes-respects-scrolling-while-restoring,passed,,,,passed,,,passed,8,15140
+0.1.16,changes-restores-the-end-of-the-diff,passed,,,,passed,,,passed,8,11659
+0.1.16,chat-file-links-distinguish-normalized-names,passed,,,,passed,,,passed,7,11210
+0.1.16,chat-link-modifiers,passed,,,,passed,,,passed,2,13745
+0.1.16,checkout-failure-details-on-open,passed,,,,passed,,,passed,3,10991
+0.1.16,citation-finds-file-in-overlapping-projects,passed,,,,passed,,,passed,4,12853
+0.1.16,citation-skips-ambiguous-project-files,passed,,,,passed,,,passed,5,12209
+0.1.16,citation-skips-other-project-after-ambiguous-local-search,passed,,,,passed,,,passed,6,12292
+0.1.16,cited-file-tooltip-keeps-size-after-search,passed,,,,passed,,,passed,1,11281
+0.1.16,cleanup-retries-a-recovered-forge,passed,,,,passed,,,passed,8,9398
+0.1.16,cleanup-skips-dangling-log-symlink,passed,,,,passed,,,passed,7,8346
+0.1.16,cli-theme-publish-keeps-existing-directory,passed,,,,passed,,,passed,2,13309
+0.1.16,clone-failure-after-dismissing-progress,passed,,,,passed,,,passed,3,14472
+0.1.16,clone-suggests-ssh-repository-leaf,passed,,,,passed,,,passed,4,7423
+0.1.16,closed-linked-thread-stays-closed-during-pairing,passed,,,,passed,,,passed,2,21954
+0.1.16,closed-settings-stays-closed-on-forward,passed,,,,passed,,,passed,5,14416
+0.1.16,closed-workflow-tab-reopens,failed,failed,,,failed,,,both failed,6,39618
+0.1.16,closing-editor-retries-latest-autosave,passed,,,,passed,,,passed,6,13512
+0.1.16,closing-untouched-browser-panel-floats-nothing,passed,,,,passed,,,passed,1,11800
+0.1.16,codex-login-after-missing-home,passed,,,,passed,,,passed,8,9384
+0.1.16,command-output-keeps-literal-json,passed,,,,passed,,,passed,7,12839
+0.1.16,commit-keeps-result-after-disconnect,passed,,,,passed,,,passed,2,8933
+0.1.16,composer-bom-fenced-thread-link,passed,,,,passed,,,passed,3,11697
+0.1.16,composer-control-shortcut-closes-open-popups,passed,,,,passed,,,passed,4,7280
+0.1.16,composer-indented-closing-fence-stays-one-block,passed,,,,passed,,,passed,5,10932
+0.1.16,composer-paste-to-code-block,passed,,,,passed,,,passed,6,11406
+0.1.16,composer-recalls-paginated-prompts,passed,,,,passed,,,passed,1,14903
+0.1.16,composer-rich-paste-keeps-link,passed,,,,passed,,,passed,8,11072
+0.1.16,composer-thread-link-after-cr-paragraph,passed,,,,passed,,,passed,7,13211
+0.1.16,confirmed-push-keeps-its-branch,passed,,,,passed,,,passed,2,12921
+0.1.16,confirmed-push-uses-its-branch-divergence,passed,,,,passed,,,passed,6,14637
+0.1.16,copied-email-link-keeps-its-address,passed,,,,passed,,,passed,3,11421
+0.1.16,copied-items-within-numbered-list-keep-numbers,passed,,,,passed,,,passed,4,10818
+0.1.16,copied-list-tail-keeps-its-numbers,passed,,,,passed,,,passed,5,10939
+0.1.16,copied-literal-markdown-sends-as-shown,passed,,,,passed,,,passed,6,11826
+0.1.16,copied-multiline-heading-stays-one-heading,passed,,,,passed,,,passed,1,10620
+0.1.16,corrected-telemetry-url-can-be-tested,passed,,,,passed,,,passed,8,7210
+0.1.16,create-mr-keeps-starting-branch,passed,,,,passed,,,passed,7,14830
+0.1.16,custom-model-edits-saved-before-echo-both-persist,passed,,,,passed,,,passed,7,7605
+0.1.16,delete-keeps-new-worktree-owner,passed,,,,passed,,,passed,2,15938
+0.1.16,delete-keeps-worktree-of-archived-thread,passed,,,,passed,,,passed,3,14843
+0.1.16,delete-worktree-of-bare-project,passed,,,,passed,,,passed,4,14114
+0.1.16,device-host-test-keeps-pending-status,passed,,,,passed,,,passed,5,8226
+0.1.16,diagonal-hover-keeps-popups,passed,,,,passed,,,passed,6,13858
+0.1.16,diff-comment-escape-from-button-keeps-sheet,failed,passed,passed,,passed,,,passed,8,11314
+0.1.16,diff-context-menu-preserves-leading-space,passed,,,,passed,,,passed,1,10331
+0.1.16,discarded-thread-draft-stays-discarded,failed,failed,,,failed,,,both failed,3,26915
+0.1.16,dismissed-machine-clone-keeps-new-dialog,passed,,,,passed,,,passed,8,11358
+0.1.16,dismissed-palette-clone-keeps-reopened-palette,passed,,,,passed,,,passed,7,12724
+0.1.16,dismissed-project-create-keeps-reopened-palette,passed,,,,passed,,,passed,2,12749
+0.1.16,distinct-same-size-pasted-images-both-attach,passed,,,,passed,,,passed,3,10570
+0.1.16,dmg-lists-files-after-an-empty-volume,passed,,,,passed,,,passed,4,7999
+0.1.16,dmg-lists-files-after-an-unreadable-catalog,passed,,,,passed,,,passed,5,8385
+0.1.16,document-save-keeps-filename-visible,passed,,,,passed,,,passed,6,8847
+0.1.16,docx-contents-link-stays-cancelled-after-returning,passed,,,,passed,,,passed,1,8595
+0.1.16,docx-follows-a-bookmark-chosen-during-layout,passed,,,,passed,,,passed,8,11814
+0.1.16,edit-from-here-dialog-buttons-fit-in-portuguese,passed,,,,passed,,,passed,7,13960
+0.1.16,edit-from-here-keeps-thread-mention,passed,,,,passed,,,passed,2,13614
+0.1.16,editing-default-shortcut-keeps-the-other,passed,,,,passed,,,passed,3,6840
+0.1.16,enter-during-image-compression-sends-after,failed,failed,,,failed,,,both failed,1,25818
+0.1.16,epub-narration-reports-playback-error,passed,,,,passed,,,passed,4,12296
+0.1.16,expanding-visible-diffs-keeps-hidden-tests-folded,passed,,,,passed,,,passed,5,12242
+0.1.16,failed-acp-import-protects-native-session,failed,passed,passed,,passed,,,passed,6,12483
+0.1.16,failed-background-worktree-setup-after-follow-up,passed,,,,passed,,,passed,1,21206
+0.1.16,failed-commit-keeps-excluded-files,failed,passed,passed,,passed,,,passed,6,13761
+0.1.16,failed-commit-message-stays-in-its-repository,passed,,,,passed,,,passed,1,12198
+0.1.16,failed-file-autosave-reports-the-error,passed,,,,passed,,,passed,8,8725
+0.1.16,failed-new-branch-commit-keeps-excluded-files,passed,,,,passed,,,passed,7,14340
+0.1.16,failed-pr-checkout-keeps-unsent-prompt,passed,,,,passed,,,passed,2,8113
+0.1.16,feature-commit-keeps-its-starting-base,passed,,,,passed,,,passed,8,14039
+0.1.16,feature-commit-respects-running-checkout,passed,,,,passed,,,passed,5,29391
+0.1.16,file-link-ignores-escaped-paragraph-break,passed,,,,passed,,,passed,3,10596
+0.1.16,file-picker-keeps-newer-file,failed,failed,,,failed,,,both failed,4,11332
+0.1.16,find-reveals-clipped-table-cell,passed,,,,passed,,,passed,5,11336
+0.1.16,finished-disconnect-keeps-current-thread,failed,passed,passed,,passed,,,passed,3,39576
+0.1.16,finished-pr-checkout-keeps-new-dialog,passed,,,,passed,,,passed,6,12197
+0.1.16,finished-workspace-move-keeps-new-dialog,passed,,,,passed,,,passed,1,15484
+0.1.16,first-commit-updates-worktree-draft,passed,,,,passed,,,passed,8,8243
+0.1.16,first-send-keeps-sidebar-scroll,passed,,,,passed,,,passed,1,20030
+0.1.16,first-stroke-blocks-gallery-navigation,passed,,,,passed,,,passed,7,8460
+0.1.16,folder-project-pull-request-link-shows-hover-card,passed,,,,passed,,,passed,2,12225
+0.1.16,fork-pr-checkout-uses-its-own-worktree,passed,,,,passed,,,passed,3,7024
+0.1.16,fork-request-found-for-local-tracking-branch,passed,,,,passed,,,passed,4,11197
+0.1.16,fork-title-follows-language,passed,,,,passed,,,passed,5,12318
+0.1.16,fork-title-regenerates-from-inherited-history,failed,failed,,,failed,,,both failed,7,27209
+0.1.16,github-closing-pr-after-first-page,passed,,,,passed,,,passed,6,13108
+0.1.16,handoff-picks-project-on-linked-machine,failed,failed,,,failed,,,both failed,1,42656
+0.1.16,held-scheduled-occurrence,failed,passed,passed,,passed,,,passed,6,153677
+0.1.16,hermes-wrapper-keeps-background-reply,passed,,,,passed,,,passed,1,8616
+0.1.16,history-reveals-thread-after-pull-requests,passed,,,,passed,,,passed,8,11211
+0.1.16,history-reveals-thread-after-unsent-draft,failed,passed,failed,passed,failed,,,supplemental passed,7,41870
+0.1.16,holding-stash-delete-keeps-other-prompts,passed,,,,passed,,,passed,7,8256
+0.1.16,holding-stash-shortcut-keeps-prompt-saved,passed,,,,passed,,,passed,2,8129
+0.1.16,home-path-tool-rows-show-as-written,passed,,,,passed,,,passed,3,7723
+0.1.16,html-report-in-dot-folder,passed,,,,passed,,,passed,4,11639
+0.1.16,ident-diff-expands-unchanged-lines,passed,,,,passed,,,passed,5,11447
+0.1.16,idle-terminal-label-follows-language,passed,,,,passed,,,passed,6,15695
+0.1.16,ignored-bracket-path-keeps-file-tree-status,passed,,,,passed,,,passed,1,10770
+0.1.16,ignored-file-search-reaches-large-inventory,failed,passed,passed,,passed,,,passed,5,13887
+0.1.16,ime-typing-keeps-the-current-thread,passed,,,,passed,,,passed,8,11719
+0.1.16,indented-code-keeps-file-link-label-short,passed,,,,passed,,,passed,7,10755
+0.1.16,inside-repository-diff-opens-workspace-file,passed,,,,passed,,,passed,2,11824
+0.1.16,issue-and-pull-request-panel-shortcuts-respect-tab-menus,passed,,,,passed,,,passed,3,8486
+0.1.16,issue-link-picker-explains-older-remote-thread,passed,,,,passed,,,passed,3,13662
+0.1.16,issue-link-picker-finds-accented-thread,passed,,,,passed,,,passed,4,10077
+0.1.16,issues-comment-error-drops-operation-prefix,passed,,,,passed,,,passed,5,8090
+0.1.16,issues-failed-refresh-keeps-loaded-comments,passed,,,,passed,,,passed,6,7610
+0.1.16,issues-invalid-host-keeps-page,passed,,,,passed,,,passed,1,6401
+0.1.16,issues-refresh-discards-pending-older-comments,passed,,,,passed,,,passed,8,8194
+0.1.16,issues-refresh-ignores-stale-load-more,failed,failed,,,failed,,,both failed,7,7100
+0.1.16,issues-refresh-reads-new-azure-state,failed,passed,passed,,passed,,,passed,8,8451
+0.1.16,issues-retry-keeps-pending-environment,passed,,,,passed,,,passed,2,12152
+0.1.16,issues-shortcut-toggles-right-panel,passed,,,,passed,,,passed,3,6519
+0.1.16,issues-shows-failed-refresh,passed,,,,passed,,,passed,4,6859
+0.1.16,labs-boring-sidebar-read-only-in-project,failed,passed,passed,,passed,,,passed,5,8065
+0.1.16,large-csv-keeps-position-at-wrapped-end,passed,,,,failed,failed,,both failed,6,131635
+0.1.16,large-gbk-draft-attachment-previews,passed,,,,passed,,,passed,1,7339
+0.1.16,large-log-keeps-reading-position-after-line-link,passed,,,,passed,,,passed,8,12736
+0.1.16,late-file-pick-keeps-focus-in-current-thread,passed,,,,passed,,,passed,7,16028
+0.1.16,late-model-start-failure-keeps-new-image-sendable,failed,passed,passed,,passed,,,passed,2,20111
+0.1.16,late-model-start-failure-keeps-new-prompt-sendable,passed,,,,passed,,,passed,3,18647
+0.1.16,late-queued-edit-keeps-focus,passed,,,,passed,,,passed,2,28642
+0.1.16,late-workflow-delete-keeps-current-file,passed,,,,passed,,,passed,4,8981
+0.1.16,linear-settings-name-another-team,passed,,,,passed,,,passed,5,7945
+0.1.16,linked-items-unlink-keeps-scroll,passed,,,,failed,passed,passed,passed in isolation,6,44031
+0.1.16,linked-pull-request-tab-shows-merged-state,passed,,,,passed,,,passed,8,14926
+0.1.16,linked-thread-connects-before-fallback-timeout,passed,,,,passed,,,passed,1,15034
+0.1.16,linked-thread-retry-reads-again,passed,,,,passed,,,passed,8,15375
+0.1.16,live-thought-keeps-literal-double-asterisks,passed,,,,passed,,,passed,8,23538
+0.1.16,long-pr-description-keeps-video-preview,failed,failed,,,failed,,,both failed,7,6628
+0.1.16,long-search-keeps-whole-characters,passed,,,,passed,,,passed,2,8605
+0.1.16,machine-switch-keeps-selected-models,failed,passed,passed,,passed,,,passed,3,12817
+0.1.16,machine-switch-reads-workspace-default,failed,passed,passed,,passed,,,passed,5,14719
+0.1.16,markdown-file-link-after-bare-anchor,passed,,,,passed,,,passed,3,10938
+0.1.16,markdown-first-multiline-definition,passed,,,,passed,,,passed,4,11474
+0.1.16,markdown-footnote-finds-quoted-definition,passed,,,,passed,,,passed,5,12054
+0.1.16,markdown-footnote-in-numbered-item,passed,,,,passed,,,passed,6,12222
+0.1.16,markdown-footnote-in-tab-indented-list-paragraph,passed,,,,passed,,,passed,1,11035
+0.1.16,markdown-inline-tag-before-fence,passed,,,,passed,,,passed,8,12952
+0.1.16,markdown-reference-after-closed-fence-in-numbered-item,passed,,,,passed,,,passed,7,11239
+0.1.16,markdown-reference-after-indented-heading,passed,,,,passed,,,passed,2,10577
+0.1.16,markdown-reference-after-list-fence,passed,,,,passed,,,passed,3,7526
+0.1.16,markdown-reference-after-two-space-fence,passed,,,,passed,,,passed,4,11120
+0.1.16,markdown-reference-definition-in-blockquote,passed,,,,passed,,,passed,5,12223
+0.1.16,mention-finds-older-linked-thread,failed,passed,passed,,passed,,,passed,7,45360
+0.1.16,merged-request-recognizes-local-head,passed,,,,passed,,,passed,6,8629
+0.1.16,merged-request-reuses-its-recorded-head,passed,,,,passed,,,passed,1,7508
+0.1.16,missing-nested-worktree-restore-details,passed,,,,passed,,,passed,8,13765
+0.1.16,moved-draft-loads-project-workspace,passed,,,,passed,,,passed,7,7258
+0.1.16,navigation-shortcuts-work-from-composer,passed,,,,passed,,,passed,2,13519
+0.1.16,negated-pending-status-keeps-pull-request-results,passed,,,,passed,,,passed,3,7319
+0.1.16,nested-pr-worktree-leaves-shared-checkout-alone,passed,,,,passed,,,passed,4,9426
+0.1.16,notebook-erases-after-tab,passed,,,,passed,,,passed,5,9027
+0.1.16,notebook-erases-with-nul-padding,passed,,,,passed,,,passed,6,9265
+0.1.16,notebook-recognizes-julia-kernel,passed,,,,passed,,,passed,1,8423
+0.1.16,notebook-redraw-keeps-leading-combining-mark,passed,,,,passed,,,passed,8,11933
+0.1.16,notebook-saved-output-keeps-terminal-controls-hidden,passed,,,,passed,,,passed,7,8537
+0.1.16,notebook-shows-saved-output-in-tall-preview,passed,,,,passed,,,passed,2,11753
+0.1.16,notebook-shows-visible-saved-output,passed,,,,passed,,,passed,3,11844
+0.1.16,ods-select-all-copies-offscreen-cells,passed,,,,passed,,,passed,4,8976
+0.1.16,ods-time-cell-shows-its-value,failed,passed,passed,,passed,,,passed,7,11523
+0.1.16,odt-preview-expands-repeated-table-cells,passed,,,,passed,,,passed,5,12763
+0.1.16,odt-preview-keeps-roman-list-markers,passed,,,,passed,,,passed,6,13015
+0.1.16,odt-preview-list-start,passed,,,,passed,,,passed,1,12077
+0.1.16,offline-settle-keeps-newer-pin-order,passed,,,,passed,,,passed,8,14271
+0.1.16,open-branch-picker-finds-newly-fetched-refs,passed,,,,passed,,,passed,1,37067
+0.1.16,opencode-background-result-wakes-thread,passed,,,,passed,,,passed,7,9002
+0.1.16,orphan-worktree-cleanup-refreshes-size,passed,,,,passed,,,passed,2,6727
+0.1.16,overlapping-image-pastes-keep-order,failed,failed,,,failed,,,both failed,2,25337
+0.1.16,overlapping-project-action-imports-both-persist,failed,passed,passed,,passed,,,passed,2,10710
+0.1.16,oversized-markdown-block-has-no-footnote-backlink,passed,,,,passed,,,passed,3,11006
+0.1.16,padded-website-link-keeps-thread-url-label,passed,,,,passed,,,passed,4,11891
+0.1.16,pairing-completion-keeps-reopened-dialog,passed,,,,passed,,,passed,5,8961
+0.1.16,panel-conditioned-enter-still-sends,passed,,,,passed,,,passed,6,12907
+0.1.16,partial-commit-clears-message-after-index-error,passed,,,,passed,,,passed,7,14208
+0.1.16,partial-commit-keeps-excluded-staging,passed,,,,passed,,,passed,1,11278
+0.1.16,partially-removed-pull-request-labels,passed,,,,passed,,,passed,8,9791
+0.1.16,pasted-thread-link-with-nested-brackets,passed,,,,passed,,,passed,7,12873
+0.1.16,pending-read-image-shows-loading-frame,passed,,,,passed,,,passed,2,8523
+0.1.16,pending-terminal-input-follows-language-change,passed,,,,passed,,,passed,3,10827
+0.1.16,pi-catalog-gap-keeps-chosen-model,passed,,,,passed,,,passed,4,8492
+0.1.16,pr-checkout-keeps-moved-draft-branch,passed,,,,passed,,,passed,5,9139
+0.1.16,pr-video-url-inside-inline-code,failed,failed,,,failed,,,both failed,6,7715
+0.1.16,pr-worktree-refresh-keeps-a-branch-switched-during-fetch,passed,,,,passed,,,passed,1,7331
+0.1.16,preview-copy-all,passed,,,,passed,,,passed,8,12075
+0.1.16,project-action-draft-survives-failed-import,failed,passed,passed,,passed,,,passed,6,11817
+0.1.16,project-monogram-keeps-tai-tham-stack,passed,,,,passed,,,passed,7,7016
+0.1.16,proposed-plan-omits-underlined-summary,timed-out,timed-out,,passed,timed-out,,,"both failed, supplemental passed",2,304367
+0.1.16,proposed-plan-title-ignores-fenced-heading,timed-out,timed-out,,passed,timed-out,,,"both failed, supplemental passed",3,304259
+0.1.16,proposed-plan-title-once-after-code,timed-out,timed-out,,passed,timed-out,,,"both failed, supplemental passed",4,304873
+0.1.16,proposed-plan-title-once-after-comment,timed-out,timed-out,,passed,timed-out,,,"both failed, supplemental passed",5,305268
+0.1.16,pull-request-checkout-error-follows-reference,passed,,,,passed,,,passed,2,7426
+0.1.16,pull-request-filters-keep-whole-graphemes,failed,passed,passed,,passed,,,passed,7,8622
+0.1.16,pull-request-label-picker-affects-typed-search,passed,,,,passed,,,passed,3,7784
+0.1.16,pull-request-line-link-finishes-after-reconnect,passed,,,,passed,,,passed,4,8527
+0.1.16,pull-request-search-keeps-whole-characters,passed,,,,passed,,,passed,5,8950
+0.1.16,pull-requests-continue-after-repository-error,passed,,,,passed,,,passed,6,10055
+0.1.16,pull-requests-keep-failed-continuation,passed,,,,passed,,,passed,1,10999
+0.1.16,queued-diff-comment-follows-quoted-line,passed,,,,passed,,,passed,8,11844
+0.1.16,queued-edit-keeps-thread-mention,passed,,,,passed,,,passed,2,28580
+0.1.16,queued-edit-left-with-only-its-reply-stays-open,passed,,,,passed,,,passed,7,16134
+0.1.16,queued-edit-uses-selected-model,passed,,,,passed,,,passed,4,27548
+0.1.16,queued-message-shows-file-mention-by-name,passed,,,,passed,,,passed,2,16441
+0.1.16,queued-message-starts-after-checkpoint-write-fails,passed,,,,passed,,,passed,8,28924
+0.1.16,quoted-thread-search-excludes-longer-accented-message-word,passed,,,,passed,,,passed,3,13701
+0.1.16,quoted-thread-search-excludes-longer-accented-title,passed,,,,passed,,,passed,4,12029
+0.1.16,quoted-thread-search-excludes-longer-hindi-title,passed,,,,passed,,,passed,5,12789
+0.1.16,quoted-thread-search-finds-accents-inside-message-words,passed,,,,passed,,,passed,6,13840
+0.1.16,quoted-thread-search-finds-decomposed-accent-inside-title-word,passed,,,,passed,,,passed,1,10649
+0.1.16,quoted-thread-search-finds-decomposed-accents,passed,,,,passed,,,passed,8,13179
+0.1.16,quoted-thread-search-finds-decomposed-acronym-title,passed,,,,passed,,,passed,7,12523
+0.1.16,read-unencoded-delegated-thread,passed,,,,passed,,,passed,2,6261
+0.1.16,reconnect-survives-config-stream-failing-while-interrupted,passed,,,,passed,,,passed,3,19643
+0.1.16,rejected-theme-file-supersedes-earlier-read,passed,,,,passed,,,passed,4,7660
+0.1.16,relative-citation-opens-punctuated-file,passed,,,,passed,,,passed,5,11258
+0.1.16,reload-before-side-chat-retry,passed,,,,passed,,,passed,3,25260
+0.1.16,removed-environment-closes-its-toasts,failed,passed,passed,,passed,,,passed,2,23730
+0.1.16,removed-image-failure-keeps-send,passed,,,,passed,,,passed,6,11796
+0.1.16,removing-environment-clears-permission-notice,failed,passed,passed,,passed,,,passed,8,11329
+0.1.16,renamed-fork-keeps-its-name,passed,,,,passed,,,passed,1,11125
+0.1.16,renamed-gzip-tar-keeps-archive-entries,passed,,,,passed,,,passed,8,8103
+0.1.16,rendered-markdown-keeps-reading-position,passed,,,,passed,,,passed,7,13195
+0.1.16,reopen-closed-tab-finds-older-settled-thread,passed,,,,passed,,,passed,7,36532
+0.1.16,reopened-repository-row-shows-terminal-changes,passed,,,,passed,,,passed,4,19493
+0.1.16,reopening-browser-keeps-the-newer-thread,passed,,,,passed,,,passed,2,12773
+0.1.16,replay-turn-streams,passed,,,,passed,,,passed,3,12272
+0.1.16,repository-lookup-keeps-corrected-name,failed,failed,,,failed,,,both failed,5,40699
+0.1.16,restored-settings-directory-stays-live,passed,,,,passed,,,passed,4,7757
+0.1.16,restored-theme-directory-stays-live,passed,,,,passed,,,passed,5,7694
+0.1.16,restored-worktree-keeps-push-remote-commits,passed,,,,passed,,,passed,6,13633
+0.1.16,restored-worktree-retries-failed-setup,passed,,,,passed,,,passed,1,12387
+0.1.16,restored-worktree-retries-interrupted-checkout-hook,passed,,,,passed,,,passed,8,13297
+0.1.16,restored-worktree-retries-interrupted-submodules,passed,,,,passed,,,passed,7,13769
+0.1.16,restored-worktree-setup-after-failed-hook,passed,,,,passed,,,passed,2,12234
+0.1.16,returning-to-diff-keeps-commit-repository,passed,,,,passed,,,passed,3,10945
+0.1.16,returning-to-draft-finds-new-tracked-repository,passed,,,,passed,,,passed,4,8726
+0.1.16,review-comment-preserves-lines-across-hunks,failed,failed,,,failed,,,both failed,1,41143
+0.1.16,rtf-empty-page-break-group-keeps-paragraph,passed,,,,passed,,,passed,5,9081
+0.1.16,rtf-grouped-page-break-keeps-following-paragraph,failed,passed,passed,,passed,,,passed,4,9180
+0.1.16,rtf-page-break-before-persists,passed,,,,passed,,,passed,6,13262
+0.1.16,rtf-preview-decodes-gb18030,passed,,,,passed,,,passed,1,11618
+0.1.16,rtf-preview-keeps-named-text-characters,passed,,,,passed,,,passed,8,12267
+0.1.16,sandbox-file-link-opens-preview,passed,,,,passed,,,passed,7,11283
+0.1.16,saved-file-shows-external-edit,passed,,,,passed,,,passed,2,11394
+0.1.16,saved-font-allows-escape,passed,,,,passed,,,passed,3,6587
+0.1.16,scheduled-task-base-branch-finds-fetched-refs,failed,passed,passed,,passed,,,passed,8,37496
+0.1.16,scheduled-task-base-branch-keeps-search-pending,failed,passed,passed,,passed,,,passed,4,8567
+0.1.16,scratch-folder-follows-language,failed,failed,,,failed,,,both failed,7,71295
+0.1.16,scroll-to-end-stays-with-its-thread,passed,,,,passed,,,passed,6,24967
+0.1.16,secret-check-keeps-new-attempt-pending,passed,,,,passed,,,passed,4,10474
+0.1.16,semicolon-csv-after-blank-line,passed,,,,passed,,,passed,5,11348
+0.1.16,semicolon-csv-keeps-names-in-one-column,passed,,,,passed,,,passed,6,12214
+0.1.16,sent-file-mention-punctuated-name-opens-file,failed,passed,passed,,passed,,,passed,4,11853
+0.1.16,sent-message-keeps-leading-spaces,passed,,,,passed,,,passed,1,10628
+0.1.16,server-preview-app-link-stops-loading,passed,,,,passed,,,passed,8,13598
+0.1.16,short-window-file-suggestions-reach-last-file,passed,,,,passed,,,passed,7,11699
+0.1.16,shrunk-window-file-suggestions-reach-first-file,passed,,,,passed,,,passed,2,10992
+0.1.16,side-chat-lost-send-confirmation,passed,,,,passed,,,passed,5,22858
+0.1.16,side-chat-retry-does-not-leave-empty-fork,passed,,,,failed,failed,,both failed,3,46187
+0.1.16,side-panel-preserves-reading-position,passed,,,,passed,,,passed,4,12026
+0.1.16,side-panel-scroll-arrows-hide-when-tabs-fit,passed,,,,passed,,,passed,8,14821
+0.1.16,side-panel-tab-drag-stays-with-its-thread,passed,,,,passed,,,passed,5,13939
+0.1.16,sidebar-drag-escape-announces-cancellation,passed,,,,passed,,,passed,6,8352
+0.1.16,sidebar-drag-escape-keeps-pull-requests-open,passed,,,,passed,,,passed,1,14240
+0.1.16,slow-added-project-takes-the-draft,passed,,,,passed,,,passed,8,11027
+0.1.16,slower-pull-request-reference-keeps-newer-selection,passed,,,,passed,,,passed,7,8028
+0.1.16,stash-enter-restores-highlighted-prompt,passed,,,,passed,,,passed,2,7093
+0.1.16,steered-compact-waits-for-turn,passed,,,,passed,,,passed,1,34673
+0.1.16,stopped-question-keeps-preparing-image,failed,failed,,,failed,,,both failed,3,37937
+0.1.16,stopped-worktree-turn-sends-in-checkout,passed,,,,failed,failed,,both failed,4,5761
+0.1.16,successful-autosave-clears-outdated-save-error,failed,passed,passed,,passed,,,passed,1,14595
+0.1.16,symlinked-themes-follow-grandparent-restore,passed,,,,passed,,,passed,3,7691
+0.1.16,task-folder-adds-repository-with-trailing-space,passed,,,,failed,failed,,both failed,4,5638
+0.1.16,terminal-answers-query-after-output-backlog,passed,,,,passed,,,passed,5,15170
+0.1.16,terminal-bare-filename-opens-its-location,passed,,,,passed,,,passed,6,11760
+0.1.16,terminal-closed-behind-file-tab,passed,,,,passed,,,passed,1,12400
+0.1.16,terminal-closed-elsewhere-leaves-drawer,passed,,,,passed,,,passed,8,12552
+0.1.16,terminal-closed-while-loading-leaves-panel,passed,,,,passed,,,passed,7,12227
+0.1.16,terminal-ctrl-c-interrupts-split-startup-paste,passed,,,,passed,,,passed,2,11716
+0.1.16,terminal-drags-tmux-pane-divider,passed,,,,passed,,,passed,3,11087
+0.1.16,terminal-excerpt-title-follows-language,passed,,,,passed,,,passed,4,8975
+0.1.16,terminal-file-uri-opens-its-exact-file,passed,,,,passed,,,passed,5,13097
+0.1.16,terminal-git-init-updates-open-thread,passed,,,,passed,,,passed,6,8521
+0.1.16,terminal-hostname-file-link-opens-its-file,passed,,,,passed,,,passed,1,11096
+0.1.16,terminal-keeps-enter-after-startup-paste,passed,,,,passed,,,passed,8,17192
+0.1.16,terminal-keeps-long-paste-after-startup-answer,passed,,,,passed,,,passed,7,13390
+0.1.16,terminal-large-paste-reaches-program,passed,,,,passed,,,passed,2,11235
+0.1.16,terminal-numlock-off-keypad-navigates,passed,,,,passed,,,passed,3,10930
+0.1.16,terminal-paste-keeps-input-from-other-client-out,passed,,,,passed,,,passed,4,16065
+0.1.16,terminal-program-background-repaints-screen,passed,,,,passed,,,passed,5,11961
+0.1.16,terminal-query-after-viewer-closes,failed,failed,,,failed,,,both failed,8,39632
+0.1.16,terminal-reports-focus-while-enabled,passed,,,,passed,,,passed,6,13072
+0.1.16,terminal-restored-worktree-runs-setup,passed,,,,passed,,,passed,1,13079
+0.1.16,terminal-shows-startup-failure,failed,failed,,,failed,,,both failed,5,25656
+0.1.16,theme-batch-pair-keeps-css,passed,,,,passed,,,passed,8,7231
+0.1.16,theme-batch-renamed-css,passed,,,,passed,,,passed,7,7149
+0.1.16,theme-keep-both-copy-keeps-css,passed,,,,passed,,,passed,2,7947
+0.1.16,theme-renders-escaped-quotation-marks,passed,,,,passed,,,passed,3,7107
+0.1.16,thread-details-agent-tasks-follows-language,passed,,,,passed,,,passed,4,8123
+0.1.16,thread-details-expanded-links-persist,passed,,,,passed,,,passed,5,15723
+0.1.16,thread-find-large-row,failed,failed,,,failed,,,both failed,6,27061
+0.1.16,thread-find-matches-dotted-capital-i,passed,,,,passed,,,passed,6,11484
+0.1.16,thread-find-matches-file-line-range,passed,,,,passed,,,passed,1,10970
+0.1.16,thread-find-paint-bound,passed,,,,passed,,,passed,8,11318
+0.1.16,thread-link-paste-after-list-code,passed,,,,passed,,,passed,7,11835
+0.1.16,thread-opens-by-link,passed,,,,passed,,,passed,2,11097
+0.1.16,thread-search-finds-accented-message,passed,,,,passed,,,passed,3,10638
+0.1.16,thread-search-finds-curly-apostrophe,passed,,,,passed,,,passed,4,10965
+0.1.16,thread-search-keeps-joined-emoji,passed,,,,passed,,,passed,5,11529
+0.1.16,thread-title-keeps-devanagari-conjunct,passed,,,,passed,,,passed,6,8041
+0.1.16,thread-title-keeps-emoji-together,passed,,,,passed,,,passed,1,7360
+0.1.16,thread-title-keeps-khmer-conjunct,passed,,,,passed,,,passed,8,7232
+0.1.16,thread-title-keeps-old-hangul-syllable,passed,,,,passed,,,passed,7,7311
+0.1.16,title-failure-keeps-whole-characters,failed,failed,,passed,failed,,,"both failed, supplemental passed",2,10745
+0.1.16,unborn-commit-dialog-shows-net-counts,passed,,,,passed,,,passed,3,10517
+0.1.16,undo-unpin-keeps-legacy-pin-position,passed,,,,passed,,,passed,6,21560
+0.1.16,usage-close-restores-focus-after-branch-picker,passed,,,,passed,,,passed,4,7330
+0.1.16,usage-close-restores-focus-on-issues,passed,,,,passed,,,passed,5,8259
+0.1.16,usage-counts-pi-session-directory-with-escaped-space,failed,passed,passed,,passed,,,passed,2,7613
+0.1.16,usage-provider-share-follows-app-language,passed,,,,passed,,,passed,6,9504
+0.1.16,utf16-merge-conflict-blocks-commit,passed,,,,passed,,,passed,1,11191
+0.1.16,voice-download-equal-size-still-in-progress,passed,,,,passed,,,passed,8,6825
+0.1.16,voice-language-filter-search-takes-keyboard-open,passed,,,,passed,,,passed,7,7137
+0.1.16,voice-setup-keeps-connected-microphone,failed,failed,,,failed,,,both failed,3,40328
+0.1.16,volta-script-shim-offers-volta-update,failed,passed,passed,,passed,,,passed,5,7869
+0.1.16,webhook-log-keeps-whole-emoji,passed,,,,passed,,,passed,2,9186
+0.1.16,workflow-definition-follows-disk-after-undo,passed,,,,passed,,,passed,3,7990
+0.1.16,workflow-mixed-line-endings-undo-clears-unsaved-changes,passed,,,,passed,,,passed,4,8132
+0.1.16,workflow-run-title-keeps-whole-characters,passed,,,,passed,,,passed,5,10687
+0.1.16,workflow-step-time-follows-app-language,passed,,,,passed,,,passed,6,11187
+0.1.16,workflow-summary-keeps-nested-link-label,passed,,,,passed,,,passed,1,8856
+0.1.16,workspace-default-keeps-unsubmitted-text,passed,,,,passed,,,passed,8,10721
+0.1.16,workspace-import-skips-unreadable-workspace,passed,,,,passed,,,passed,7,7016
+0.1.16,worktree-repositories-filter-takes-keyboard-open,passed,,,,passed,,,passed,2,7648
+0.1.16,worktree-selection-excludes-repositories-without-commits,passed,,,,passed,,,passed,3,7418
+0.1.16,xlsx-clicked-merge-keeps-arrow-navigation-visible,passed,,,,passed,,,passed,4,12200
+0.1.16,xlsx-link-to-merge-keeps-arrow-navigation-visible,passed,,,,passed,,,passed,5,9634
+0.1.16,xlsx-other-tabs-work-after-a-sheet-timeout,passed,,,,passed,,,passed,6,39203
+0.1.16,xlsx-rapid-arrow-keys-advance-both-sheets,passed,,,,passed,,,passed,6,13365
+0.1.16,xlsx-sheet-timeout-keeps-reading-position,passed,,,,passed,,,passed,2,38563
+0.1.17,acp-failed-compaction-drops-cleared-summary,timed-out,timed-out,,passed,timed-out,,,"both failed, supplemental passed",1,305538
+0.1.17,acp-location-only-update-names-edited-file,passed,,,,passed,,,passed,5,8640
+0.1.17,acp-mode-change-keeps-literal-choice,passed,,,,passed,,,passed,6,15411
+0.1.17,acp-question-requires-enough-choices,passed,,,,passed,,,passed,6,23087
+0.1.17,acp-refresh-keeps-deleted-session-removed,passed,,,,passed,,,passed,3,11848
+0.1.17,acp-refused-model-keeps-native-session,failed,failed,,passed,failed,,,"both failed, supplemental passed",8,7755
+0.1.17,acp-session-list-keeps-empty-cursor,passed,,,,passed,,,passed,5,11143
+0.1.17,acp-session-list-keeps-full-pages,passed,,,,passed,,,passed,3,10591
+0.1.17,acp-session-list-keeps-pagination-token,passed,,,,passed,,,passed,8,12428
+0.1.17,acp-short-answer-stays-visible,passed,,,,passed,,,passed,2,8497
+0.1.17,acp-side-chat-switch-keeps-parent-history,passed,,,,passed,,,passed,4,14334
+0.1.17,acp-sign-in-error-keeps-whole-characters,passed,,,,passed,,,passed,6,8045
+0.1.17,acp-title-uses-replacement-after-clear,passed,,,,passed,,,passed,7,10943
+0.1.17,acp-titled-empty-choice-label,passed,,,,passed,,,passed,1,28878
+0.1.17,action-shortcut-error-retries-same-id,passed,,,,passed,,,passed,1,17786
+0.1.17,add-project-tab-reaches-submit,passed,,,,passed,,,passed,5,7334
+0.1.17,add-project-takes-the-draft,passed,,,,passed,,,passed,3,6903
+0.1.17,adding-folder-keeps-current-thread,failed,failed,,passed,failed,,,"both failed, supplemental passed",6,41857
+0.1.17,agent-browser-devtools-port-not-a-server,passed,,,,passed,,,passed,8,11320
+0.1.17,annotated-image-download-uses-new-format,passed,,,,passed,,,passed,2,10402
+0.1.17,appearance-contrast-strengthens-pressed-toggle,passed,,,,passed,,,passed,4,13157
+0.1.17,arabic-lines-in-markdown-fence-read-right-to-left,passed,,,,passed,,,passed,6,11487
+0.1.17,archive-lists-thread-archived-elsewhere,passed,,,,passed,,,passed,7,10557
+0.1.17,archive-member-size-follows-app-language,passed,,,,passed,,,passed,1,9337
+0.1.17,attachment-paste-survives-thread-switch,passed,,,,passed,,,passed,5,13893
+0.1.17,auto-machine-keeps-new-base,flaky,failed,,,passed,,,passed,3,15961
+0.1.17,auto-machine-uses-destination-workspace,passed,,,,passed,,,passed,3,12403
+0.1.17,back-keeps-repository-lookup-dismissed,passed,,,,passed,,,passed,8,11745
+0.1.17,branch-checkout-keeps-draft-workspace,passed,,,,passed,,,passed,2,7388
+0.1.17,branch-checkout-keeps-moved-draft-project,passed,,,,passed,,,passed,4,7431
+0.1.17,branch-picker-distinguishes-colliding-refs,passed,,,,passed,,,passed,6,6911
+0.1.17,branch-picker-drops-deleted-branch,passed,,,,passed,,,passed,7,6168
+0.1.17,branch-picker-keeps-offline-refs,passed,,,,passed,,,passed,1,15286
+0.1.17,branch-picker-sees-external-worktree,passed,,,,passed,,,passed,5,12910
+0.1.17,branch-picker-shortcut-closes-open-popups,passed,,,,passed,,,passed,3,5971
+0.1.17,browser-dialog-keeps-whole-emoji,passed,,,,passed,,,passed,8,14293
+0.1.17,browser-history-keeps-visits-from-both-tabs,failed,failed,,,failed,,,both failed,8,42216
+0.1.17,browser-paste-keeps-whole-flag,passed,,,,passed,,,passed,2,11949
+0.1.17,browser-search-engine-read-only-in-project,passed,,,,passed,,,passed,4,6692
+0.1.17,browser-tab-follows-page-title,passed,,,,passed,,,passed,6,12951
+0.1.17,cancelled-thread-drop-stays-cancelled,passed,,,,passed,,,passed,7,11528
+0.1.17,cancelled-worktree-setup-removes-its-worktree,passed,,,,failed,failed,,both failed,1,5616
+0.1.17,caret-onto-trigger-leaves-keys-with-text,passed,,,,passed,,,passed,5,13704
+0.1.17,changes-breakdown-follows-file-kind,failed,failed,,,failed,,,both failed,7,39681
+0.1.17,changes-follows-in-place-branch-checkout,passed,,,,passed,,,passed,3,10325
+0.1.17,changes-respects-scrolling-while-restoring,passed,,,,passed,,,passed,8,14980
+0.1.17,changes-restores-the-end-of-the-diff,passed,,,,passed,,,passed,2,11045
+0.1.17,chat-file-links-distinguish-normalized-names,passed,,,,passed,,,passed,4,10571
+0.1.17,chat-link-modifiers,passed,,,,passed,,,passed,6,12423
+0.1.17,checkout-failure-details-on-open,passed,,,,passed,,,passed,7,10500
+0.1.17,citation-finds-file-in-overlapping-projects,passed,,,,passed,,,passed,1,12688
+0.1.17,citation-skips-ambiguous-project-files,passed,,,,passed,,,passed,5,10835
+0.1.17,citation-skips-other-project-after-ambiguous-local-search,passed,,,,passed,,,passed,3,10571
+0.1.17,cited-file-tooltip-keeps-size-after-search,passed,,,,passed,,,passed,8,11963
+0.1.17,cleanup-retries-a-recovered-forge,passed,,,,passed,,,passed,2,7647
+0.1.17,cleanup-skips-dangling-log-symlink,passed,,,,passed,,,passed,4,6809
+0.1.17,cli-theme-publish-keeps-existing-directory,passed,,,,passed,,,passed,6,11783
+0.1.17,clone-failure-after-dismissing-progress,passed,,,,passed,,,passed,7,13521
+0.1.17,clone-suggests-ssh-repository-leaf,passed,,,,passed,,,passed,1,7319
+0.1.17,closed-linked-thread-stays-closed-during-pairing,passed,,,,passed,,,passed,5,20820
+0.1.17,closed-settings-stays-closed-on-forward,passed,,,,passed,,,passed,3,13270
+0.1.17,closed-workflow-tab-reopens,failed,failed,,,failed,,,both failed,7,37872
+0.1.17,closing-editor-retries-latest-autosave,passed,,,,passed,,,passed,8,12754
+0.1.17,closing-untouched-browser-panel-floats-nothing,passed,,,,passed,,,passed,2,11812
+0.1.17,codex-login-after-missing-home,passed,,,,passed,,,passed,4,8903
+0.1.17,command-output-keeps-literal-json,passed,,,,passed,,,passed,6,11456
+0.1.17,commit-keeps-result-after-disconnect,passed,,,,passed,,,passed,7,6869
+0.1.17,composer-bom-fenced-thread-link,passed,,,,passed,,,passed,1,11046
+0.1.17,composer-control-shortcut-closes-open-popups,passed,,,,passed,,,passed,5,7321
+0.1.17,composer-indented-closing-fence-stays-one-block,passed,,,,passed,,,passed,3,10323
+0.1.17,composer-paste-to-code-block,passed,,,,passed,,,passed,8,11312
+0.1.17,composer-recalls-paginated-prompts,passed,,,,passed,,,passed,2,14597
+0.1.17,composer-rich-paste-keeps-link,passed,,,,passed,,,passed,4,11253
+0.1.17,composer-thread-link-after-cr-paragraph,passed,,,,passed,,,passed,6,11567
+0.1.17,confirmed-push-keeps-its-branch,passed,,,,passed,,,passed,7,10956
+0.1.17,confirmed-push-uses-its-branch-divergence,passed,,,,passed,,,passed,1,13782
+0.1.17,copied-email-link-keeps-its-address,passed,,,,passed,,,passed,5,11092
+0.1.17,copied-items-within-numbered-list-keep-numbers,passed,,,,passed,,,passed,3,10235
+0.1.17,copied-list-tail-keeps-its-numbers,passed,,,,passed,,,passed,8,11498
+0.1.17,copied-literal-markdown-sends-as-shown,passed,,,,passed,,,passed,2,10480
+0.1.17,copied-multiline-heading-stays-one-heading,passed,,,,passed,,,passed,4,11318
+0.1.17,corrected-telemetry-url-can-be-tested,passed,,,,passed,,,passed,6,7505
+0.1.17,create-mr-keeps-starting-branch,passed,,,,passed,,,passed,6,13377
+0.1.17,custom-model-edits-saved-before-echo-both-persist,failed,failed,,,failed,,,both failed,7,5348
+0.1.17,delete-keeps-new-worktree-owner,passed,,,,passed,,,passed,1,13774
+0.1.17,delete-keeps-worktree-of-archived-thread,passed,,,,passed,,,passed,5,14046
+0.1.17,delete-worktree-of-bare-project,passed,,,,passed,,,passed,3,12608
+0.1.17,device-host-test-keeps-pending-status,passed,,,,passed,,,passed,8,8569
+0.1.17,diagonal-hover-keeps-popups,passed,,,,passed,,,passed,2,12575
+0.1.17,diff-comment-escape-from-button-keeps-sheet,failed,passed,passed,,passed,,,passed,2,10851
+0.1.17,diff-context-menu-preserves-leading-space,passed,,,,passed,,,passed,4,11215
+0.1.17,discarded-thread-draft-stays-discarded,failed,failed,,,failed,,,both failed,2,26899
+0.1.17,dismissed-machine-clone-keeps-new-dialog,passed,,,,passed,,,passed,6,12442
+0.1.17,dismissed-palette-clone-keeps-reopened-palette,failed,failed,,passed,failed,,,"both failed, supplemental passed",6,41484
+0.1.17,dismissed-project-create-keeps-reopened-palette,failed,failed,,passed,failed,,,"both failed, supplemental passed",3,40429
+0.1.17,distinct-same-size-pasted-images-both-attach,passed,,,,passed,,,passed,7,10264
+0.1.17,dmg-lists-files-after-an-empty-volume,passed,,,,passed,,,passed,1,8211
+0.1.17,dmg-lists-files-after-an-unreadable-catalog,passed,,,,passed,,,passed,5,7787
+0.1.17,document-save-keeps-filename-visible,passed,,,,passed,,,passed,3,7029
+0.1.17,docx-contents-link-stays-cancelled-after-returning,passed,,,,passed,,,passed,8,10135
+0.1.17,docx-follows-a-bookmark-chosen-during-layout,passed,,,,passed,,,passed,2,10366
+0.1.17,edit-from-here-dialog-buttons-fit-in-portuguese,passed,,,,passed,,,passed,4,12448
+0.1.17,edit-from-here-keeps-thread-mention,passed,,,,passed,,,passed,6,12674
+0.1.17,editing-default-shortcut-keeps-the-other,passed,,,,passed,,,passed,7,5900
+0.1.17,enter-during-image-compression-sends-after,failed,failed,,,failed,,,both failed,8,26466
+0.1.17,epub-narration-reports-playback-error,passed,,,,passed,,,passed,1,12479
+0.1.17,expanding-visible-diffs-keeps-hidden-tests-folded,passed,,,,passed,,,passed,5,11531
+0.1.17,failed-acp-import-protects-native-session,failed,passed,passed,,passed,,,passed,7,10419
+0.1.17,failed-background-worktree-setup-after-follow-up,passed,,,,passed,,,passed,2,20468
+0.1.17,failed-commit-keeps-excluded-files,failed,failed,,,failed,,,both failed,8,41741
+0.1.17,failed-commit-message-stays-in-its-repository,passed,,,,passed,,,passed,3,11877
+0.1.17,failed-file-autosave-reports-the-error,passed,,,,passed,,,passed,8,8194
+0.1.17,failed-new-branch-commit-keeps-excluded-files,failed,failed,,,failed,,,both failed,7,40622
+0.1.17,failed-pr-checkout-keeps-unsent-prompt,passed,,,,passed,,,passed,2,5920
+0.1.17,feature-commit-keeps-its-starting-base,passed,,,,passed,,,passed,8,13614
+0.1.17,feature-commit-respects-running-checkout,passed,,,,passed,,,passed,1,28436
+0.1.17,file-link-ignores-escaped-paragraph-break,passed,,,,passed,,,passed,4,11015
+0.1.17,file-picker-keeps-newer-file,failed,failed,,,failed,,,both failed,6,11751
+0.1.17,find-reveals-clipped-table-cell,passed,,,,passed,,,passed,7,10406
+0.1.17,finished-disconnect-keeps-current-thread,failed,passed,passed,,passed,,,passed,7,39563
+0.1.17,finished-pr-checkout-keeps-new-dialog,passed,,,,passed,,,passed,1,11123
+0.1.17,finished-workspace-move-keeps-new-dialog,passed,,,,passed,,,passed,5,15269
+0.1.17,first-commit-updates-worktree-draft,passed,,,,passed,,,passed,3,7345
+0.1.17,first-send-keeps-sidebar-scroll,passed,,,,passed,,,passed,3,18218
+0.1.17,first-stroke-blocks-gallery-navigation,failed,failed,,,failed,,,both failed,8,7097
+0.1.17,folder-project-pull-request-link-shows-hover-card,passed,,,,passed,,,passed,2,10592
+0.1.17,fork-pr-checkout-uses-its-own-worktree,passed,,,,passed,,,passed,4,7272
+0.1.17,fork-request-found-for-local-tracking-branch,passed,,,,passed,,,passed,6,10584
+0.1.17,fork-title-follows-language,passed,,,,passed,,,passed,7,11083
+0.1.17,fork-title-regenerates-from-inherited-history,failed,failed,,,failed,,,both failed,7,25288
+0.1.17,github-closing-pr-after-first-page,passed,,,,passed,,,passed,1,12198
+0.1.17,handoff-picks-project-on-linked-machine,passed,,,,passed,,,passed,1,13618
+0.1.17,held-scheduled-occurrence,passed,,,,passed,,,passed,6,148500
+0.1.17,hermes-wrapper-keeps-background-reply,passed,,,,passed,,,passed,5,8460
+0.1.17,history-reveals-thread-after-pull-requests,passed,,,,passed,,,passed,3,10451
+0.1.17,history-reveals-thread-after-unsent-draft,failed,passed,failed,passed,failed,,,supplemental passed,2,39944
+0.1.17,holding-stash-delete-keeps-other-prompts,passed,,,,passed,,,passed,8,7100
+0.1.17,holding-stash-shortcut-keeps-prompt-saved,passed,,,,passed,,,passed,2,5791
+0.1.17,home-path-tool-rows-show-as-written,failed,failed,,,failed,,,both failed,6,22832
+0.1.17,html-report-in-dot-folder,passed,,,,passed,,,passed,4,11735
+0.1.17,ident-diff-expands-unchanged-lines,passed,,,,passed,,,passed,6,11598
+0.1.17,idle-terminal-label-follows-language,passed,,,,passed,,,passed,7,14089
+0.1.17,ignored-bracket-path-keeps-file-tree-status,passed,,,,passed,,,passed,1,10794
+0.1.17,ignored-file-search-reaches-large-inventory,failed,passed,passed,,passed,,,passed,3,9781
+0.1.17,ime-typing-keeps-the-current-thread,passed,,,,passed,,,passed,5,11024
+0.1.17,indented-code-keeps-file-link-label-short,passed,,,,passed,,,passed,3,9698
+0.1.17,inside-repository-diff-opens-workspace-file,passed,,,,passed,,,passed,8,11300
+0.1.17,issue-and-pull-request-panel-shortcuts-respect-tab-menus,passed,,,,passed,,,passed,2,7141
+0.1.17,issue-link-picker-explains-older-remote-thread,passed,,,,passed,,,passed,4,13591
+0.1.17,issue-link-picker-finds-accented-thread,passed,,,,passed,,,passed,6,10848
+0.1.17,issues-comment-error-drops-operation-prefix,passed,,,,passed,,,passed,7,6070
+0.1.17,issues-failed-refresh-keeps-loaded-comments,passed,,,,passed,,,passed,1,6690
+0.1.17,issues-invalid-host-keeps-page,passed,,,,passed,,,passed,5,6218
+0.1.17,issues-refresh-discards-pending-older-comments,passed,,,,passed,,,passed,3,6837
+0.1.17,issues-refresh-ignores-stale-load-more,failed,failed,,,failed,,,both failed,8,6791
+0.1.17,issues-refresh-reads-new-azure-state,failed,passed,passed,,passed,,,passed,1,8232
+0.1.17,issues-retry-keeps-pending-environment,passed,,,,passed,,,passed,2,10726
+0.1.17,issues-shortcut-toggles-right-panel,passed,,,,passed,,,passed,4,6583
+0.1.17,issues-shows-failed-refresh,passed,,,,passed,,,passed,6,6601
+0.1.17,labs-boring-sidebar-read-only-in-project,failed,failed,,,failed,,,both failed,4,35754
+0.1.17,large-csv-keeps-position-at-wrapped-end,passed,,,,passed,,,passed,7,11198
+0.1.17,large-gbk-draft-attachment-previews,passed,,,,passed,,,passed,1,7837
+0.1.17,large-log-keeps-reading-position-after-line-link,passed,,,,passed,,,passed,5,11580
+0.1.17,late-file-pick-keeps-focus-in-current-thread,passed,,,,passed,,,passed,3,14001
+0.1.17,late-model-start-failure-keeps-new-image-sendable,passed,,,,passed,,,passed,4,19604
+0.1.17,late-model-start-failure-keeps-new-prompt-sendable,failed,passed,passed,,passed,,,passed,8,19581
+0.1.17,late-queued-edit-keeps-focus,passed,,,,passed,,,passed,2,26816
+0.1.17,late-workflow-delete-keeps-current-file,passed,,,,passed,,,passed,2,7707
+0.1.17,linear-settings-name-another-team,passed,,,,passed,,,passed,4,6886
+0.1.17,linked-items-unlink-keeps-scroll,passed,,,,failed,failed,,both failed,6,43642
+0.1.17,linked-pull-request-tab-shows-merged-state,failed,failed,,,failed,,,both failed,8,43307
+0.1.17,linked-thread-connects-before-fallback-timeout,passed,,,,passed,,,passed,7,14779
+0.1.17,linked-thread-retry-reads-again,passed,,,,passed,,,passed,1,15093
+0.1.17,live-thought-keeps-literal-double-asterisks,passed,,,,passed,,,passed,3,21934
+0.1.17,long-pr-description-keeps-video-preview,failed,failed,,,failed,,,both failed,5,6049
+0.1.17,long-search-keeps-whole-characters,passed,,,,passed,,,passed,3,6474
+0.1.17,machine-switch-keeps-selected-models,passed,,,,passed,,,passed,8,14806
+0.1.17,machine-switch-reads-workspace-default,failed,passed,passed,,passed,,,passed,7,11562
+0.1.17,markdown-file-link-after-bare-anchor,passed,,,,passed,,,passed,2,10768
+0.1.17,markdown-first-multiline-definition,passed,,,,passed,,,passed,4,11623
+0.1.17,markdown-footnote-finds-quoted-definition,passed,,,,passed,,,passed,6,11669
+0.1.17,markdown-footnote-in-numbered-item,passed,,,,passed,,,passed,7,10718
+0.1.17,markdown-footnote-in-tab-indented-list-paragraph,passed,,,,passed,,,passed,1,10951
+0.1.17,markdown-inline-tag-before-fence,passed,,,,passed,,,passed,5,12446
+0.1.17,markdown-reference-after-closed-fence-in-numbered-item,passed,,,,passed,,,passed,3,10705
+0.1.17,markdown-reference-after-indented-heading,passed,,,,passed,,,passed,8,11602
+0.1.17,markdown-reference-after-list-fence,passed,,,,passed,,,passed,2,6640
+0.1.17,markdown-reference-after-two-space-fence,passed,,,,passed,,,passed,4,11590
+0.1.17,markdown-reference-definition-in-blockquote,passed,,,,passed,,,passed,6,11568
+0.1.17,mention-finds-older-linked-thread,failed,passed,passed,,passed,,,passed,8,38450
+0.1.17,merged-request-recognizes-local-head,passed,,,,passed,,,passed,7,6905
+0.1.17,merged-request-reuses-its-recorded-head,passed,,,,passed,,,passed,1,7379
+0.1.17,missing-nested-worktree-restore-details,passed,,,,passed,,,passed,5,12904
+0.1.17,moved-draft-loads-project-workspace,passed,,,,passed,,,passed,3,6088
+0.1.17,navigation-shortcuts-work-from-composer,passed,,,,passed,,,passed,8,13474
+0.1.17,negated-pending-status-keeps-pull-request-results,passed,,,,passed,,,passed,2,6532
+0.1.17,nested-pr-worktree-leaves-shared-checkout-alone,passed,,,,passed,,,passed,4,7816
+0.1.17,notebook-erases-after-tab,passed,,,,passed,,,passed,6,7920
+0.1.17,notebook-erases-with-nul-padding,passed,,,,passed,,,passed,7,7971
+0.1.17,notebook-recognizes-julia-kernel,passed,,,,passed,,,passed,1,8336
+0.1.17,notebook-redraw-keeps-leading-combining-mark,passed,,,,passed,,,passed,5,11705
+0.1.17,notebook-saved-output-keeps-terminal-controls-hidden,passed,,,,passed,,,passed,3,7132
+0.1.17,notebook-shows-saved-output-in-tall-preview,passed,,,,passed,,,passed,8,12760
+0.1.17,notebook-shows-visible-saved-output,passed,,,,passed,,,passed,2,12134
+0.1.17,ods-select-all-copies-offscreen-cells,passed,,,,passed,,,passed,4,7695
+0.1.17,ods-time-cell-shows-its-value,failed,passed,passed,,passed,,,passed,6,11873
+0.1.17,odt-preview-expands-repeated-table-cells,passed,,,,passed,,,passed,6,12457
+0.1.17,odt-preview-keeps-roman-list-markers,passed,,,,passed,,,passed,7,11107
+0.1.17,odt-preview-list-start,passed,,,,passed,,,passed,1,12211
+0.1.17,offline-settle-keeps-newer-pin-order,passed,,,,passed,,,passed,5,13240
+0.1.17,open-branch-picker-finds-newly-fetched-refs,passed,,,,passed,,,passed,5,36980
+0.1.17,opencode-background-result-wakes-thread,passed,,,,passed,,,passed,3,7198
+0.1.17,orphan-worktree-cleanup-refreshes-size,passed,,,,passed,,,passed,8,6835
+0.1.17,overlapping-image-pastes-keep-order,failed,failed,,,failed,,,both failed,7,24661
+0.1.17,overlapping-project-action-imports-both-persist,passed,,,,passed,,,passed,2,10289
+0.1.17,oversized-markdown-block-has-no-footnote-backlink,passed,,,,passed,,,passed,4,11662
+0.1.17,padded-website-link-keeps-thread-url-label,passed,,,,passed,,,passed,6,11883
+0.1.17,pairing-completion-keeps-reopened-dialog,passed,,,,passed,,,passed,7,7022
+0.1.17,panel-conditioned-enter-still-sends,passed,,,,passed,,,passed,1,11845
+0.1.17,partial-commit-clears-message-after-index-error,passed,,,,passed,,,passed,8,13814
+0.1.17,partial-commit-keeps-excluded-staging,failed,failed,,,failed,,,both failed,2,40699
+0.1.17,partially-removed-pull-request-labels,passed,,,,passed,,,passed,5,9289
+0.1.17,pasted-thread-link-with-nested-brackets,passed,,,,passed,,,passed,3,11825
+0.1.17,pending-read-image-shows-loading-frame,passed,,,,passed,,,passed,8,8004
+0.1.17,pending-terminal-input-follows-language-change,passed,,,,passed,,,passed,2,10690
+0.1.17,pi-catalog-gap-keeps-chosen-model,passed,,,,passed,,,passed,4,7387
+0.1.17,pr-checkout-keeps-moved-draft-branch,passed,,,,passed,,,passed,6,8589
+0.1.17,pr-video-url-inside-inline-code,failed,failed,,,failed,,,both failed,7,5785
+0.1.17,pr-worktree-refresh-keeps-a-branch-switched-during-fetch,passed,,,,passed,,,passed,1,7518
+0.1.17,preview-copy-all,passed,,,,passed,,,passed,5,12279
+0.1.17,project-action-draft-survives-failed-import,passed,,,,passed,,,passed,3,10525
+0.1.17,project-monogram-keeps-tai-tham-stack,passed,,,,passed,,,passed,8,6740
+0.1.17,proposed-plan-omits-underlined-summary,timed-out,failed,,passed,timed-out,,,"both failed, supplemental passed",2,303855
+0.1.17,proposed-plan-title-ignores-fenced-heading,timed-out,timed-out,,passed,timed-out,,,"both failed, supplemental passed",3,303831
+0.1.17,proposed-plan-title-once-after-code,timed-out,timed-out,,passed,timed-out,,,"both failed, supplemental passed",4,304798
+0.1.17,proposed-plan-title-once-after-comment,timed-out,timed-out,,passed,timed-out,,,"both failed, supplemental passed",5,304534
+0.1.17,pull-request-checkout-error-follows-reference,passed,,,,passed,,,passed,2,6866
+0.1.17,pull-request-filters-keep-whole-graphemes,failed,passed,passed,,passed,,,passed,1,8090
+0.1.17,pull-request-label-picker-affects-typed-search,passed,,,,passed,,,passed,4,8431
+0.1.17,pull-request-line-link-finishes-after-reconnect,passed,,,,passed,,,passed,6,8398
+0.1.17,pull-request-search-keeps-whole-characters,passed,,,,passed,,,passed,7,6850
+0.1.17,pull-requests-continue-after-repository-error,passed,,,,passed,,,passed,1,10379
+0.1.17,pull-requests-keep-failed-continuation,passed,,,,passed,,,passed,5,10981
+0.1.17,queued-diff-comment-follows-quoted-line,passed,,,,passed,,,passed,3,10677
+0.1.17,queued-edit-keeps-thread-mention,passed,,,,passed,,,passed,7,27640
+0.1.17,queued-edit-left-with-only-its-reply-stays-open,failed,passed,passed,,passed,,,passed,1,15731
+0.1.17,queued-edit-uses-selected-model,passed,,,,passed,,,passed,4,27928
+0.1.17,queued-message-shows-file-mention-by-name,passed,,,,passed,,,passed,8,17002
+0.1.17,queued-message-starts-after-checkpoint-write-fails,passed,,,,passed,,,passed,4,29203
+0.1.17,quoted-thread-search-excludes-longer-accented-message-word,passed,,,,passed,,,passed,2,12596
+0.1.17,quoted-thread-search-excludes-longer-accented-title,passed,,,,passed,,,passed,4,11175
+0.1.17,quoted-thread-search-excludes-longer-hindi-title,passed,,,,passed,,,passed,6,12204
+0.1.17,quoted-thread-search-finds-accents-inside-message-words,passed,,,,passed,,,passed,7,11541
+0.1.17,quoted-thread-search-finds-decomposed-accent-inside-title-word,passed,,,,passed,,,passed,1,10600
+0.1.17,quoted-thread-search-finds-decomposed-accents,passed,,,,passed,,,passed,5,12618
+0.1.17,quoted-thread-search-finds-decomposed-acronym-title,passed,,,,passed,,,passed,3,11479
+0.1.17,read-unencoded-delegated-thread,passed,,,,passed,,,passed,8,6101
+0.1.17,reconnect-survives-config-stream-failing-while-interrupted,passed,,,,passed,,,passed,2,19013
+0.1.17,rejected-theme-file-supersedes-earlier-read,passed,,,,passed,,,passed,4,6951
+0.1.17,relative-citation-opens-punctuated-file,passed,,,,passed,,,passed,6,11836
+0.1.17,reload-before-side-chat-retry,passed,,,,passed,,,passed,2,23773
+0.1.17,removed-environment-closes-its-toasts,failed,passed,passed,,passed,,,passed,8,24261
+0.1.17,removed-image-failure-keeps-send,passed,,,,passed,,,passed,7,10599
+0.1.17,removing-environment-clears-permission-notice,failed,passed,passed,,passed,,,passed,3,9886
+0.1.17,renamed-fork-keeps-its-name,passed,,,,passed,,,passed,1,11198
+0.1.17,renamed-gzip-tar-keeps-archive-entries,passed,,,,passed,,,passed,5,8003
+0.1.17,rendered-markdown-keeps-reading-position,passed,,,,passed,,,passed,3,11797
+0.1.17,reopen-closed-tab-finds-older-settled-thread,passed,,,,passed,,,passed,4,30560
+0.1.17,reopened-repository-row-shows-terminal-changes,passed,,,,passed,,,passed,5,28548
+0.1.17,reopening-browser-keeps-the-newer-thread,passed,,,,passed,,,passed,8,13936
+0.1.17,replay-turn-streams,passed,,,,passed,,,passed,2,11597
+0.1.17,repository-lookup-keeps-corrected-name,failed,failed,,,failed,,,both failed,4,11668
+0.1.17,restored-settings-directory-stays-live,passed,,,,passed,,,passed,6,7827
+0.1.17,restored-theme-directory-stays-live,passed,,,,passed,,,passed,7,6629
+0.1.17,restored-worktree-keeps-push-remote-commits,passed,,,,passed,,,passed,1,12250
+0.1.17,restored-worktree-retries-failed-setup,passed,,,,passed,,,passed,5,11425
+0.1.17,restored-worktree-retries-interrupted-checkout-hook,passed,,,,passed,,,passed,3,11875
+0.1.17,restored-worktree-retries-interrupted-submodules,passed,,,,passed,,,passed,8,13041
+0.1.17,restored-worktree-setup-after-failed-hook,passed,,,,passed,,,passed,2,11085
+0.1.17,returning-to-diff-keeps-commit-repository,passed,,,,passed,,,passed,4,11717
+0.1.17,returning-to-draft-finds-new-tracked-repository,failed,failed,,,failed,,,both failed,4,37486
+0.1.17,review-comment-preserves-lines-across-hunks,failed,failed,,,failed,,,both failed,4,42531
+0.1.17,rtf-empty-page-break-group-keeps-paragraph,passed,,,,passed,,,passed,6,8107
+0.1.17,rtf-grouped-page-break-keeps-following-paragraph,failed,passed,passed,,passed,,,passed,8,8206
+0.1.17,rtf-page-break-before-persists,passed,,,,passed,,,passed,7,11263
+0.1.17,rtf-preview-decodes-gb18030,passed,,,,passed,,,passed,1,11936
+0.1.17,rtf-preview-keeps-named-text-characters,passed,,,,passed,,,passed,5,11258
+0.1.17,sandbox-file-link-opens-preview,passed,,,,passed,,,passed,3,10395
+0.1.17,saved-file-shows-external-edit,passed,,,,passed,,,passed,8,12146
+0.1.17,saved-font-allows-escape,passed,,,,passed,,,passed,2,5855
+0.1.17,scheduled-task-base-branch-finds-fetched-refs,passed,,,,passed,,,passed,6,37125
+0.1.17,scheduled-task-base-branch-keeps-search-pending,failed,passed,passed,,passed,,,passed,8,8231
+0.1.17,scheduled-worktree-keeps-many-tracked-repositories,passed,,,,passed,,,passed,4,8671
+0.1.17,scratch-folder-follows-language,failed,failed,,,failed,,,both failed,7,38904
+0.1.17,scroll-to-end-stays-with-its-thread,passed,,,,passed,,,passed,5,20550
+0.1.17,secret-check-keeps-new-attempt-pending,passed,,,,passed,,,passed,6,7959
+0.1.17,semicolon-csv-after-blank-line,passed,,,,passed,,,passed,7,10789
+0.1.17,semicolon-csv-keeps-names-in-one-column,passed,,,,passed,,,passed,1,11138
+0.1.17,sent-file-mention-punctuated-name-opens-file,passed,,,,passed,,,passed,5,11175
+0.1.17,sent-message-keeps-leading-spaces,passed,,,,passed,,,passed,3,10631
+0.1.17,server-preview-app-link-stops-loading,passed,,,,passed,,,passed,8,13813
+0.1.17,short-window-file-suggestions-reach-last-file,failed,passed,passed,,passed,,,passed,4,12019
+0.1.17,shrunk-window-file-suggestions-reach-first-file,passed,,,,passed,,,passed,2,10130
+0.1.17,side-chat-lost-send-confirmation,passed,,,,passed,,,passed,7,20168
+0.1.17,side-chat-retry-does-not-leave-empty-fork,passed,,,,passed,,,passed,4,15836
+0.1.17,side-panel-preserves-reading-position,passed,,,,passed,,,passed,6,12527
+0.1.17,side-panel-scroll-arrows-hide-when-tabs-fit,passed,,,,passed,,,passed,7,13277
+0.1.17,side-panel-tab-drag-stays-with-its-thread,passed,,,,passed,,,passed,7,12456
+0.1.17,sidebar-drag-escape-announces-cancellation,passed,,,,passed,,,passed,1,7015
+0.1.17,sidebar-drag-escape-keeps-pull-requests-open,passed,,,,passed,,,passed,5,13357
+0.1.17,slow-added-project-takes-the-draft,passed,,,,passed,,,passed,3,10644
+0.1.17,slower-pull-request-reference-keeps-newer-selection,passed,,,,passed,,,passed,8,7594
+0.1.17,stash-enter-restores-highlighted-prompt,passed,,,,passed,,,passed,2,6199
+0.1.17,steered-compact-waits-for-turn,passed,,,,passed,,,passed,3,33907
+0.1.17,stopped-question-keeps-preparing-image,failed,failed,,,failed,,,both failed,2,37362
+0.1.17,stopped-worktree-turn-sends-in-checkout,failed,failed,,,failed,,,both failed,6,5644
+0.1.17,successful-autosave-clears-outdated-save-error,passed,,,,passed,,,passed,4,14861
+0.1.17,symlinked-themes-follow-grandparent-restore,passed,,,,passed,,,passed,6,7778
+0.1.17,task-folder-adds-repository-with-trailing-space,passed,,,,failed,failed,,both failed,7,4665
+0.1.17,terminal-answers-query-after-output-backlog,passed,,,,passed,,,passed,1,13393
+0.1.17,terminal-bare-filename-opens-its-location,passed,,,,passed,,,passed,5,10224
+0.1.17,terminal-closed-behind-file-tab,failed,passed,passed,,passed,,,passed,5,11395
+0.1.17,terminal-closed-elsewhere-leaves-drawer,passed,,,,passed,,,passed,3,11997
+0.1.17,terminal-closed-while-loading-leaves-panel,passed,,,,passed,,,passed,8,11976
+0.1.17,terminal-ctrl-c-interrupts-split-startup-paste,passed,,,,passed,,,passed,2,11282
+0.1.17,terminal-drags-tmux-pane-divider,flaky,passed,passed,,passed,,,passed,6,11769
+0.1.17,terminal-excerpt-title-follows-language,passed,,,,passed,,,passed,4,8635
+0.1.17,terminal-file-uri-opens-its-exact-file,passed,,,,passed,,,passed,6,12723
+0.1.17,terminal-git-init-updates-open-thread,passed,,,,passed,,,passed,7,6569
+0.1.17,terminal-hostname-file-link-opens-its-file,passed,,,,passed,,,passed,1,10696
+0.1.17,terminal-keeps-enter-after-startup-paste,passed,,,,passed,,,passed,5,16206
+0.1.17,terminal-keeps-long-paste-after-startup-answer,passed,,,,passed,,,passed,3,12597
+0.1.17,terminal-large-paste-reaches-program,failed,passed,passed,,passed,,,passed,1,10885
+0.1.17,terminal-numlock-off-keypad-navigates,passed,,,,passed,,,passed,8,11637
+0.1.17,terminal-paste-keeps-input-from-other-client-out,passed,,,,passed,,,passed,2,14400
+0.1.17,terminal-program-background-repaints-screen,passed,,,,passed,,,passed,4,11795
+0.1.17,terminal-query-after-viewer-closes,failed,failed,,,failed,,,both failed,5,38798
+0.1.17,terminal-reports-focus-while-enabled,passed,,,,passed,,,passed,6,12127
+0.1.17,terminal-restored-worktree-runs-setup,passed,,,,passed,,,passed,7,11408
+0.1.17,terminal-shows-startup-failure,failed,failed,,,failed,,,both failed,5,24833
+0.1.17,theme-batch-pair-keeps-css,passed,,,,passed,,,passed,1,6688
+0.1.17,theme-batch-renamed-css,passed,,,,passed,,,passed,5,6404
+0.1.17,theme-keep-both-copy-keeps-css,passed,,,,passed,,,passed,3,7861
+0.1.17,theme-renders-escaped-quotation-marks,passed,,,,passed,,,passed,8,7252
+0.1.17,thread-details-agent-tasks-follows-language,passed,,,,passed,,,passed,2,7030
+0.1.17,thread-details-expanded-links-persist,passed,,,,passed,,,passed,4,14045
+0.1.17,thread-find-large-row,failed,failed,,,failed,,,both failed,8,26520
+0.1.17,thread-find-matches-dotted-capital-i,passed,,,,passed,,,passed,6,11274
+0.1.17,thread-find-matches-file-line-range,passed,,,,passed,,,passed,7,10362
+0.1.17,thread-find-paint-bound,passed,,,,passed,,,passed,1,10367
+0.1.17,thread-link-paste-after-list-code,passed,,,,passed,,,passed,5,10780
+0.1.17,thread-opens-by-link,passed,,,,passed,,,passed,3,11215
+0.1.17,thread-search-finds-accented-message,passed,,,,passed,,,passed,8,11251
+0.1.17,thread-search-finds-curly-apostrophe,passed,,,,passed,,,passed,2,10192
+0.1.17,thread-search-keeps-joined-emoji,passed,,,,passed,,,passed,4,11553
+0.1.17,thread-title-keeps-devanagari-conjunct,passed,,,,passed,,,passed,6,7133
+0.1.17,thread-title-keeps-emoji-together,passed,,,,passed,,,passed,7,6108
+0.1.17,thread-title-keeps-khmer-conjunct,passed,,,,passed,,,passed,1,6958
+0.1.17,thread-title-keeps-old-hangul-syllable,passed,,,,passed,,,passed,5,6425
+0.1.17,title-failure-keeps-whole-characters,failed,failed,,passed,failed,,,"both failed, supplemental passed",3,10838
+0.1.17,unborn-commit-dialog-shows-net-counts,passed,,,,passed,,,passed,8,10935
+0.1.17,undo-unpin-keeps-legacy-pin-position,passed,,,,passed,,,passed,7,18999
+0.1.17,usage-close-restores-focus-after-branch-picker,passed,,,,passed,,,passed,2,7147
+0.1.17,usage-close-restores-focus-on-issues,passed,,,,passed,,,passed,4,6880
+0.1.17,usage-counts-pi-session-directory-with-escaped-space,passed,,,,passed,,,passed,6,7418
+0.1.17,usage-provider-share-follows-app-language,failed,passed,passed,,passed,,,passed,5,7744
+0.1.17,utf16-merge-conflict-blocks-commit,passed,,,,passed,,,passed,7,10549
+0.1.17,voice-download-equal-size-still-in-progress,passed,,,,passed,,,passed,1,6556
+0.1.17,voice-language-filter-search-takes-keyboard-open,passed,,,,passed,,,passed,5,6628
+0.1.17,voice-setup-keeps-connected-microphone,failed,failed,,,failed,,,both failed,1,40430
+0.1.17,volta-script-shim-offers-volta-update,passed,,,,passed,,,passed,3,6722
+0.1.17,webhook-log-keeps-whole-emoji,passed,,,,passed,,,passed,8,9309
+0.1.17,workflow-definition-follows-disk-after-undo,passed,,,,passed,,,passed,2,7964
+0.1.17,workflow-mixed-line-endings-undo-clears-unsaved-changes,passed,,,,passed,,,passed,4,7600
+0.1.17,workflow-run-title-keeps-whole-characters,passed,,,,passed,,,passed,6,7947
+0.1.17,workflow-step-time-follows-app-language,passed,,,,passed,,,passed,7,8782
+0.1.17,workflow-summary-keeps-nested-link-label,passed,,,,passed,,,passed,1,7702
+0.1.17,workspace-default-keeps-unsubmitted-text,passed,,,,passed,,,passed,5,9943
+0.1.17,workspace-import-skips-unreadable-workspace,passed,,,,passed,,,passed,3,6731
+0.1.17,worktree-repositories-filter-takes-keyboard-open,passed,,,,passed,,,passed,8,7613
+0.1.17,worktree-selection-excludes-repositories-without-commits,passed,,,,passed,,,passed,2,7050
+0.1.17,xlsx-clicked-merge-keeps-arrow-navigation-visible,passed,,,,passed,,,passed,4,12606
+0.1.17,xlsx-link-to-merge-keeps-arrow-navigation-visible,passed,,,,passed,,,passed,6,8384
+0.1.17,xlsx-other-tabs-work-after-a-sheet-timeout,passed,,,,passed,,,passed,6,38334
+0.1.17,xlsx-rapid-arrow-keys-advance-both-sheets,passed,,,,passed,,,passed,7,11536
+0.1.17,xlsx-sheet-timeout-keeps-reading-position,passed,,,,passed,,,passed,8,38653

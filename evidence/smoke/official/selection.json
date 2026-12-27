@@ -1,0 +1,17 @@
+{
+  "commit": "7d83e0cad934e53da313b1e4e410695d9706669d",
+  "suite": "smoke",
+  "target": "official",
+  "tests": [
+    "scenarios/add-project-tab-reaches-submit.e2e.ts",
+    "scenarios/adding-folder-keeps-current-thread.e2e.ts",
+    "scenarios/appearance-contrast-strengthens-pressed-toggle.e2e.ts",
+    "scenarios/archive-lists-thread-archived-elsewhere.e2e.ts",
+    "scenarios/browser-tab-follows-page-title.e2e.ts",
+    "scenarios/chat-link-modifiers.e2e.ts",
+    "scenarios/closed-settings-stays-closed-on-forward.e2e.ts",
+    "scenarios/editing-default-shortcut-keeps-the-other.e2e.ts",
+    "scenarios/navigation-shortcuts-work-from-composer.e2e.ts",
+    "scenarios/sidebar-drag-escape-announces-cancellation.e2e.ts"
+  ]
+}

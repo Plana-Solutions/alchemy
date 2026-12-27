@@ -1,0 +1,24 @@
+{
+  "source": "54176e70b6bb031fc0ce89f5c10a1a011b7a0f61",
+  "distilled": "5213c10a36882d7eb3b5c6ca6ee891e2b1cfda8b",
+  "sourceLockSha256": "52f2a436427b93bc432100a055fe589037eb83b5c4e4a575604ffec4e9f359eb",
+  "sdk": "@alchemy.run/t3code@2.0.0-beta.88",
+  "tarballSha256": "607bc755302f62b6a5f093df22cbe6b01e0e375aed4cf9ab5765926f6ec4811c",
+  "alchemy": "2.0.0-beta.88",
+  "t3": "0.1.17",
+  "upstream": {
+    "commit": "7d83e0cad934e53da313b1e4e410695d9706669d",
+    "archives": {
+      "darwin-arm64": "602fd5e77515e30f04c9f1b08b7e2ea6f4a1cd8a32b4f375d0d669dd030f8cec",
+      "linux-arm64": "16e3f22dcad0a3263d8c8908961ab085a7ccdfcbc69abd9400f262a7def0f931",
+      "linux-x64": "bf4f5fb427ccc44d980f67884252febc8f34f5902ac07734c1cac2b2b33f332e",
+      "win32-arm64": "284cbef4643438045bfa778d6654d18f394cd0b2707201167fe24d49a6b36e5f",
+      "win32-x64": "9ac0650518e96406ea44c5d81dc5ab4e6baf31637a054fdf0e7ddf00bb18295a"
+    }
+  },
+  "desktopLinuxX64Sha256": "95b89aa63ab319dca5c8179750d07d23b8fbc1ee0d5069101e7a40997e9269c4",
+  "node": "v24.24.0",
+  "npm": "11.21.3",
+  "agent": "claude-sonnet-5-6",
+  "platform": "linux-x64"
+}

@@ -1,0 +1,18 @@
+==> install (+0s)
+==> format (+0s)
+All matched files use the correct format.
+==> typecheck (+1s)
+==> lint (+43s)
+All provider factories have fully-resolved requirements.
+==> core engine tests (+84s)
+Tests: 0 failed | 782 passed (2 files, 11.5s)
+==> package tests (+99s)
+==> domain tests (+106s)
+Tests: 0 failed | 649 passed (43 files, 44.4s)
+==> cli tests (+154s)
+Tests: 0 failed | 39 passed (2 files, 21.2s)
+Tests: 0 failed | 3 passed (1 files, 2.5s)
+==> docs and exports (+185s)
+All API JSDocs are normalized.
+==> done (+332s)
+command complete in 5m32.699s total=5m44.127s

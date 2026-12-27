@@ -1,0 +1,8 @@
+0.1.17 web
+FAIL   unit  src/bundledDev.test.ts > initializes React refresh before a shared UI chunk runs in bundled dev
+FAIL   unit  src/main.test.ts > reloads only once when a lazy chunk fails after every boot
+Tests  2 failed | 5663 passed (5665)
+0.1.17 web-fixtures
+Tests  5665 passed (5665)
+0.1.16 web-fixtures
+web16       Tests  4882 passed (4882)
