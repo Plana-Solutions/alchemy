@@ -150,16 +150,39 @@ describe("Split model forwarding", { tags: ["unit", "provider:nanocode"] }, () =
               },
               {
                 role: "user",
-                content: [{ type: "tool_result", tool_use_id: "toolu_read", content: [document] }],
+                content: [
+                  { type: "text", text: "Before" },
+                  {
+                    type: "tool_result",
+                    tool_use_id: "toolu_read",
+                    content: [
+                      { type: "text", text: "first" },
+                      document,
+                      { type: "text", text: "" },
+                      { type: "text", text: "last" },
+                    ],
+                  },
+                  { type: "text", text: "After" },
+                ],
               },
             ],
           }),
         );
         expect(response.status).toBe(200);
         yield* Effect.promise(() => response.text());
-        const parts = prompts[0]!.content.flatMap((message) =>
-          message.role === "user" ? message.content : [],
+        expect(prompts[0]!.content.at(-2)).toMatchObject({
+          role: "tool",
+          content: [{ type: "tool-result", name: "read", result: "first\n\nlast" }],
+        });
+        const users = prompts[0]!.content.flatMap((message) =>
+          message.role === "user" ? [message.content] : [],
         );
+        expect(users[1]).toEqual([
+          expect.objectContaining({ type: "text", text: "Before" }),
+          ...users[0]!.slice(1),
+          expect.objectContaining({ type: "text", text: "After" }),
+        ]);
+        const parts = users.flat();
         const files = parts.filter((part) => part.type === "file");
         const texts = parts.flatMap((part) => (part.type === "text" ? [part.text] : []));
         if (options.pdfs) {
