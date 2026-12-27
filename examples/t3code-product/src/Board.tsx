@@ -1,7 +1,6 @@
 import * as UI from "@alchemy.run/t3code/UI";
 import * as Effect from "effect/Effect";
 import { useState } from "react";
-import { defaults } from "./Api.ts";
 import { askForUpdate } from "./Chat.tsx";
 import { Desk } from "./Desk.ts";
 import "./board.css";
@@ -88,7 +87,7 @@ export const Board = Effect.gen(function* () {
   const desk = yield* Desk;
   return function Board({ path }: { readonly path: string }) {
     const { ready, projects, threads, connections } = UI.useSnapshot();
-    const { showDone } = UI.useStream(desk.preferences) ?? defaults;
+    const { showDone } = UI.useStream(desk.preferences) ?? desk.currentPreferences();
     const reports = UI.useStream(desk.reports);
     const project = projects.find((p) => p.projectId === path);
     // Foreman's server starts tasks in its own T3 Code, not in others a person has connected.

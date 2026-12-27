@@ -31,6 +31,8 @@ const make = Effect.gen(function* () {
   return {
     /** What each agent last said about its work, as it says it. */
     reports: SubscriptionRef.changes(reports) as Stream.Stream<Reports>,
+    // A board can reopen before its stream subscription starts.
+    currentPreferences: () => SubscriptionRef.getUnsafe(preferences),
     preferences: SubscriptionRef.changes(preferences) as Stream.Stream<Preferences>,
     change: (change: PreferencesChange) =>
       Effect.flatMap(api.changePreferences({ payload: change }), (saved) =>
