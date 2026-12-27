@@ -38,6 +38,7 @@ import { Transport } from "nanocode-ts/client";
 import { ModelUnavailable, RecoveryError, UnsupportedAttachment } from "./Errors.ts";
 import { itemOf, Progress, publishedProgress } from "./internal/history.ts";
 import { messagesStream } from "./internal/model.ts";
+import { queueSnapshot } from "./internal/queue.ts";
 import * as Retry from "./internal/retry.ts";
 import { store } from "./internal/store.ts";
 import { modelCall, timings, type SessionMetric, type Metric } from "./internal/telemetry.ts";
@@ -293,7 +294,6 @@ function makeEngine(
       };
       const timing = metered && timings(metric);
       let state = idle;
-      let queueDirty = false;
       let driving = false;
       let wake = Deferred.makeUnsafe<void>();
       let interrupted = Deferred.makeUnsafe<void>();
@@ -311,7 +311,7 @@ function makeEngine(
       };
       const update = (next: SessionState) => {
         state = next;
-        queueDirty = false;
+        snapshot.dirty = false;
         emit(status());
       };
       const live = (live: SessionLive) => {
@@ -396,6 +396,8 @@ function makeEngine(
         images?: string[],
         files?: Contracts.PromptFile[],
       ) {
+        // The SDK can accept a write and then reject the call, including on recovery.
+        if (driving) snapshot.dirty = true;
         const result = yield* attempt(() =>
           runtime.submit(name, {
             request_id: id,
@@ -683,20 +685,16 @@ function makeEngine(
           }));
       // Only the status snapshot can wait. The drain always reads the SDK queue
       // itself, and a full state transition (including pause) supersedes it.
-      const refreshQueue = Effect.fnUntraced(function* (runtime: AgentRuntime.AgentRuntime) {
-        const turns = yield* attempt(() => runtime.pending(name));
-        update({ ...state, queued: queued(turns) });
-      });
+      const snapshot = queueSnapshot(name, (turns) =>
+        update({ ...state, queued: queued(turns) }),
+      );
       const queueChanged = (runtime: AgentRuntime.AgentRuntime) => {
-        if (!driving || !current?.active || followers.size) return refreshQueue(runtime);
+        if (!driving || !current?.active || followers.size) return snapshot.refresh(runtime);
         // Drop the stale queue once per unobserved burst. Callers may still
         // hold the previous state or its array, so replace both in one step.
         if (state.queued.length) state = { ...state, queued: [] };
         return Effect.void;
       };
-      const flushQueue = Effect.gen(function* () {
-        if (queueDirty) yield* refreshQueue((yield* open()).runtime);
-      });
       const reply = (
         report: Contracts.TurnReport,
         entries: readonly SessionEntry[],
@@ -970,8 +968,6 @@ function makeEngine(
                   );
             if (alarm && !driving)
               yield* alarm.schedule(name, { every: "10 seconds", payload: name });
-            // A write can take effect even if the SDK subsequently rejects.
-            if (driving) queueDirty = true;
             if (!existing) {
               yield* attempt(() => inbox.add(id, prompt, sent.model?.modelName, images, files));
               yield* submit(session, id, prompt, sent.model?.modelName, images, files);
@@ -981,7 +977,12 @@ function makeEngine(
               entry.error = undefined;
               yield* save(entry);
             }
-            if (driving) yield* queueChanged(runtime);
+            // Replaying an existing request changes no queue data. Keep the
+            // eager notification for followers without invalidating a clean poll.
+            if (driving && (!existing || followers.size || !entry.active)) {
+              if (existing) snapshot.dirty = true;
+              yield* queueChanged(runtime);
+            }
             start();
             if (delivery !== "prompt") return accepted;
             const waiter = waiters.get(id) ?? Deferred.makeUnsafe<Reply, HarnessError>();
@@ -1190,7 +1191,7 @@ function makeEngine(
               const entry = yield* identity;
               if (entry && id !== entry.active) {
                 const { runtime, inbox } = yield* open();
-                if (driving) queueDirty = true;
+                if (driving) snapshot.dirty = true;
                 const result = yield* attempt(() => runtime.cancel(name, id, {}));
                 if (result.dequeued || result.turn?.report.status === "cancelled") {
                   yield* attempt(() => inbox.clear(id));
@@ -1208,8 +1209,8 @@ function makeEngine(
           ),
         state: task(
           Effect.gen(function* () {
-            yield* resume;
-            yield* flushQueue;
+            const runtime = yield* resume;
+            if (runtime) yield* snapshot.flush(runtime);
             if (!driving && alarm) yield* alarm.cancel(name);
             return state;
           }),
@@ -1228,7 +1229,7 @@ function makeEngine(
                 Effect.gen(function* () {
                   const before = revision;
                   const entries = yield* read(after);
-                  yield* flushQueue;
+                  if (snapshot.dirty) yield* snapshot.refresh((yield* open()).runtime);
                   let seen = entries.at(-1)?.seq ?? after;
                   const follow = (event: SessionEvent) => {
                     if (event.type === "item") {
