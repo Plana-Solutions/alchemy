@@ -110,10 +110,8 @@ const once = (
   Effect.gen(function* () {
     const queue = yield* Queue.unbounded<SessionEvent, SessionSocketClosed>();
     const opened = yield* Deferred.make<void, SessionSocketClosed>();
-    const pending = new Map<
-      string,
-      Deferred.Deferred<void, SessionRequestFailed | SessionSocketClosed>
-    >();
+    type RequestError = SessionRequestFailed | SessionSocketClosed;
+    const pending = new Map<string, (reply: Effect.Effect<void, RequestError>) => void>();
     let next = 0;
 
     const socket = yield* Effect.acquireRelease(
@@ -128,8 +126,7 @@ const once = (
           const waiting = pending.get(frame.id);
           if (waiting === undefined) return;
           pending.delete(frame.id);
-          Deferred.doneUnsafe(
-            waiting,
+          waiting(
             frame.error === undefined
               ? Effect.void
               : Effect.fail(new SessionRequestFailed({ message: frame.error })),
@@ -139,7 +136,7 @@ const once = (
           const closed = new SessionSocketClosed({ code: event.code, reason: event.reason });
           Deferred.doneUnsafe(opened, Effect.fail(closed));
           Queue.failCauseUnsafe(queue, Cause.fail(closed));
-          for (const waiting of pending.values()) Deferred.doneUnsafe(waiting, Effect.fail(closed));
+          for (const waiting of pending.values()) waiting(Effect.fail(closed));
           pending.clear();
         };
         return socket;
@@ -154,16 +151,22 @@ const once = (
         : never
       : never;
     const ask = (request: Asked) =>
-      Effect.gen(function* () {
+      Effect.callback<void, RequestError>((resume) => {
         const id = String(++next);
-        const answered = yield* Deferred.make<void, SessionRequestFailed | SessionSocketClosed>();
-        pending.set(id, answered);
         if (socket.readyState !== 1) {
-          pending.delete(id);
-          return yield* new SessionSocketClosed({ code: 1006, reason: "The socket is closed" });
+          return resume(
+            Effect.fail(new SessionSocketClosed({ code: 1006, reason: "The socket is closed" })),
+          );
         }
-        yield* Effect.sync(() => socket.send(JSON.stringify({ ...request, id })));
-        return yield* Deferred.await(answered);
+        pending.set(id, resume);
+        try {
+          socket.send(JSON.stringify({ ...request, id }));
+        } catch (error) {
+          // A throwing send never reaches the interruption cleanup below.
+          pending.delete(id);
+          throw error;
+        }
+        return Effect.sync(() => void pending.delete(id));
       });
     const withId = (requestId: string | undefined) =>
       requestId === undefined ? {} : { requestId };
