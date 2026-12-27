@@ -215,7 +215,17 @@ export async function routed<B extends keyof Operations>(
     // `destination` admitted only these paths.
     path: request.url.pathname.slice("/v1/".length) as Operations[B],
     headers: Object.fromEntries(headers),
-    body: new Uint8Array(await new Response(body).arrayBuffer()),
+    // SDK byte views and Worker request buffers already contain the wire bytes.
+    // Take one private copy, including for a Buffer slice with a nonzero offset.
+    body:
+      body instanceof Uint8Array &&
+      ArrayBuffer.isView(body) &&
+      body.buffer instanceof ArrayBuffer &&
+      body.byteLength > 0
+        ? new Uint8Array(body)
+        : body instanceof ArrayBuffer && body.byteLength > 0
+          ? new Uint8Array(body).slice()
+          : new Uint8Array(await new Response(body).arrayBuffer()),
   };
 }
 
