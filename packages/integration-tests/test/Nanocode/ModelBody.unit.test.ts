@@ -29,20 +29,20 @@ describe("Multi-model dispatch", { tags: ["unit", "provider:nanocode"] }, () => 
         Effect.provideService(WorkerEnvironment, {}),
       );
       let clones = 0;
-      class ModelRequest extends Request {
-        override clone() {
-          clones++;
-          return super.clone();
-        }
-      }
       const send = (body: string, method = "POST") => {
-        const request = new ModelRequest("https://tools/model", {
+        const request = new Request("https://tools/model", {
           method,
           body,
           headers: {
             "x-nanocode-model": JSON.stringify({
               authority: { account_id: "account", session_name: "Notes/one", session_id: "one" },
             }),
+          },
+        });
+        request.clone = new Proxy(request.clone, {
+          apply(target, receiver, args) {
+            clones++;
+            return Reflect.apply(target, receiver, args);
           },
         });
         return service.fetch.pipe(
