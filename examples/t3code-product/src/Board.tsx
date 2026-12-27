@@ -1,6 +1,6 @@
 import * as UI from "@alchemy.run/t3code/UI";
 import * as Effect from "effect/Effect";
-import { useState } from "react";
+import { memo, useState } from "react";
 import { defaults } from "./Api.ts";
 import { askForUpdate } from "./Chat.tsx";
 import { Desk } from "./Desk.ts";
@@ -50,7 +50,20 @@ export function BoardNavigation() {
   );
 }
 
-function Card({
+// Snapshots can recreate every thread and project. Compare what the card shows
+// and the two IDs that route both actions, even when the titles stay the same.
+const Card = memo(
+  CardView,
+  (prev, next) =>
+    prev.thread.environmentId === next.thread.environmentId &&
+    prev.thread.threadId === next.thread.threadId &&
+    prev.thread.title === next.thread.title &&
+    prev.thread.status === next.thread.status &&
+    prev.project?.title === next.project?.title &&
+    prev.report === next.report,
+);
+
+function CardView({
   thread,
   project,
   report,
