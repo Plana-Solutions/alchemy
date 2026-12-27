@@ -8,7 +8,7 @@
 
 import * as http from "node:http";
 import * as net from "node:net";
-import type { Duplex } from "node:stream";
+import { addAbortSignal, type Duplex } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import * as Effect from "effect/Effect";
 import { API_PATH, GATEWAY_TOKEN_HEADER, SESSION_HEADER } from "./AppDirectory.ts";
@@ -32,6 +32,9 @@ const LOOPBACK = "127.0.0.1";
 const DESKTOP_ORIGINS = ["t3code://app", "t3code-dev://app"];
 /** How long a request waits for the program to start, or to restart after a rebuild. */
 const PROGRAM_WAIT_MS = 10_000;
+
+// Pipelined requests share a socket and need only one close listener.
+const disconnects = new WeakMap<net.Socket, AbortSignal>();
 
 /** Headers that belong to one connection, not to the message. */
 const HOP_BY_HOP = new Set([
@@ -188,6 +191,13 @@ const waitForPort = async (
   webSocket: boolean,
 ): Promise<boolean> => {
   const deadline = Date.now() + PROGRAM_WAIT_MS;
+  let signal = disconnects.get(client);
+  if (!signal) {
+    const controller = new AbortController();
+    client.once("close", () => controller.abort());
+    signal = controller.signal;
+    disconnects.set(client, signal);
+  }
   while (!client.destroyed) {
     // WebSockets need both directions. Other upgrades can still receive a reply after a FIN.
     if (webSocket && client.readableEnded) {
@@ -200,8 +210,10 @@ const waitForPort = async (
         resolve(true);
       });
       socket.on("error", () => resolve(false));
+      // A full accept queue can leave the probe connecting long after the client closes.
+      addAbortSignal(signal, socket);
     });
-    if (open || Date.now() > deadline) return open;
+    if (open || client.destroyed || Date.now() > deadline) return open;
     // A pending retry shouldn't keep Node running after the gateway closes.
     await sleep(100, undefined, { ref: false });
   }
