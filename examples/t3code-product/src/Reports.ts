@@ -5,7 +5,9 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import { PreventSchedulerYield } from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -41,15 +43,70 @@ export const makeReports = Effect.gen(function* () {
       yield* SubscriptionRef.set(reports, saved);
     }),
   );
-  const save = Effect.fnUntraced(function* (threadId: string, text: string, at: string) {
+  // Only combine distinct progress calls already waiting for the writer.
+  // Each keeps its own turn if the shared write fails or is interrupted.
+  type Group = Map<string, Reports[string]>;
+  let waiting: Group = new Map();
+  const writeGroup = Effect.fnUntraced(function* (current: Reports, group: Group) {
+    const size = group.size;
+    const next = { ...current, ...Object.fromEntries(group) };
+    // Stage as in writeWhole, but discard this snapshot if a peer cancelled
+    // during encoding or writing. The remaining callers save individually.
+    yield* fs.writeFileString(`${file}.next`, yield* Schema.encodeEffect(ReportsFile)(next));
+    if (group.size !== size) return;
+    yield* fs.rename(`${file}.next`, file);
+    return next;
+  });
+
+  const save = Effect.fnUntraced(function* (
+    threadId: string,
+    text: string,
+    at: string,
+    source: "progress" | "answer",
+  ) {
     yield* loaded;
-    yield* SubscriptionRef.updateEffect(reports, (current) =>
-      Effect.gen(function* () {
-        const next = { ...current, [threadId]: { text: text.trim().slice(0, 500), at } };
-        yield* writeWhole(fs, file, yield* Schema.encodeEffect(ReportsFile)(next));
-        return next;
+    const report = { text: text.trim().slice(0, 500), at };
+    const preventYield = yield* PreventSchedulerYield;
+    const commit = Effect.fnUntraced(function* (current: Reports, group?: Group) {
+      // A previous waiter may already have published this exact report.
+      if (current[threadId] === report) return Option.none();
+      if (group && group.size > 1) {
+        const saved = yield* writeGroup(current, group).pipe(
+          Effect.orElseSucceed(() => undefined),
+          Effect.ensuring(Effect.sync(() => group.clear())),
+        );
+        if (saved) return Option.some(saved);
+      }
+      const next = { ...current, [threadId]: report };
+      yield* writeWhole(fs, file, yield* Schema.encodeEffect(ReportsFile)(next));
+      return Option.some(next);
+    });
+
+    // Register and enter the writer's queue in the same turn. Restore the
+    // caller's scheduling policy before preparing or persisting any snapshot.
+    yield* Effect.acquireUseRelease(
+      Effect.sync(() => {
+        // Never pull a later tool call ahead of an answer or a repeated thread.
+        if (source === "answer") {
+          waiting = new Map();
+          return;
+        }
+        if (waiting.size >= 64 || waiting.has(threadId)) waiting = new Map();
+        waiting.set(threadId, report);
+        return waiting;
       }),
-    );
+      (group) =>
+        SubscriptionRef.updateSomeEffect(reports, (current) => {
+          if (group === waiting) waiting = new Map();
+          return commit(current, group).pipe(
+            Effect.provideService(PreventSchedulerYield, preventYield),
+          );
+        }),
+      (group) =>
+        Effect.sync(() => {
+          group?.delete(threadId);
+        }),
+    ).pipe(Effect.provideService(PreventSchedulerYield, true));
   });
 
   yield* T3Code.tools(
@@ -59,7 +116,9 @@ export const makeReports = Effect.gen(function* () {
           report_progress: Effect.fnUntraced(function* ({ text }) {
             const { threadId } = yield* T3Code.Caller;
             if (!threadId) return "Nobody can see this report. Carry on with the task.";
-            yield* Effect.orDie(save(threadId, text, DateTime.formatIso(yield* DateTime.now)));
+            yield* Effect.orDie(
+              save(threadId, text, DateTime.formatIso(yield* DateTime.now), "progress"),
+            );
             return "The report is saved. Carry on with the task.";
           }),
         }),
@@ -79,7 +138,7 @@ export const makeReports = Effect.gen(function* () {
         if (!thread.finishedAt || thread.finishedAt <= (known?.at ?? "")) return;
         const answer = (yield* t3.messages(thread.id)).findLast(({ role }) => role === "assistant");
         const text = thread.error ?? answer?.text;
-        if (text) yield* save(thread.id, text, thread.finishedAt);
+        if (text) yield* save(thread.id, text, thread.finishedAt, "answer");
       }).pipe(Effect.catch((error) => Effect.logWarning("Couldn't save a report", error))),
     ),
   );
