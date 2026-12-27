@@ -99,6 +99,56 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
     }).pipe(Effect.provide(live));
   });
 
+  for (const [problem, files] of [
+    ["malformed inline media", "{"],
+    ["missing split media", ""],
+  ] as const)
+    test.effect(`inbox recovery makes no progress before detecting ${problem}`, () =>
+      Effect.gen(function* () {
+        const storage = yield* Storage;
+        const sql = Effect.isEffect(storage.sql) ? yield* storage.sql : storage.sql;
+        const live = Layer.mergeAll(
+          HarnessLive,
+          AI.DefaultModel(Canned),
+          RuntimeContext.phantom,
+        ).pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              cannedLive(Effect.void),
+              Layer.succeed(Storage, { ...storage, sql: { ...sql, value_limit: 2 * 1024 * 1024 } }),
+            ),
+          ),
+        );
+        const send = (requestId: string) =>
+          Effect.gen(function* () {
+            const session = (yield* Notes).get("preflight");
+            return yield* session.prompt(requestId, { requestId });
+          }).pipe(Effect.provide(live));
+        yield* send("done");
+        const run = (...statements: Contracts.Statement[]) =>
+          Effect.promise(async () =>
+            (await sql.transaction("store", "inspect", statements)).at(-1)!,
+          );
+        const [[table] = []] = yield* run([
+          "SELECT name FROM sqlite_master WHERE type='table' AND name GLOB 'nc_*_inbox'",
+        ]);
+        // A missing turn, a completed turn awaiting cleanup, then a broken request.
+        yield* run([
+          `INSERT INTO ${table} (id,prompt,files) VALUES
+            ('first-marker','first-marker',NULL),('done','done',NULL),
+            ('second-marker','second-marker',?)`,
+          files,
+        ]);
+        const failure = yield* Effect.flip(send("second-marker"));
+        expect(failure.cause).toBeInstanceOf(SyntaxError);
+        const rows = run([`SELECT id FROM ${table} ORDER BY rowid`]);
+        expect(yield* rows).toEqual([["first-marker"], ["done"], ["second-marker"]]);
+
+        yield* run([`UPDATE ${table} SET files=NULL WHERE id='second-marker'`]);
+        expect((yield* send("second-marker")).text).toBe("second-marker");
+        expect(yield* rows).toEqual([]);
+      }).pipe(Effect.provide(SqliteStorage(":memory:"))),
+    );
   test.effect(
     "a checkpoint failure stays paused across readers until an explicit retry",
     () =>

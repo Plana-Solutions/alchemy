@@ -306,27 +306,23 @@ export function store(sql: Contracts.SqlHost, entity = "", gates?: Gates.Gates) 
           const pending = await execute(
             messages.select("id,prompt,model,images,files", "", " ORDER BY rowid"),
           );
-          return Promise.all(
-            pending.map(async ([id, text, model, images, files]) => {
-              const media: { images?: string[]; files?: Contracts.PromptFile[] } =
-                files === ""
-                  ? JSON.parse(
-                      (await execute(parts.select("data", "id=?", " ORDER BY part", id!)))
-                        .map(([data]) => data)
-                        .join(""),
-                    )
-                  : {
-                      images: typeof images === "string" ? JSON.parse(images) : undefined,
-                      files: typeof files === "string" ? JSON.parse(files) : undefined,
-                    };
+          return pending.map(([id, text, model, images, files]) => ({
+            id: id as string,
+            text: text as string,
+            model: typeof model === "string" ? model : undefined,
+            // Only a missing turn needs its media. Keep inline values from the listing
+            // so recovering ordinary prompts never requires a second query.
+            media: async (): Promise<{ images?: string[]; files?: Contracts.PromptFile[] }> => {
+              if (files === "") {
+                const rows = await execute(parts.select("data", "id=?", " ORDER BY part", id!));
+                return JSON.parse(rows.map(([data]) => data).join(""));
+              }
               return {
-                ...media,
-                id: id as string,
-                text: text as string,
-                model: typeof model === "string" ? model : undefined,
+                images: typeof images === "string" ? JSON.parse(images) : undefined,
+                files: typeof files === "string" ? JSON.parse(files) : undefined,
               };
-            }),
-          );
+            },
+          }));
         },
       };
     }
