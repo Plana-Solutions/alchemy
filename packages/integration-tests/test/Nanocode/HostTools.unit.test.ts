@@ -97,6 +97,24 @@ describe("Nanocode host tool descriptions", { tags: ["unit", "provider:nanocode"
     }
   });
 
+  test("inherited field metadata stays live after repeated bindings", () => {
+    const query = Schema.String.annotate({ description: "Query" });
+    const parameters = Schema.Struct({ query, limit: Schema.optionalKey(Schema.Int) });
+    const spec = { description: "Search", parameters, success: Schema.String };
+    const read = () => describeTool("search", spec).parameters;
+    for (let i = 0; i < 3; i++) expect(read()).toEqual(parametersJsonSchema(spec));
+
+    let title = "First";
+    Object.setPrototypeOf(query.ast.annotations!, {
+      get title() {
+        return title;
+      },
+    });
+    for (title of ["First", "Second", "Third"]) {
+      expect(read()).toEqual(parametersJsonSchema(spec));
+    }
+  });
+
   test("a negative zero literal survives repeated bindings", () => {
     const parameters = Schema.Struct({ value: Schema.Literal(-0) });
     const spec = { description: "Sign", parameters, success: Schema.String };

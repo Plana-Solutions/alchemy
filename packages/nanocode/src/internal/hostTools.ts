@@ -67,7 +67,26 @@ export const nanocodeOutput = (spec: ToolSpec, result: ToolResult): unknown => {
   return "structured" in result ? result.structured : result.text;
 };
 
-// Recheck the JSON-relevant parts on every binding. Field names and literal
+// Optional Int fields share the built-in check. Its array identity alone
+// doesn't tell us whether the conversion hook or its metadata has changed.
+const intChecks = Schema.Int.ast.checks;
+const intCheck = intChecks?.[0];
+const intMetadata = Object.entries(intCheck?.annotations ?? {});
+
+const isBuiltinInt = (checks: NonNullable<AST["checks"]>): boolean => {
+  if (checks !== intChecks || checks.length !== 1 || checks[0] !== intCheck) return false;
+  const annotations = Object.getOwnPropertyDescriptor(checks[0], "annotations")?.value;
+  return (
+    annotations != null &&
+    Object.getPrototypeOf(annotations) === Object.prototype &&
+    Reflect.ownKeys(annotations).length === intMetadata.length &&
+    intMetadata.every(
+      ([key, value]) => Object.getOwnPropertyDescriptor(annotations, key)?.value === value,
+    )
+  );
+};
+
+// Recheck the JSON-relevant parts on every reuse. Field names and literal
 // values occupy their own slots, and child counts delimit objects and unions.
 // Fall back to Effect for custom checks, accessors and richer annotations.
 const parameterShape = (root: AST): string | undefined => {
@@ -75,10 +94,11 @@ const parameterShape = (root: AST): string | undefined => {
   const seen = new Set<AST>();
   const visit = (ast: AST): boolean => {
     if (ast.encoding || ast.context?.annotations) return false;
-    if (ast.checks && ast.checks !== Schema.Int.ast.checks) return false;
+    if (ast.checks && !isBuiltinInt(ast.checks)) return false;
     const annotations = Object.getOwnPropertyDescriptor(ast, "annotations");
     if (!annotations || !("value" in annotations)) return false;
     if (annotations.value) {
+      if (Object.getPrototypeOf(annotations.value) !== Object.prototype) return false;
       const description = Object.getOwnPropertyDescriptor(annotations.value, "description")?.value;
       if (typeof description !== "string" || Reflect.ownKeys(annotations.value).length !== 1) {
         return false;
