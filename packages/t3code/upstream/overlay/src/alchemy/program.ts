@@ -33,14 +33,22 @@ const sessionCredentials = createRuntimeCommand(connectionAtomRuntime, {
     ),
 });
 
-const answers = new WeakMap<PreparedConnection, Promise<boolean>>();
-/** Asked once for each connection. Another T3 Code answers with a page of its own. */
-const isProduct = (connection: PreparedConnection, name: string) => {
+// A null entry lets the next discovery pass retry a dropped request once.
+const answers = new WeakMap<PreparedConnection, Promise<boolean> | null>();
+/** Cache every response, including another T3 Code's own page. */
+const isProduct = (connection: PreparedConnection, name: string, retry: boolean) => {
   const known = answers.get(connection);
   if (known) return known;
+  if (known === null && !retry) return false;
   const answer = fetch(new URL(IDENTITY_PATH, connection.httpBaseUrl))
-    .then((response) => response.json() as Promise<Identity>)
-    .then((identity) => identity.name === name)
+    .then(
+      (response) => response.json() as Promise<Identity>,
+      () => {
+        if (known === undefined) answers.set(connection, null);
+        return null;
+      },
+    )
+    .then((identity) => identity?.name === name)
     .catch(() => false);
   answers.set(connection, answer);
   return answer;
@@ -53,10 +61,11 @@ export const findProgram = async (
   name: string,
   connected: () => ReadonlyArray<EnvironmentId>,
 ): Promise<Program | null> => {
+  let retry = false;
   for (const deadline = Date.now() + WAIT_MS; Date.now() < deadline;) {
     for (const environmentId of connected()) {
       const connection = readPreparedConnection(environmentId);
-      if (!connection || !(await isProduct(connection, name))) continue;
+      if (!connection || !(await isProduct(connection, name, retry))) continue;
       const result = await runAtomCommand(appAtomRegistry, sessionCredentials, environmentId, {
         reportFailure: false,
       });
@@ -68,6 +77,7 @@ export const findProgram = async (
       }
     }
     await new Promise((resolve) => setTimeout(resolve, 250));
+    retry = true;
   }
   return null;
 };
