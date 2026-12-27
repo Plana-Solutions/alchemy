@@ -5,6 +5,7 @@ import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { Api, defaults, type Preferences, type PreferencesChange, type Reports } from "./Api.ts";
@@ -13,6 +14,8 @@ const make = Effect.gen(function* () {
   const t3 = yield* UI.Client;
   const api = yield* HttpApiClient.make(Api, { baseUrl: UI.apiUrl });
   const preferences = yield* SubscriptionRef.make(defaults);
+  // Each PATCH returns all preferences. Apply its reply before sending the next save.
+  const saving = yield* Semaphore.make(1);
   // Only the initial value is the defaults object. A save can finish before this read.
   yield* api.preferences().pipe(
     Effect.flatMap((saved) =>
@@ -40,8 +43,10 @@ const make = Effect.gen(function* () {
     currentPreferences: () => SubscriptionRef.getUnsafe(preferences),
     preferences: SubscriptionRef.changes(preferences) as Stream.Stream<Preferences>,
     change: (change: PreferencesChange) =>
-      Effect.flatMap(api.changePreferences({ payload: change }), (saved) =>
-        SubscriptionRef.set(preferences, saved),
+      saving.withPermit(
+        Effect.flatMap(api.changePreferences({ payload: change }), (saved) =>
+          SubscriptionRef.set(preferences, saved),
+        ),
       ),
     /** Starts a chat with the standing instructions and opens it. */
     startTask: ({ environmentId, projectId }: UI.ProjectRef, task: string) =>
