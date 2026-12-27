@@ -29,6 +29,10 @@ describe("Sandbox edit", { tags: ["unit"] }, () => {
       for (const [text, oldText, count] of [
         ["abc", "x", 0],
         ["aaaaa", "aa", 2],
+        ["id,price,value\n" + "1,3,44,55\n".repeat(1_000) + "end,", ",", 3_003],
+        [",".repeat(8_191) + "x,,", ",", 8_193],
+        [(",".repeat(2_047) + "x").repeat(3), ",", 6_141],
+        ["🙂".repeat(4_096), "\ude42", 4_096],
         ["🙂".repeat(10_000), "🙂", 10_000],
         ["", "", -1],
         ["a", "", 0],
@@ -47,6 +51,11 @@ describe("Sandbox edit", { tags: ["unit"] }, () => {
       const result = yield* call("baaa", "aa");
       expect(result.structured).toEqual({ bytes: 8 });
       expect(writes).toEqual([["data", "b$&🙂a"]]);
+
+      const suffix = "a".repeat(8_192);
+      const unique = yield* call("," + suffix, ",");
+      expect(unique.structured).toEqual({ bytes: 8_198 });
+      expect(writes[1]).toEqual(["data", "$&🙂" + suffix]);
     }).pipe(
       Effect.provide(SandboxEdit),
       Effect.provideService(Sandboxes, {

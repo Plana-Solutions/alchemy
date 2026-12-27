@@ -122,6 +122,28 @@ export const Write = AI.Write.make(
   ),
 );
 
+// A single code unit cannot straddle a block boundary. Allow a short header,
+// then look once for a dense repeating block of 1,024 to 2,048 code units.
+const repeatedPrefix = (text: string, needle: string, first: number) => {
+  if (needle.length !== 1 || first < 0 || text.length - first < 5120) return;
+  const start = first + 1024;
+  const sample = text.slice(start, start + 4096);
+  const size = sample.indexOf(sample.slice(0, 2048), 1024);
+  if (size < 0) return;
+
+  const block = sample.slice(0, size);
+  const hits = block.split(needle).length - 1;
+  // For sparse blocks indexOf can skip long gaps more cheaply.
+  if (hits < 128) return;
+  let found = text.slice(first, start).split(needle).length - 1;
+  let end = start;
+  do {
+    found += hits;
+    end += size;
+  } while (text.startsWith(block, end));
+  return { found, end };
+};
+
 /** `AI.Edit`: replace exact text in a file in the sandbox. */
 export const Edit = AI.Edit.make(
   {
@@ -148,7 +170,9 @@ export const Edit = AI.Edit.make(
         // Preserve the diagnostic from split(""), which splits into UTF-16 code units.
         found = before.length - 1;
       } else {
-        for (let at = index; at >= 0; at = find(at + width)) {
+        const prefix = repeatedPrefix(before, oldText, index);
+        found = prefix?.found ?? 0;
+        for (let at = prefix ? find(prefix.end) : index; at >= 0; at = find(at + width)) {
           found++;
         }
       }
