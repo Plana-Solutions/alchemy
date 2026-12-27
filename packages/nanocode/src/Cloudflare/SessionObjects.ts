@@ -51,9 +51,12 @@ export class AgentSession extends Base {
       return true;
     });
   }
-  async alchemyActor(): Promise<Record<string, unknown> | undefined> {
-    const actor = await this.storage.get<string>("alchemy:actor");
-    return actor === undefined ? undefined : JSON.parse(actor);
+  async alchemyActor(projection?: "presence"): Promise<Record<string, unknown> | undefined> {
+    const stored = await this.storage.get<string>("alchemy:actor");
+    if (stored === undefined) return undefined;
+    const actor = JSON.parse(stored);
+    // Keep the same truthiness check across runner versions without sending actor fields.
+    return projection === "presence" && actor ? {} : actor;
   }
   // Nanocode 1.0 does not expose lease metadata on Objects.SessionObject.
   // Keep the SDK adapter here and fail closed when a restarted object has no lease.
