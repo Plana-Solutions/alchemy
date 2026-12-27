@@ -146,6 +146,36 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       ),
     );
   });
+  test.effect("replays each native page once when resuming over 500 unindexed items", () => {
+    const cursors: number[] = [];
+    const messages = Array.from({ length: 502 }, (_, i) =>
+      logged((i + 1) * 2, "assistant.message", { text: String(i) }),
+    );
+    return Effect.gen(function* () {
+      const session = (yield* Notes).get("one");
+      const events = yield* session.events({ after: 1 }).pipe(
+        Stream.takeUntil((event) => event.type === "live"),
+        Stream.runCollect,
+      );
+      expect(cursors).toEqual([0, 1000]);
+      expect(events.filter((event) => event.type === "item").map((event) => event.seq)).toEqual(
+        Array.from({ length: 501 }, (_, i) => i + 2),
+      );
+    }).pipe(
+      Effect.provide(
+        client(async (request) => {
+          const after = Number(new URL(request.url).searchParams.get("after"));
+          cursors.push(after);
+          const events = messages.filter((event) => event.seq > after).slice(0, 500);
+          return Response.json({
+            events,
+            next_cursor: events.at(-1)?.seq ?? after,
+            has_more: events.length === 500,
+          });
+        }),
+      ),
+    );
+  });
   test.live("resumes from the native cursor and publishes each transcript item once", () => {
     const cursors: string[] = [];
     return Effect.gen(function* () {

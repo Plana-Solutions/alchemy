@@ -563,10 +563,12 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
         events: ({ after = 0 } = {}) =>
           Stream.unwrap(
             Effect.gen(function* () {
-              let page = yield* snapshot(key, { after, take: 500 });
+              // Without an index, each snapshot replays the entire remote log before slicing.
+              const take = options.models ? 500 : Number.MAX_SAFE_INTEGER;
+              let page = yield* snapshot(key, { after, take });
               const entries = page.entries;
               while (page.next !== undefined) {
-                page = yield* snapshot(key, { after: page.next, take: 500 });
+                page = yield* snapshot(key, { after: page.next, take });
                 entries.push(...page.entries);
               }
               const log = page.log;
