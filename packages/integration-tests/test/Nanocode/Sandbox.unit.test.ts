@@ -12,6 +12,52 @@ import * as Schema from "effect/Schema";
 import { Editor, EditorLive, model, scripted, Scripted, file } from "./fixtures/Editor.ts";
 
 describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
+  test.effect("grep and glob truncate only after 200 nonempty lines", () => {
+    const matches = [" \t", "café\r", "東京", ...Array.from({ length: 197 }, (_, i) => String(i))];
+    const stdout = "\n" + matches.join("\n\n") + "\n\n";
+    const sandboxes = Layer.succeed(AI.Sandboxes, {
+      open: () =>
+        Effect.succeed({
+          exec: (command) =>
+            Effect.succeed({
+              exitCode: 0,
+              stdout: command.includes("grep") ? stdout : stdout + "last",
+              stderr: "",
+            }),
+          start: () => Effect.die("Unexpected background command"),
+        }),
+      suspend: () => Effect.void,
+      remove: () => Effect.void,
+    });
+    const editor = Editor.toLayer({
+      description: "Search files.",
+    })`Use ${AI.CodeMode(AI.Grep, AI.Glob)}.`;
+    const script = scripted(`
+      await tools.grep({ pattern: "." });
+      await tools.glob({ pattern: "*" });
+    `);
+    const live = Layer.mergeAll(
+      HarnessLive,
+      CodeModeNative,
+      CodingTools,
+      AI.DefaultModel(Scripted),
+      RuntimeContext.phantom,
+    ).pipe(Layer.provideMerge(Layer.mergeAll(script, sandboxes, SqliteStorage(":memory:"))));
+    return Effect.gen(function* () {
+      const session = (yield* Editor).get("search");
+      yield* session.prompt("Search the workspace.");
+      const output = (yield* session.history()).items.flatMap(({ item }) =>
+        item.type === "tool" && (item.name === "grep" || item.name === "glob")
+          ? [JSON.parse(item.output)]
+          : [],
+      );
+      expect(output).toEqual([
+        { matches, truncated: false },
+        { matches, truncated: true },
+      ]);
+    }).pipe(Effect.provide(editor.pipe(Layer.provideMerge(live))));
+  });
+
   test.effect(
     "a cell tool shares thread state with its session until deletion",
     () => {

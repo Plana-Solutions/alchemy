@@ -164,11 +164,18 @@ const HOME_PATH = 'p=$1; case $p in "~") p=$HOME ;; "~/"*) p=$HOME/${p#"~/"} ;; 
 const MAX_LINES = 200;
 
 const lines = (text: string) => {
-  const all = text.split("\n").filter((line) => line.length > 0);
-  return {
-    matches: all.slice(0, MAX_LINES),
-    truncated: all.length > MAX_LINES,
-  };
+  const matches: string[] = [];
+  let start = 0;
+  while (start < text.length) {
+    const newline = text.indexOf("\n", start);
+    const end = newline === -1 ? text.length : newline;
+    if (end > start) {
+      if (matches.length === MAX_LINES) return { matches, truncated: true };
+      matches.push(text.slice(start, end));
+    }
+    start = end + 1;
+  }
+  return { matches, truncated: false };
 };
 
 const Found = Schema.Struct({
