@@ -218,6 +218,50 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       ),
     );
   });
+  test.live("repairs successive gaps after a contiguous first frame", () => {
+    const messages = Array.from({ length: 5 }, (_, i) =>
+      logged(141 + i, "assistant.message", { text: String(i) }),
+    );
+    const reads: number[] = [];
+    return Effect.gen(function* () {
+      const session = (yield* Notes).get("one");
+      const events = yield* session.events({ after: 1 }).pipe(
+        Stream.takeUntil((event) => event.type === "status" && event.status === "idle"),
+        Stream.runCollect,
+        Effect.timeout("10 seconds"),
+      );
+      expect(events.filter((event) => event.type === "item")).toMatchObject(
+        messages.map((_, i) => ({ seq: i + 2, item: { text: String(i) } })),
+      );
+      expect(reads).toEqual([0, 141, 143]);
+    }).pipe(
+      Effect.provide(
+        client(async (request) => {
+          const params = new URL(request.url).searchParams;
+          if (params.has("live")) {
+            const frames = [
+              messages[0],
+              messages[2],
+              messages[2],
+              messages[4],
+              logged(146, "run.completed"),
+            ];
+            return sse(frames.map((frame) => "data: " + JSON.stringify(frame) + "\n\n").join(""));
+          }
+          const after = Number(params.get("after"));
+          reads.push(after);
+          const events = after
+            ? messages.filter((event) => event.seq > after).slice(0, 2)
+            : running;
+          return Response.json({
+            events,
+            has_more: false,
+            next_cursor: events.at(-1)?.seq ?? after,
+          });
+        }),
+      ),
+    );
+  });
   test.live("a live frame cannot overtake a pending catch-up page", () => {
     const missed = logged(160, "assistant.message", { text: "missed" });
     const late = logged(170, "assistant.message", { text: "late" });

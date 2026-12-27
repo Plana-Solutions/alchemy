@@ -282,9 +282,8 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           return chosen;
         });
 
-      const follow = (key: string, log: SplitLog) => {
-        let firstPersisted = true;
-        return stream(
+      const follow = (key: string, log: SplitLog) =>
+        stream(
           Remote.streamEvents({
             session: nameOf(key),
             accept: "text/event-stream",
@@ -304,26 +303,17 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           Stream.flatMap((frame) => {
             if (!frame) return replay(key, log);
             const { event, transient } = frame;
-            // The hub may have missed a turn before this subscription. Check
-            // a gap in its first persisted frame before advancing past it.
-            if (
-              firstPersisted &&
-              !transient &&
-              event.seq > log.cursor &&
-              !Contracts.isChildSeq(event.seq)
-            ) {
-              firstPersisted = false;
-              if (event.seq > log.cursor + 1)
-                return Stream.concat(
-                  replay(key, log),
-                  Stream.suspend(() => Stream.fromArray(log.accept(event))),
-                );
-            }
+            // A contiguous first frame doesn't rule out later gaps. Replay
+            // before advancing past one, then accept the frame only if unseen.
+            if (!transient && event.seq > log.cursor + 1 && !Contracts.isChildSeq(event.seq))
+              return Stream.concat(
+                replay(key, log),
+                Stream.suspend(() => Stream.fromArray(log.accept(event))),
+              );
             return Stream.fromArray(log.accept(event, transient));
           }),
           Stream.concat(Stream.fail(new HarnessError({ message: "Nanocode event stream ended" }))),
         );
-      };
 
       const replay = (key: string, log: SplitLog) =>
         Stream.paginate(log.cursor, (after) =>
