@@ -1,0 +1,227 @@
+diff --git a/crates/backends/codex/client/src/sim.rs b/crates/backends/codex/client/src/sim.rs
+index 1293bacfeb638e85cb269f1e94578240da785b58..f598505926e7da3e777d1a522bd27c166ab69004 100644
+--- a/crates/backends/codex/client/src/sim.rs
++++ b/crates/backends/codex/client/src/sim.rs
+@@ -23,6 +23,7 @@ pub enum Mutation {
+     RetainedFileUncharged,
+     RejectedRetried,
+     InvalidPayloadEchoesRawEvent,
++    ChatGptWsInputFileReusesSocket,
+ }
+ 
+ static MUTATION: AtomicU8 = AtomicU8::new(Mutation::None as u8);
+diff --git a/crates/backends/codex/client/src/tower/attempt.rs b/crates/backends/codex/client/src/tower/attempt.rs
+index b6c8bc64c995179faf42cf962257d8a6db8978e4..6652069faf333c1be295ef2872d6ef93337a2d37 100644
+--- a/crates/backends/codex/client/src/tower/attempt.rs
++++ b/crates/backends/codex/client/src/tower/attempt.rs
+@@ -9,8 +9,8 @@ use std::{
+ };
+ 
+ use crate::client::{
+-    AgentEventKind, EventError, EventSink, Model, ResponseEvent, ResponseItem, ResponsesTransport,
+-    Thinking,
++    AgentEventKind, ContentItem, EventError, EventSink, FunctionOutputBody, FunctionOutputContent,
++    Model, OpenAiAuthMode, ResponseEvent, ResponseItem, ResponsesTransport, Thinking,
+     pricing::ServiceTier,
+     responses::{Continuation, RequestProfile, ResponseHistory, ResponsesInput, WarmupResponse},
+     session::state::RequestHistory,
+@@ -473,6 +473,12 @@ impl ResponsesAttempt {
+         self.input().len()
+     }
+ 
++    pub(crate) fn needs_unused_socket(&self, auth: OpenAiAuthMode) -> bool {
++        auth == OpenAiAuthMode::ChatGpt
++            && self.input().iter().any(item_has_input_file)
++            && !crate::sim::mutated(crate::sim::Mutation::ChatGptWsInputFileReusesSocket)
++    }
++
+     #[must_use]
+     pub fn previous_response_id(&self) -> Option<&str> {
+         match &self.replay {
+@@ -551,6 +557,30 @@ impl ResponsesAttempt {
+         self.prepare_transport_fallback(store_responses);
+         self.is_full_replay()
+     }
++
++    #[must_use]
++    pub fn needs_unused_socket_for_sim(&self, auth: OpenAiAuthMode) -> bool {
++        self.needs_unused_socket(auth)
++    }
++}
++
++fn item_has_input_file(item: &ResponseItem) -> bool {
++    match item {
++        ResponseItem::Message { content, .. } => content
++            .iter()
++            .any(|part| matches!(part, ContentItem::InputFile { .. })),
++        ResponseItem::FunctionCallOutput {
++            output: FunctionOutputBody::Content(content),
++            ..
++        }
++        | ResponseItem::CustomToolCallOutput {
++            output: FunctionOutputBody::Content(content),
++            ..
++        } => content
++            .iter()
++            .any(|part| matches!(part, FunctionOutputContent::InputFile { .. })),
++        _ => false,
++    }
+ }
+ 
+ pub(crate) fn encoded_input(request: &str) -> Option<&str> {
+diff --git a/crates/backends/codex/client/src/tower/service.rs b/crates/backends/codex/client/src/tower/service.rs
+index 87d5dc706d4b4155be4940887264a1a7ab254a4b..430a017dde91767a48644fa9de96082865fadc27 100644
+--- a/crates/backends/codex/client/src/tower/service.rs
++++ b/crates/backends/codex/client/src/tower/service.rs
+@@ -44,8 +44,14 @@ use crate::client::{
+     },
+ };
+ 
++struct InstalledSocket {
++    socket: ResponsesSocket,
++    connected_at: Instant,
++    used: bool,
++}
++
+ struct ConnectionState {
+-    socket: Option<(ResponsesSocket, Instant)>,
++    socket: Option<InstalledSocket>,
+     spare: Option<(EstablishedConnection, Instant)>,
+     turn_state: Option<String>,
+     generation: u32,
+@@ -102,7 +108,7 @@ impl ConnectionState {
+         let turn_state = self
+             .socket
+             .as_ref()
+-            .and_then(|(socket, _)| socket.turn_state())
++            .and_then(|installed| installed.socket.turn_state())
+             .map(str::to_owned);
+         self.observe_turn_state(turn_state.as_deref());
+     }
+@@ -124,8 +130,9 @@ impl ConnectionState {
+     }
+ 
+     fn socket_needs_renewal(&self) -> bool {
+-        self.socket.as_ref().is_some_and(|(socket, connected_at)| {
+-            socket.is_closed() || connected_at.elapsed() >= RESPONSES_WEBSOCKET_LIFETIME
++        self.socket.as_ref().is_some_and(|installed| {
++            installed.socket.is_closed()
++                || installed.connected_at.elapsed() >= RESPONSES_WEBSOCKET_LIFETIME
+         })
+     }
+ 
+@@ -135,8 +142,8 @@ impl ConnectionState {
+         }
+         self.logical_turn = Some(logical_turn);
+         self.turn_state = None;
+-        if let Some((socket, _)) = &mut self.socket {
+-            socket.reset_turn_state();
++        if let Some(installed) = &mut self.socket {
++            installed.socket.reset_turn_state();
+         }
+     }
+ }
+@@ -503,7 +510,7 @@ impl ResponsesService {
+         let socket = connection
+             .socket
+             .as_mut()
+-            .map(|(socket, _)| socket)
++            .map(|installed| &mut installed.socket)
+             .ok_or_else(|| {
+                 ResponsesServiceError::invalid_attempt_state(
+                     "request sent without an installed WebSocket",
+@@ -578,7 +585,7 @@ impl ResponsesService {
+         let spare = connection.spare.take().filter(|(spare, connected_at)| {
+             !spare.socket.is_closed() && connected_at.elapsed() < RESPONSES_WEBSOCKET_LIFETIME
+         });
+-        let Some((socket, _)) = connection.socket.as_mut() else {
++        let Some(InstalledSocket { socket, .. }) = connection.socket.as_mut() else {
+             return Err(ResponsesServiceError::invalid_attempt_state(
+                 "request sent without an installed WebSocket",
+                 FailurePhase::Send,
+@@ -750,27 +757,24 @@ impl ResponsesService {
+                     generation,
+                 ));
+             }
+-            let socket = connection
+-                .socket
+-                .as_mut()
+-                .map(|(socket, _)| socket)
+-                .ok_or_else(|| {
+-                    ResponsesServiceError::invalid_attempt_state(
+-                        "connection completed without installing a WebSocket",
+-                        FailurePhase::Connect,
+-                        generation,
+-                    )
+-                })?;
++            let installed = connection.socket.as_mut().ok_or_else(|| {
++                ResponsesServiceError::invalid_attempt_state(
++                    "connection completed without installing a WebSocket",
++                    FailurePhase::Connect,
++                    generation,
++                )
++            })?;
+             span.record("replay.mode", request.replay_mode());
+             span.record("model.input.item_count", request.input_item_count());
+             let send_started_at = Instant::now();
+-            let outcome = socket.send(encoded).await.map_err(|error| {
++            let outcome = installed.socket.send(encoded).await.map_err(|error| {
+                 ResponsesServiceError::responses(error, FailurePhase::Send, generation)
+             })?;
+             let send_duration_ns = elapsed_ns(send_started_at);
+             span.record("request.send.duration_ns", send_duration_ns);
+             match outcome {
+                 SendOutcome::Sent => {
++                    installed.used = true;
+                     return Ok(SentRequest {
+                         bytes: request_bytes,
+                         connect_ns,
+@@ -992,7 +996,11 @@ impl ResponsesService {
+                 connection_generation: connection.generation,
+             },
+         )?;
+-        connection.socket = Some((socket, connected_at));
++        connection.socket = Some(InstalledSocket {
++            socket,
++            connected_at,
++            used: matches!(purpose, ConnectionPurpose::Hedge),
++        });
+         Ok(duration_ns)
+     }
+ 
+@@ -1452,9 +1460,6 @@ impl ResponsesService {
+                         server_reasoning_included: connection.server_reasoning_included,
+                     });
+                 }
+-                let replaces_websocket = matches!(transport, ResponsesTransport::WebSocket)
+-                    && connection.socket.is_none()
+-                    && connection.generation > 0;
+                 let store_false_forces_replay = !service.config.store_responses
+                     && !crate::sim::mutated(crate::sim::Mutation::StoreFalseKeepsContinuation);
+                 if anthropic
+@@ -1465,10 +1470,24 @@ impl ResponsesService {
+                         crate::sim::Mutation::StoreFalseKeepsContinuation,
+                     ))
+                     || (matches!(transport, ResponsesTransport::Https) && store_false_forces_replay)
+-                    || replaces_websocket
+                 {
+                     request.force_full_replay();
+                 }
++                if matches!(transport, ResponsesTransport::WebSocket)
++                    && connection
++                        .socket
++                        .as_ref()
++                        .is_some_and(|installed| installed.used)
++                    && request.needs_unused_socket(service.config.auth.mode())
++                {
++                    connection.invalidate(ConnectionPurpose::Reconnect);
++                }
++                let replaces_websocket = matches!(transport, ResponsesTransport::WebSocket)
++                    && connection.socket.is_none()
++                    && connection.generation > 0;
++                if replaces_websocket {
++                    request.force_full_replay();
++                }
+                 nanocode_trace::Span::current().record("replay.mode", request.replay_mode());
+                 nanocode_trace::Span::current()
+                     .record("model.input.item_count", request.input_item_count());

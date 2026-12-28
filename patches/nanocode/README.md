@@ -36,6 +36,13 @@ that limit does not apply.
 The workspace keeps the originals for downloads and detail crops.
 Longer histories can still grow beyond the tested workload.
 
+Patch 12 sends a request that carries a PDF on a new WebSocket when the ChatGPT
+login's socket has already carried one. ChatGPT accepts `input_file` only in the
+first request on a connection and rejects a later one with `unsupported_parameter`.
+The next text turn stays incremental on the new socket.
+It touches only ChatGPT logins. No packed test covers it: `nanocode-sim`
+`prompt_cache` does, on Plana-Solutions/nanocode.
+
 The TypeScript patches apply in order. When upgrading, drop the patches covered by the new SDK,
 then rebase the remaining patches and run their regression tests.
 

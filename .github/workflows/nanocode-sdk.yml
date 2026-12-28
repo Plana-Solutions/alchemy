@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 240
     env:
       # Set to "0" when a pin or patch changes the WASM inputs.
-      NANOCODE_REUSE_WASM: "1"
+      NANOCODE_REUSE_WASM: "0"
     services:
       postgres:
         image: postgres:17-alpine
