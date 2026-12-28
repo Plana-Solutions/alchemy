@@ -17,8 +17,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
-      # Set to "1" once build.sh points at a release with these WASM inputs.
-      NANOCODE_REUSE_WASM: "0"
+      # Set to "0" when a pin or patch changes the WASM inputs.
+      NANOCODE_REUSE_WASM: "1"
     services:
       postgres:
         image: postgres:17-alpine

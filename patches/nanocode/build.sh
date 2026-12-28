@@ -39,10 +39,8 @@ node scripts/wasm.mjs
 
 npm ci --ignore-scripts --no-audit --no-fund
 if [[ ${NANOCODE_REUSE_WASM:-0} == 1 ]]; then
-  # TODO: put the release commit in this URL once the archive with the digest below is published.
-  # Rebuilding gives different WASM bytes, so publish that archive or replace the digest.
   curl -fsSL --retry 3 -o ../seed.tgz \
-    https://github.com/Plana-Solutions/alchemy/releases/download/nanocode-sdk-TODO/nanocode-ts-TODO.tgz
+    https://github.com/Plana-Solutions/alchemy/releases/download/nanocode-sdk-9303b6feb5f9/nanocode-ts-9303b6feb5f9.tgz
   echo 'c77d7fb8e9ea83fec113cedbc8f8653af01777c60ce2a0b431031e7804aa4df9  ../seed.tgz' | sha256sum -c -
   mkdir ../seed
   tar xzf ../seed.tgz -C ../seed --strip-components=1 package/dist
