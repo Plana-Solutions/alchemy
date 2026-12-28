@@ -122,6 +122,27 @@ describe("Runner shell", { tags: ["unit", "provider:nanocode"] }, () => {
   );
 
   test.live(
+    "a deleted or renamed file stays gone when the mount rounds file times",
+    () =>
+      Effect.gen(function* () {
+        const { fs, root, run, saved } = yield* runner;
+        const remote = root + "/mnt/workspace/";
+        for (const name of ["deleted.txt", "renamed.txt"])
+          yield* fs.writeFileString(remote + name, name);
+        yield* run("true");
+        // The bucket's mount drops the milliseconds once its listing has expired.
+        const round = ["deleted.txt", "renamed.txt"]
+          .map((name) => `touch -d @$(stat -c %Y ${remote}${name}) ${remote}${name}`)
+          .join("; ");
+        yield* run(`${round}; rm deleted.txt; mv renamed.txt new.txt`, next);
+        expect(yield* saved("deleted.txt")).toBe(undefined);
+        expect(yield* saved("renamed.txt")).toBe(undefined);
+        expect(yield* saved("new.txt")).toBe("renamed.txt");
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    { timeout: 20_000 },
+  );
+
+  test.live(
     "a Stop that arrives first keeps the command from starting",
     () =>
       Effect.gen(function* () {
