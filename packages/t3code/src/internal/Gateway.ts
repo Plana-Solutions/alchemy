@@ -194,7 +194,7 @@ const readSession = (request: http.IncomingMessage, t3Port: number, upgrade?: Du
 const waitForPort = async (
   port: number,
   client: net.Socket,
-  webSocket: boolean,
+  upgrade: string | undefined,
 ): Promise<boolean> => {
   const deadline = Date.now() + PROGRAM_WAIT_MS;
   let signal = disconnects.get(client);
@@ -206,7 +206,7 @@ const waitForPort = async (
   }
   while (!client.destroyed) {
     // WebSockets need both directions. Other upgrades can still receive a reply after a FIN.
-    if (webSocket && client.readableEnded) {
+    if (upgrade === "websocket" && client.readableEnded) {
       client.destroy();
       return false;
     }
@@ -220,8 +220,8 @@ const waitForPort = async (
       addAbortSignal(signal, socket);
     });
     if (open || client.destroyed || Date.now() > deadline) return open;
-    // A pending retry shouldn't keep Node running after the gateway closes.
-    await sleep(100, undefined, { ref: false });
+    // Cancel an upgrade's retry on close without adding a timer listener per pipelined HTTP request.
+    await sleep(100, undefined, { ref: false, signal: upgrade ? signal : undefined });
   }
   return false;
 };
@@ -246,8 +246,8 @@ const route = async (
   const session = await readSession(request, options.t3Port, upgrade);
   if (session === undefined) return { status: 502, message: "T3 Code is not running" };
   if (session === null) return { status: 401, message: "Sign in to T3 Code first" };
-  const webSocket = upgrade !== undefined && request.headers.upgrade?.toLowerCase() === "websocket";
-  if (!(await waitForPort(options.programPort, request.socket, webSocket))) {
+  const protocol = upgrade && request.headers.upgrade?.toLowerCase();
+  if (!(await waitForPort(options.programPort, request.socket, protocol))) {
     return { status: 503, message: "The product's server program is not running" };
   }
   return {
