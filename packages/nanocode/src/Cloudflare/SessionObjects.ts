@@ -85,8 +85,15 @@ export class AgentSession extends Base {
   async alchemyMcpPut(value: string, ttlMs: number) {
     await this.storage.put("alchemy:mcp", { value, expires: Date.now() + ttlMs });
   }
-  async alchemyIndex(page?: Append) {
-    return index(this.storage, page);
+  async alchemyIndex(page?: Append & { finalCheckpoint?: boolean }) {
+    const result = index(this.storage, page);
+    // Keep the full checkpoint in SQLite. Avoid sending it through both RPC
+    // and HTTP when the subscriber has another page to read.
+    if (page?.finalCheckpoint && result.snapshot?.next !== undefined) {
+      const { entries, next } = result.snapshot;
+      return { head: result.head, snapshot: { entries, next } };
+    }
+    return result;
   }
   async alchemyState(action: Operation) {
     const key =
