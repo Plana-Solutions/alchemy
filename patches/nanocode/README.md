@@ -11,12 +11,18 @@ For a TypeScript change, set `NANOCODE_REUSE_WASM=1` to use the previous
 release's generated files. The script checks the archive SHA-256, computes
 the WASM fingerprint from the patched sources and checks every generated
 file against the manifest. A mismatch fails the build.
-Set the workflow variable to `"0"` when changing any WASM input. After a
+The workflow variable is `"0"` until a release has the current WASM inputs.
+Set it to `"0"` when changing any WASM input. After a
 full build, update the archive URL and digest before enabling reuse again.
 
 ## Ownership and removal
 
-The Rust patches add native PDF input, page reads and Code Mode replay.
+The series applies to nanocode-ts `6c7052a` and Nanocode `0ab9e0929`, the Rust revision that
+SDK was written against. Nanocode `31ed725` and later number logged events differently, so moving
+Rust there breaks every saved cursor and needs its own migration. Patch numbers keep their gaps
+after a drop.
+
+The Rust patches add native PDF input and page reads.
 Patch 08 makes the WebAssembly `Read` bound images with the code the native
 build uses. Upstream caps only the pixel size there, not the file size. The limits
 match Claude Code 2.1.341 as measured: a longest side of 2000 pixels and about 500 KB,
@@ -24,7 +30,6 @@ keeping the source format when it already fits and JPEG otherwise.
 Patch 09 keeps Claude images as references to the session's blob store, as Nanocode
 does outside its gate log, and loads only the images a request sends. Without it a
 conversation held about 4 MB for each image and outgrew the isolate near 30.
-It also backports upstream's 2 MiB image cache for WebAssembly.
 PDF pages are unchanged. Images that need over 40 MiB to decode are refused.
 A workspace with `shell` set shrinks images in its Linux sandbox first, where
 that limit does not apply.
@@ -36,22 +41,20 @@ then rebase the remaining patches and run their regression tests.
 
 | TypeScript patches | What the SDK owns |
 | --- | --- |
-| 01–04 | Prompt files, per-type limits and the PDF host operation |
+| 02, 04 | Per-type limits and the PDF host operation |
 | 05–08 | The shared filesystem, R2, remote commands and Poppler page reads |
 | 09 | SQLite session isolation and PostgreSQL GateLog storage |
 | 10 | Interrupted tool calls and the boundary between parent and child events |
 | 11 | Per-session MCP discovery and recovery of stale event reads |
 | 12 | Workspace upload concurrency, prompt paths and shell guidance |
-| 13 | Cloudflare warm session tests and the simulator's memory reading |
-| 14 | Crash recovery progress and byte-bounded reads of completed reports |
-| 15 | Read the saved turn report if a cached runner holds another request’s I/O |
+| 13 | Cloudflare warm session tests, stored reports beside a stuck runner, and the simulator's memory reading |
 | 16 | Persist a Stop until recovery consumes it |
 | 17 | Hand an admitted turn to the session alarm at once, and drop the admitting runner's copy of the session |
 | 18 | Bound a recovery slice so it yields before Cloudflare’s 15-minute limit |
 | 19 | Give the model each MCP server’s `initialize` instructions after the workspace’s own |
 | 20 | Settle a Stop that lands during a tool call instead of retrying it into a crash loop |
 | 21 | Expose Nanocode’s `message_threads`, so Claude requests carry only new messages. Off by default |
-| 22 | Move a long drive to a fresh runner between model calls from 9 minutes on, and resume at once instead of after 30 s |
+| 22 | Move a long drive to a fresh runner between model calls from 9 minutes on, and resume at once instead of after 30 s. Its workerd test fails without either half |
 | 23 | Let a host describe its own shell, and check files outside the workspace in the sandbox |
 | 24 | Save every model reply, and hand a drive over when its memory passes the runtime budget |
 | 25 | Add `defaultOrchestration` and `directCodeTools` (`direct_code_tools`) for direct/hybrid native Code Mode |
@@ -65,13 +68,47 @@ then rebase the remaining patches and run their regression tests.
 | [Rust 11](nanocodex/11-wasm-direct-code-tools.patch) | WASM `HostCells` returned `CodeOnly`, ignoring `also_direct`, and Claude `runtime.rs` set `code_only(true)` when `HostServices::direct_code_tools()` was empty | Blocking mixed direct + `AI.CodeMode(...)` tools under `Nanocode.CodeModeNative` | [hybrid-and-blobs.ts](tests/hybrid-and-blobs.ts) | `nanocodexyz/nanocode` |
 | [TS 25](nanocode-ts/25-default-orchestration-and-hybrid.patch) | `App.create` / `Split.create` hardcoded `'code_mode'` default orchestration and did not forward `direct_code_tools` to `wasm.rs` | ~170 lines of HTTP/RPC `/turns` + `/warm` request-body rewriting in `AgentRunner.ts` | [hybrid-and-blobs.ts](tests/hybrid-and-blobs.ts) | `nanocodexyz/nanocode-ts` |
 
+### Dropped patches
+
+Upstream has these at `6c7052a` / `0ab9e0929`. "Checked by" ran on the tree without the patch.
+`nanocode-sim` is upstream's simulator in the Rust repository. `build.sh` does not run it.
+
+| Patch | Upstream | Checked by |
+| --- | --- | --- |
+| Rust 01 | nanocode #1580 | `nanocode-sim` `prompt_cache`, with and without `--codex-input-files`, and the patch's mutations |
+| Rust 02 | nanocode #1581 | `nanocode-sim` `antigravity_durable`, `workspace_host`, `prompt_cache` and the patch's mutations |
+| Rust 03 | nanocode #1582 | `nanocode-sim` `prompt_cache` and the patch's `pi_*` mutations |
+| Rust 04 | nanocode #1586, then `2956f6aab` | `nanocode-sim` `inbox_stress` and `codex_rejected_retried` |
+| Rust 07 | nanocode #1603 | It had no test. Every line it added is upstream. The [replay](replay/README.md) pins older sources and keeps a copy |
+| Rust 09, the image cache hunk | nanocode #1609 | The same 2 MiB constant |
+| TS 01 | nanocode-ts #333 | [media.ts](tests/media.ts). Patch 12 keeps sorting files by content, not by the field a turn lists them under |
+| TS 03 | nanocode-ts `3b9d016` | The three `Cargo.lock` lines are upstream, and the build uses `--locked` |
+| TS 14 | nanocode-ts #343 | Its crash-loop test, which is upstream |
+| TS 15 | nanocode-ts #338, `7781bc1`, `6c7052a` | Its test, now in patch 13 without the check on how the report is read |
+
+### What the packed tests pin
+
+| Test | Behaviour |
+| --- | --- |
+| [nested-call-ids.ts](tests/nested-call-ids.ts) | Each host tool call in a host cell has its own `call_id`, so a journal that refuses a repeated ID still runs all of them |
+| [recovery.ts](tests/recovery.ts) | What a crash during `wait_agent` does to a child. A child spawned by a direct call is lost. One spawned in a host cell resumes once |
+| [saved-sessions.ts](tests/saved-sessions.ts) | Sessions written by `nanocode-sdk-425b9ee3290c` open with their history. A cursor read from a newly opened session resumes at the next event, until the session compacts |
+
+Two defects are upstream's and are pinned, not fixed:
+
+- A recovered host cell takes its saved ID back while new cells count from 1, so a parent's cell and
+  its resumed child's cell can share an ID and run each other's code. `recovery.ts` names it.
+- The runtime that ran a turn numbers its log differently from the one that opens it next, and a
+  compaction numbers the log from the start again (nanocode #1589). A cursor saved in either case can
+  skip events. `saved-sessions.ts` holds both as `todo`. Nanocode `31ed725` fixes them.
+
 Alchemy binds Workers and buckets, scopes access to each session, manages
 sandbox lifetimes and supplies the durable journal. The application owns
 the MCP gateway, approvals and credentials. It can pass the private gateway
 to `Agent` as `mcpResolver`.
 
-The build runs the warm session and recovery tests on the patched SDK source and tests
-the unpacked archive with Node. Set `DATABASE_URL` to a disposable PostgreSQL
+The build runs the warm session and recovery tests on the patched SDK source, then the split
+Worker tests in workerd, and tests the unpacked archive with Node. Set `DATABASE_URL` to a disposable PostgreSQL
 database to include the four gate storage tests. CI supplies PostgreSQL 17.
 
 ## Update the preview
@@ -94,8 +131,6 @@ database to include the four gate storage tests. CI supplies PostgreSQL 17.
 
 ## Replay and recovery patches
 
-- [Rust 07](nanocodex/07-code-output.patch) tracks [Nanocode #1603](https://github.com/nanocodexyz/nanocode/pull/1603). The reader reconstructs nested text from the structured result. An older reader still sees the structured value but cannot reconstruct the text. Keep reader support when rolling back a writer.
-- [TypeScript 14](nanocode-ts/14-recovery-and-reports.patch) tracks [Nanocode TS #343](https://github.com/nanocodexyz/nanocode-ts/pull/343). Model output alone cannot reset the crash counter. Report reads follow the existing byte budget.
 - [TypeScript 17](nanocode-ts/17-alarm-admission.patch) lets a trusted caller set `x-nanocode-drive: alarm` on a JSON turn. After durable admission, the session alarm runs the first step. This avoids interrupting a nested tool when the initial background request reaches its 24-second cap. The admitting runner evicts its copy before the handoff, as upstream's own handoffs do. Otherwise `/events` on that runner keeps returning the log from before the turn ran. The default path is unchanged.
 - [TypeScript 18](nanocode-ts/18-runner-deadline.patch) passes the recovery deadline into the split Worker. The default 14 minutes leaves one minute of the Cloudflare alarm budget for cancellation, eviction and handoff. A tool interrupted mid-call can still return an unknown outcome.
 
