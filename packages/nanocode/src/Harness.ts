@@ -439,48 +439,58 @@ function makeEngine(
       });
       // Published sequence numbers differ from GateLog page offsets. Use the same
       // stored order for followers and for replay after a reconnect.
-      let pendingRead = false;
+      type Read = { session: Session; id: string };
+      let pendingRead: Read | undefined;
       let revision = 0;
       const published = (events: Contracts.LoggedEvent[]) => {
         observe(events, true);
         revision++;
         notify();
       };
+      const deliver = Effect.fnUntraced(function* (read: Read) {
+        if (pendingRead !== read) return;
+        pendingRead = undefined;
+        const { session, id } = read;
+        if (
+          !followers.size ||
+          opened !== session ||
+          session.runtime.closed ||
+          session.entry.active !== id
+        )
+          return;
+        const { size } = session.entry;
+        const entries = yield* transcript(
+          session.runtime,
+          name,
+          size === undefined ? undefined : id,
+          size,
+        );
+        for (const item of entries) emit({ type: "item", ...item });
+      });
       const notify = () => {
         const session = opened;
         const id = session?.entry.active;
-        if (!session || !id || pendingRead || !followers.size) return;
-        pendingRead = true;
-        // The SDK publishes from inside a host call, so the read waits for the next microtask.
-        queueMicrotask(() => {
+        if (!session || !id || !followers.size) return;
+        if (pendingRead?.session === session && pendingRead.id === id) return;
+        const read = { session, id };
+        pendingRead = read;
+        const flush = () => {
+          if (pendingRead !== read) return;
           void run(
-            Effect.gen(function* () {
-              pendingRead = false;
-              if (
-                !followers.size ||
-                opened !== session ||
-                session.runtime.closed ||
-                session.entry.active !== id
-              )
-                return;
-              const { size } = session.entry;
-              const entries = yield* transcript(
-                session.runtime,
-                name,
-                size === undefined ? undefined : id,
-                size,
-              );
-              for (const item of entries) emit({ type: "item", ...item });
-            }).pipe(
+            deliver(read).pipe(
               task,
               Effect.catchCause(() =>
                 Effect.sync(() => {
-                  pendingRead = false;
+                  if (pendingRead === read) pendingRead = undefined;
                 }),
               ),
             ),
           );
-        });
+        };
+        // Coalesce the SDK's microtask bursts into one stored read. Request-
+        // scoped hosts keep the read in the current request's microtasks.
+        if (waitUntil) queueMicrotask(flush);
+        else setTimeout(flush, 0);
       };
       const connect = Effect.fnUntraced(function* (
         entry: Identity,
@@ -759,6 +769,9 @@ function makeEngine(
           deleted
             ? Effect.void
             : Effect.gen(function* () {
+                // On success finish emits the authoritative log. On failure,
+                // deliver pending items before reporting the pause and closing.
+                if (pendingRead) yield* deliver(pendingRead).pipe(Effect.ignoreCause);
                 driving = false;
                 inFlight = undefined;
                 rejectAll(error);
