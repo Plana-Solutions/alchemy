@@ -240,6 +240,10 @@ const toServerThreads = (threads: ReadonlyArray<ShellThread>): ReadonlyArray<Ser
 const isSame = (a: ServerThread, b: ServerThread) =>
   Equal.equals({ ...a, updatedAt: null }, { ...b, updatedAt: null });
 
+// Fetch normalizes host names and default ports even when there was no redirect.
+const isDirectResponse = (response: HttpClientResponse.HttpClientResponse) =>
+  Option.exists(HttpClientRequest.toUrl(response.request), (url) => url.href === response.url);
+
 const ProjectSnapshot = Schema.Struct({
   projects: Schema.Array(
     Schema.Struct({
@@ -303,8 +307,8 @@ export const ClientLive = Layer.effect(
       Effect.flatMap((response) =>
         // Some shell-only servers return their index page for unknown routes.
         response.status === 200 &&
-        response.url === response.request.url &&
-        /^text\/html(?:\s*;|$)/i.test(response.headers["content-type"] ?? "")
+        /^text\/html(?:\s*;|$)/i.test(response.headers["content-type"] ?? "") &&
+        isDirectResponse(response)
           ? Effect.succeed(undefined)
           : HttpClientResponse.schemaBodyJson(ProjectSnapshot)(response),
       ),
@@ -314,7 +318,7 @@ export const ClientLive = Layer.effect(
           isHttpClientError(error) &&
           (error.response?.status === 404 || error.response?.status === 405) &&
           // A missing redirect target says nothing about the project route.
-          error.response.url === error.response.request.url,
+          isDirectResponse(error.response),
         () => Effect.succeed(undefined),
       ),
       Effect.mapError(toError),

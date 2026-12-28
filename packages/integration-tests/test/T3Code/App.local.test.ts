@@ -890,7 +890,8 @@ describe("T3Code.Client", { tags: ["local", "provider:t3code"] }, () => {
         previous = signal;
         return Effect.succeed(HttpClientResponse.fromWeb(request, reply));
       });
-      const client = yield* clientAt("http://localhost", "test").pipe(
+      // Fetch normalizes the host and default port even without a redirect.
+      const client = yield* clientAt("http://LOCALHOST:80", "test").pipe(
         Effect.provideService(HttpClient.HttpClient, http),
       );
       expect(yield* client.projects).toEqual(expected);
