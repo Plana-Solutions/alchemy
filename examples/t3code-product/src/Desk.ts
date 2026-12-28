@@ -20,7 +20,8 @@ const make = Effect.gen(function* () {
   const saving = yield* Semaphore.make(1);
   const changes = SubscriptionRef.changes(preferences) as Stream.Stream<Preferences>;
   // Share an in-flight read across reopening views, but never cache a failed read.
-  const recheck = Effect.cachedWithTTL(api.preferences().pipe(Effect.timeout("10 seconds")), 0);
+  const readPreferences = api.preferences().pipe(Effect.timeout("10 seconds"));
+  const recheck = Effect.cachedWithTTL(readPreferences, 0);
   let pending: Effect.Success<typeof recheck> | undefined;
   const checkPreferences = Effect.gen(function* () {
     const read = pending;
@@ -92,8 +93,20 @@ const make = Effect.gen(function* () {
           Effect.tapError((error) =>
             error._tag === "ReadOnly"
               ? Effect.void
-              : Effect.map(recheck, (read) => {
+              : Effect.flatMap(recheck, (read) => {
                   pending = read;
+                  // Refresh mounted views without consuming the reopen check.
+                  // This read can start before the server commits the write.
+                  return readPreferences.pipe(
+                    Effect.flatMap((saved) =>
+                      SubscriptionRef.updateSome(preferences, () =>
+                        pending === read ? Option.some(saved) : Option.none(),
+                      ),
+                    ),
+                    Effect.ignore,
+                    Effect.forkIn(scope, { startImmediately: true }),
+                    Effect.asVoid,
+                  );
                 }),
           ),
           Effect.flatMap((saved) => {
