@@ -86,19 +86,23 @@ const key = (name: PropertyKey): string =>
 /** An object type from its member lines: on one line when it is unnamed, short and has no comments. */
 const shape = (lines: ReadonlyArray<string>, indent: string, compact: boolean): string => {
   if (lines.length === 0) return "{}";
-  const flat = `{ ${lines
-    .map((line) =>
-      line
+  // Stop as soon as the compact form cannot fit. A nested type may
+  // already contain thousands of lines.
+  if (compact) {
+    let flat = "{ ";
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i]!;
+      if (line.includes("\n") || /^\s*(\/\*\*|\*)/.test(line)) break;
+      if (i) flat += "; ";
+      flat += line
         .trim()
         .replace(/^readonly /, "")
-        .replace(/;$/, ""),
-    )
-    .join("; ")} }`;
-  return compact &&
-    flat.length <= 60 &&
-    !lines.some((line) => /^\s*(\/\*\*|\*)/.test(line) || line.includes("\n"))
-    ? flat
-    : `{\n${lines.join("\n")}\n${indent}}`;
+        .replace(/;$/, "");
+      if (flat.length + 2 > 60) break;
+      if (i === lines.length - 1) return flat + " }";
+    }
+  }
+  return `{\n${lines.join("\n")}\n${indent}}`;
 };
 
 /** Renders one namespace's types, collecting the named schemas it meets. */
@@ -326,7 +330,7 @@ const renderNamespace = (
   namespace: DeclaredNamespace,
   path: string,
   indent: string,
-): ReadonlyArray<string> => {
+): string => {
   const scope = makeScope(path);
   const inner = `${indent}  `;
 
@@ -364,14 +368,13 @@ const renderNamespace = (
   const nested = (namespace.namespaces ?? []).map((child) => [
     ...comment(child.description, inner),
     `${inner}namespace ${toIdentifier(child.name)} {`,
-    ...renderNamespace(form, child, `${path}.${toIdentifier(child.name)}`, inner),
+    renderNamespace(form, child, `${path}.${toIdentifier(child.name)}`, inner),
     `${inner}}`,
   ]);
 
   return [...declared.values(), ...functions, ...nested]
     .map((block) => block.join("\n"))
-    .join("\n\n")
-    .split("\n");
+    .join("\n\n");
 };
 
 const declare = (
@@ -425,7 +428,7 @@ export const renderDeclarations = (
 ): string =>
   [
     "declare namespace tools {",
-    ...renderNamespace(form, { ...tools, name: "tools" }, "tools", ""),
+    renderNamespace(form, { ...tools, name: "tools" }, "tools", ""),
     "}",
   ].join("\n");
 
