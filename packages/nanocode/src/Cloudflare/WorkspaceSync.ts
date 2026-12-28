@@ -95,6 +95,8 @@ def valid_stamp(value):
 
 class Sync:
     def __enter__(self):
+        self.snapshot = None
+        self.unchanged = False
         os.makedirs(LOCAL, exist_ok=True)
         self.lock = open(STATE + ".lock", "w")
         try:
@@ -116,7 +118,8 @@ class Sync:
         # replace the state. A partial record can look like a changed file.
         try:
             with f:
-                state = json.load(f, object_pairs_hook=state_object)
+                text = f.read()
+            state = json.loads(text, object_pairs_hook=state_object)
             if not isinstance(state, dict):
                 raise ValueError("expected a file map")
             invalid_parts = {"", ".", ".."}
@@ -128,6 +131,9 @@ class Sync:
                 if (not isinstance(entry, dict) or len(entry) != 2 or
                         not valid_stamp(entry.get("local")) or not valid_stamp(entry.get("remote"))):
                     raise ValueError(f"invalid metadata for {rel!r}")
+            # Only retain a bounded copy of this phase's validated input.
+            if len(text) <= 4 * 1024 * 1024 and text.isascii():
+                self.snapshot = text
             return state
         except ValueError as error:
             raise ValueError(f"invalid workspace sync state in {STATE}") from error
@@ -145,20 +151,26 @@ class Sync:
 
     def save(self):
         with open(STATE + ".new", "w") as f:
-            # Keep the fast JSON encoder without materializing the entire state twice.
-            entries = iter(self.state.items())
-            f.write("{")
-            separator = ""
-            while batch := dict(islice(entries, 256)):
-                f.write(separator)
-                f.write(json.dumps(batch)[1:-1])
-                separator = ", "
-            f.write("}")
+            if self.unchanged and self.snapshot is not None:
+                # Bound the text writer's temporary encoded buffers too.
+                for start in range(0, len(self.snapshot), 65536):
+                    f.write(self.snapshot[start:start + 65536])
+            else:
+                # Keep the fast JSON encoder without materializing the entire state twice.
+                entries = iter(self.state.items())
+                f.write("{")
+                separator = ""
+                while batch := dict(islice(entries, 256)):
+                    f.write(separator)
+                    f.write(json.dumps(batch)[1:-1])
+                    separator = ", "
+                f.write("}")
         os.replace(STATE + ".new", STATE)
 
 
 def pull():
-    with Sync() as state:
+    sync = Sync()
+    with sync as state:
         remote = files(REMOTE)
         # Only remote deletions need a pre-fetch snapshot to protect local edits.
         deleted = [r for r in state if r not in remote]
@@ -167,7 +179,11 @@ def pull():
         def fetch(rel):
             state[rel] = {"remote": remote[rel][:2], "local": copy(rel, REMOTE, LOCAL, remote[rel])}
 
-        each(fetch, [r for r in remote if state.get(r, {}).get("remote") != remote[r][:2]])
+        changed = [r for r in remote if state.get(r, {}).get("remote") != remote[r][:2]]
+        if not changed and not deleted:
+            sync.unchanged = True
+            return
+        each(fetch, changed)
         for rel in deleted:
             if rel in local and local[rel][:2] == state[rel]["local"]:
                 remove(LOCAL, rel, local[rel])
@@ -175,7 +191,8 @@ def pull():
 
 
 def push():
-    with Sync() as state:
+    sync = Sync()
+    with sync as state:
         local = files(LOCAL)
 
         def send(rel):
@@ -188,7 +205,12 @@ def push():
             except OSError as error:
                 return f"{rel}: {error.strerror}"
 
-        failed = [f for f in each(send, [r for r in local if state.get(r, {}).get("local") != local[r][:2]]) if f]
+        changed = [r for r in local if state.get(r, {}).get("local") != local[r][:2]]
+        # If every local file matched, equal counts rule out deletions too.
+        if not changed and len(local) == len(state):
+            sync.unchanged = True
+            return
+        failed = [f for f in each(send, changed) if f]
         for rel in [r for r in state if r not in local]:
             now = stat(REMOTE, rel)
             if unchanged(now, state[rel]["remote"]):

@@ -93,11 +93,17 @@ assert (local / "file").read_text() == "replacement"
 pull()
 (local / "file").write_text("unsaved edit")
 previous = state.read_bytes()
-load = json.load
-def fail(f, **kwargs):
-    f.read(1)
-    raise OSError(errno.EIO, "state read failed")
-json.load = fail
+original = open
+def fail_read(path, *args, **kwargs):
+    f = original(path, *args, **kwargs)
+    if path == STATE:
+        read = f.read
+        def fail(*args):
+            read(1)
+            raise OSError(errno.EIO, "state read failed")
+        f.read = fail
+    return f
+open = fail_read
 try:
     pull()
 except OSError as error:
@@ -106,7 +112,7 @@ else:
     raise AssertionError("pull ignored a state read failure")
 assert state.read_bytes() == previous
 assert (local / "file").read_text() == "unsaved edit"
-json.load = load
+open = original
 pull()
 push()
 assert (remote / "file").read_text() == "unsaved edit"
@@ -237,6 +243,49 @@ assert state.read_text() == "{}"
 assert not (root / "state.new").exists()
 with open(STATE + ".lock") as lock:
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+`);
+    });
+
+    test("unchanged phases replace validated state without encoding it again", () => {
+      check(`
+(remote / "β").write_text("original")
+pull()
+previous = state.read_bytes()
+replace = os.replace
+writes = []
+def record(src, dst):
+    writes.append(Path(src).read_bytes())
+    replace(src, dst)
+def fail(*args):
+    raise AssertionError("encoded unchanged state")
+os.replace, json.dumps = record, fail
+pull()
+push()
+assert writes == [previous, previous]
+state.write_bytes(previous[:-1])
+try:
+    push()
+except ValueError as error:
+    assert "invalid workspace sync state" in str(error)
+else:
+    raise AssertionError("push reused stale state")
+assert state.read_bytes() == previous[:-1] and len(writes) == 2
+`);
+    });
+
+    test("equal file counts do not hide replacements in either phase", () => {
+      check(`
+(remote / "a").write_text("original")
+pull()
+(remote / "a").rename(remote / "b")
+pull()
+assert set(json.loads(state.read_bytes())) == {"b"}
+assert not (local / "a").exists()
+(local / "b").rename(local / "c")
+push()
+assert set(json.loads(state.read_bytes())) == {"c"}
+assert not (remote / "b").exists()
+assert (remote / "c").read_text() == "original"
 `);
     });
 
