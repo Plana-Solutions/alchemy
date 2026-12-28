@@ -311,11 +311,19 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       ),
     );
   });
-  test.effect("rechecks one empty page per gap without reopening the live stream", () => {
-    const messages = Array.from({ length: 4 }, (_, i) =>
+  test.effect("rechecks an empty or repeated tail once per gap without reconnecting", () => {
+    const messages = Array.from({ length: 6 }, (_, i) =>
       logged(141 + i, "assistant.message", { text: String(i) }),
     );
-    const pages = [running, [], messages.slice(0, 2), [], messages.slice(2)];
+    const pages = [
+      running,
+      [],
+      messages.slice(0, 2),
+      [],
+      messages.slice(2, 4),
+      messages.slice(2, 4), // The tail repeats the previous page at cursor 144.
+      messages.slice(3), // Overlap, then the omitted parent before the frame.
+    ];
     const reads: number[] = [];
     const live: number[] = [];
     return Effect.gen(function* () {
@@ -330,7 +338,7 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       expect(events.filter((event) => event.type === "item")).toMatchObject(
         messages.map((_, i) => ({ seq: i + 2, item: { text: String(i) } })),
       );
-      expect(reads).toEqual([0, 140, 140, 142, 142]);
+      expect(reads).toEqual([0, 140, 140, 142, 142, 144, 144]);
       expect(live).toEqual([140]);
     }).pipe(
       Effect.provide(
@@ -339,7 +347,7 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
           const after = Number(params.get("after"));
           if (params.has("live")) {
             live.push(after);
-            const frames = [messages[1], messages[3], logged(145, "run.completed")];
+            const frames = [messages[1], messages[3], messages[5], logged(147, "run.completed")];
             return sse(frames.map((frame) => "data: " + JSON.stringify(frame) + "\n\n").join(""));
           }
           reads.push(after);

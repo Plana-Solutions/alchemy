@@ -98,7 +98,7 @@ export interface SplitSessionsOptions<R> {
 
 interface GapReplay {
   frame: Contracts.LoggedEvent | undefined;
-  retryEmpty: boolean;
+  retryTail: boolean;
   childPageSize: number;
 }
 
@@ -339,15 +339,15 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
               gap.childPageSize = childTail ? Math.max(gap.childPageSize, page.events.length) : 0;
             if (log.cursor >= target - 1 && (!page.has_more || childTail))
               return [updates, Option.none<number>()] as const;
-            // A new frame may briefly lead the log. Recheck an empty tail once
-            // on this stream before falling back to reconnect and backoff.
+            // A frame may briefly lead the log. Recheck the same cursor once
+            // if the tail is empty or contains only previously accepted rows.
             if (
-              gap?.retryEmpty &&
+              gap?.retryTail &&
               !page.has_more &&
-              !page.events.length &&
-              page.next_cursor === after
+              page.next_cursor === after &&
+              page.events.every((event) => event.seq <= after)
             ) {
-              gap.retryEmpty = false;
+              gap.retryTail = false;
               return [updates, Option.some(after)] as const;
             }
             if (log.cursor <= after)
@@ -618,10 +618,10 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
               initial.push(log.draft());
               // A final page can lag behind a persisted frame. Keep the frame
               // across retries until no unseen parent can precede it.
-              const gap: GapReplay = { frame: undefined, retryEmpty: false, childPageSize: 0 };
+              const gap: GapReplay = { frame: undefined, retryTail: false, childPageSize: 0 };
               const catchUp = (event = gap.frame) => {
                 if (!event) return replay(key, log);
-                gap.retryEmpty = !gap.frame;
+                gap.retryTail = !gap.frame;
                 gap.frame = event;
                 return Stream.concat(
                   replay(key, log, gap),
