@@ -6,7 +6,22 @@ export const bytesToBase64 = (bytes: Uint8Array): string => {
   const encode = (bytes as Uint8Array & { toBase64?: () => string }).toBase64;
   if (typeof encode === "function") return encode.call(bytes);
   let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
+  // Build the binary string in bounded calls. Avoid spreading a typed
+  // array, which would iterate it into a temporary argument array.
+  if (
+    Object.getPrototypeOf(bytes) === Uint8Array.prototype &&
+    !Object.hasOwn(bytes, Symbol.iterator) &&
+    !Object.hasOwn(bytes, "constructor")
+  ) {
+    const size = Reflect.get(Uint8Array.prototype, "length", bytes);
+    if (size === 0) Uint8Array.prototype.values.call(bytes);
+    for (let i = 0; i < size; i += 4096) {
+      const part = Uint8Array.prototype.subarray.call(bytes, i, i + 4096);
+      binary += Reflect.apply(String.fromCharCode, undefined, part);
+    }
+  } else {
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+  }
   return btoa(binary);
 };
 
