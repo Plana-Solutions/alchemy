@@ -298,7 +298,10 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           ),
           Stream.mapError(remoteFailure),
           Stream.flatMap(Stream.fromIterable),
-          Stream.concat(Stream.fail(new HarnessError({ message: "Nanocode event stream ended" }))),
+          // Eager errors can retain the snapshot response through their stack.
+          Stream.concat(
+            Stream.failSync(() => new HarnessError({ message: "Nanocode event stream ended" })),
+          ),
         );
 
       const replay = (key: string, log: SplitLog) =>
