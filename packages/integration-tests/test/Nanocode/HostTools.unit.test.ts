@@ -203,6 +203,47 @@ describe("Nanocode host tool descriptions", { tags: ["unit", "provider:nanocode"
     }
   });
 
+  test("admission leaves nested optional metadata reads to Effect", () => {
+    const query = Schema.optionalKey(Schema.Struct({ items: Schema.Array(Schema.String) }));
+    const spec = {
+      description: "Search",
+      parameters: Schema.Struct({ query }),
+      success: Schema.String,
+    };
+    const read = () => describeTool("search", spec).parameters;
+    const initial = read();
+    const example = { items: ["original"] };
+    let reads = 0;
+    Object.defineProperty(query.ast.context!, "annotations", {
+      get: () => (++reads === 1 ? undefined : { examples: [example] }),
+    });
+    expect(read()).toEqual(initial);
+    expect(reads).toBe(1);
+    const properties = read().properties as {
+      query: { allOf: { examples: (typeof example)[] }[] };
+    };
+    properties.query.allOf[0].examples[0].items.push("local");
+    expect(example.items).toEqual(["original"]);
+    expect(read()).toEqual(parametersJsonSchema(spec));
+  });
+
+  test("a warm array leaves unused item context accessors untouched", () => {
+    const row = Schema.Struct({ query: Schema.String });
+    const spec = {
+      description: "Search",
+      parameters: Schema.Struct({ rows: Schema.Array(row) }),
+      success: Schema.String,
+    };
+    const read = () => describeTool("search", spec).parameters;
+    for (let i = 0; i < 3; i++) read();
+    Object.defineProperty(row.ast, "context", {
+      get() {
+        throw new Error("Unused context");
+      },
+    });
+    expect(read()).toEqual(parametersJsonSchema(spec));
+  });
+
   test("optional fields follow their original schema when its metadata changes", () => {
     const query = Schema.String.annotate({ description: "First" });
     const parameters = Schema.Struct({

@@ -73,6 +73,11 @@ export const nanocodeOutput = (spec: ToolSpec, result: ToolResult): unknown => {
 const ownValue = <T extends object, K extends keyof T>(source: T, key: K): T[K] | undefined =>
   Object.getOwnPropertyDescriptor(source, key)?.value;
 
+const isUnset = (source: object, key: PropertyKey): boolean => {
+  const field = Object.getOwnPropertyDescriptor(source, key);
+  return !!field && "value" in field && field.value === undefined;
+};
+
 // Optional Int fields share the built-in check. Its array identity alone
 // doesn't tell us whether the conversion hook or its metadata has changed.
 const intChecks = ownValue(Schema.Int.ast, "checks");
@@ -106,7 +111,8 @@ const parameterShape = (root: AST, schema: Schema.Top): string | undefined => {
   const child = (parent: object | undefined, key: PropertyKey): object | undefined =>
     parent && Object.getOwnPropertyDescriptor(parent, key)?.value;
   const visit = (ast: AST, source: object | undefined): boolean => {
-    if (ast.encoding || ast.context?.annotations) return false;
+    const context = Object.getOwnPropertyDescriptor(ast, "context");
+    if (!context || !("value" in context) || ast.encoding) return false;
     const checks = Object.getOwnPropertyDescriptor(ast, "checks");
     if (!checks || !("value" in checks) || (checks.value && !isBuiltinInt(checks.value)))
       return false;
@@ -125,16 +131,25 @@ const parameterShape = (root: AST, schema: Schema.Top): string | undefined => {
       descriptionChars += description.length;
       parts.push("description", description);
     }
-    if (ast.context) {
+    if (context.value) {
+      // Reading an optional field's metadata here can change what Effect
+      // sees on conversion, including examples shared with the caller.
+      if (
+        !isUnset(context.value, "annotations") ||
+        ownValue(context.value, "isOptional") !== true ||
+        ownValue(context.value, "isMutable") !== false ||
+        child(source, "ast") !== ast
+      ) {
+        return false;
+      }
       // Effect reads the original body behind an optional key. Verify the
       // source still produces this exact wrapper and only context differs.
-      if (!ast.context.isOptional || child(source, "ast") !== ast) return false;
       source = child(source, "schema");
       const original = child(source, "ast");
       if (
         !original ||
+        !isUnset(original, "context") ||
         !Schema.isSchema(source) ||
-        source.ast.context ||
         source.ast.encoding ||
         Schema.optionalKey(source).ast !== ast
       ) {
