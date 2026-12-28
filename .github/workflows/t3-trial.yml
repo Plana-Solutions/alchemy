@@ -1,7 +1,7 @@
 name: T3 isolated SDK verification
 on:
   push:
-    branches: [experiment/t3-sdk-compare-6f42a7e]
+    branches: ["experiment/t3-sdk-compare-6f42a7e"]
 permissions:
   contents: read
 jobs:
@@ -28,7 +28,8 @@ jobs:
       - run: |
           node -v
           pnpm -v
-          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm --config.manage-package-manager-versions=false install --frozen-lockfile --ignore-scripts
+          node --version
           node --test packages/t3code/test/*.test.ts packages/t3code/test/internal/*.test.ts
           node packages/t3code/scripts/patch-record.ts --check
           node packages/t3code/scripts/build-client.ts "$VERSION" --check
