@@ -2,6 +2,7 @@ import * as T3Code from "@alchemy.run/t3code";
 import { ServerHost } from "alchemy/Runtime/ServerHost";
 import { McpServer, Tool, Toolkit } from "effect/ai";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -35,6 +36,9 @@ export const makeReports = Effect.gen(function* () {
   const file = path.join(yield* T3Code.DataDirectory, "reports.json");
 
   const reports = yield* SubscriptionRef.make<Reports>({});
+  // Each worker reads one distinct chat. Only a committed progress report
+  // can release a worker whose history is no longer needed.
+  const reading = new Map<string, { at: string; covered: Deferred.Deferred<void> }>();
   // Once, before the first report is added. The folder exists only when the app runs.
   const loaded = yield* Effect.cached(
     Effect.gen(function* () {
@@ -79,6 +83,8 @@ export const makeReports = Effect.gen(function* () {
             if (!threadId) return "Nobody can see this report. Carry on with the task.";
             const at = DateTime.formatIso(yield* DateTime.now);
             yield* Effect.orDie(save([{ threadId, text, at }], "progress"));
+            const history = reading.get(threadId);
+            if (history && history.at <= at) yield* Deferred.succeed(history.covered, undefined);
             return "The report is saved. Carry on with the task.";
           }),
         }),
@@ -93,13 +99,18 @@ export const makeReports = Effect.gen(function* () {
   const warn = (error: unknown) => Effect.logWarning("Couldn't save a report", error);
   const readAnswer = (thread: T3Code.ServerThread, index = 0) =>
     Effect.gen(function* () {
+      if (!thread.finishedAt) return;
+      const covered = yield* Deferred.make<void>();
+      reading.set(thread.id, { at: thread.finishedAt, covered });
       // Also an answer from while the program restarted, but none twice.
       const known = (yield* SubscriptionRef.get(reports))[thread.id];
-      if (!thread.finishedAt || thread.finishedAt <= (known?.at ?? "")) return;
-      const answer = (yield* t3.messages(thread.id)).findLast(({ role }) => role === "assistant");
+      if (thread.finishedAt <= (known?.at ?? "")) return;
+      const messages = yield* Effect.raceFirst(t3.messages(thread.id), Deferred.await(covered));
+      if (!messages) return;
+      const answer = messages.findLast(({ role }) => role === "assistant");
       const text = thread.error ?? answer?.text;
       if (text) return { threadId: thread.id, text, at: thread.finishedAt, index };
-    }).pipe(Effect.catch(warn));
+    }).pipe(Effect.ensuring(Effect.sync(() => reading.delete(thread.id))), Effect.catch(warn));
 
   const saveAnswer = (answer: Update) => save([answer], "answer").pipe(Effect.catch(warn));
   const saveAnswers = (answers: readonly Update[]) =>
