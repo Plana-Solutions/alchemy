@@ -185,9 +185,7 @@ export const LocalAppProvider = () =>
                 const current = yield* inspect(to);
                 // After a failed first build, placeUi links to app/ui. Those writes are live too.
                 const linked = current && current.type === "SymbolicLink";
-                if (linked) yield* fs.makeDirectory(from, { recursive: true });
-                const destination = linked ? from : to;
-                const directory = path.dirname(destination);
+                const directory = linked ? app : path.dirname(to);
                 if (!current) yield* fs.makeDirectory(directory, { recursive: true });
                 const work = yield* fs.makeTempDirectoryScoped({ directory, prefix: ".ui-" });
                 const next = path.join(work, "next");
@@ -216,13 +214,34 @@ export const LocalAppProvider = () =>
                     }
                     yield* fs.makeDirectory(parent, { recursive: true });
                   }
-                  yield* writeFiles(app, inDirectory(UI_DIR, output));
+                }
+                // A failed rewrite must not truncate the only backup of a missing chunk.
+                // Keep staging on the app's filesystem even if the runtime is mounted elsewhere.
+                const staged = linked ? next : path.join(app, `.ui-${crypto.randomUUID()}.next`);
+                const prepared = new Set<string>();
+                // BundleOutput puts the entry first. Publish it last, once its imports exist.
+                const files = output.files.toReversed();
+                for (const file of files) {
+                  const target = path.join(from, file.path);
+                  const parent = path.dirname(target);
+                  if (!prepared.has(parent)) {
+                    yield* fs.makeDirectory(parent, { recursive: true });
+                    prepared.add(parent);
+                  }
+                  const write =
+                    typeof file.content === "string"
+                      ? fs.writeFileString(staged, file.content)
+                      : fs.writeFile(staged, file.content);
+                  yield* write.pipe(
+                    Effect.andThen(fs.rename(staged, target)),
+                    Effect.onError(() => fs.remove(staged, { force: true }).pipe(Effect.ignore)),
+                  );
                 }
                 if (!current) {
                   // A failed restore must leave the tree missing so the next edit retries it.
                   yield* fs.copy(from, next, { overwrite: true });
                   yield* fs.rename(next, to);
-                } else {
+                } else if (!linked) {
                   // Only list a copied directory when it becomes active or changes between edits.
                   for (const [parent, info] of active) {
                     if (info?.type !== "Directory") continue;
@@ -249,20 +268,9 @@ export const LocalAppProvider = () =>
                       yield* fs.rename(next, target);
                     }
                   }
-                  // BundleOutput puts the entry first. Publish it last, once its imports exist.
-                  for (const file of output.files.toReversed()) {
-                    const target = path.join(destination, file.path);
-                    const parent = path.dirname(target);
-                    if (linked && parent !== destination)
-                      yield* fs.makeDirectory(parent, { recursive: true });
-                    if (linked) {
-                      yield* typeof file.content === "string"
-                        ? fs.writeFileString(next, file.content)
-                        : fs.writeFile(next, file.content);
-                    } else {
-                      yield* fs.copyFile(path.join(from, file.path), next);
-                    }
-                    yield* fs.rename(next, target);
+                  for (const file of files) {
+                    yield* fs.copyFile(path.join(from, file.path), next);
+                    yield* fs.rename(next, path.join(to, file.path));
                   }
                 }
                 // Keep metadata only for directories in the most recent output.
