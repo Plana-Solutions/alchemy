@@ -36,6 +36,18 @@ export function index(storage: NativeDurableObjectState["storage"], append?: App
     const log = new SplitLog(undefined, saved?.checkpoint);
     const previous = log.cursor;
     const finished = new Map<string, boolean>();
+    // Keep transcript writes in this transaction. Limit both the number of
+    // bindings and the extra serialized text retained alongside a large item.
+    const rows: (string | number)[] = [];
+    let chars = 0;
+    const flush = () => {
+      if (!rows.length) return;
+      sql.exec(
+        "INSERT INTO alchemy_transcript VALUES (?,?)" + ",(?,?)".repeat(rows.length / 2 - 1),
+        ...rows,
+      );
+      rows.length = chars = 0;
+    };
     for (const event of append?.events ?? []) {
       if (event.seq <= log.cursor || Contracts.isChildSeq(event.seq)) continue;
       // GateLog can republish a completed turn at new offsets when it reopens.
@@ -57,14 +69,15 @@ export function index(storage: NativeDurableObjectState["storage"], append?: App
         }
       }
       for (const update of log.accept(event)) {
-        if (update.type === "item")
-          sql.exec(
-            "INSERT INTO alchemy_transcript VALUES (?,?)",
-            update.seq,
-            JSON.stringify(update.item),
-          );
+        if (update.type !== "item") continue;
+        const body = JSON.stringify(update.item);
+        if (chars + body.length > 64 * 1024) flush();
+        rows.push(update.seq, body);
+        chars += body.length;
+        if (rows.length === 32 || chars >= 64 * 1024) flush();
       }
     }
+    flush();
     const checkpoint = log.checkpoint();
     if (!saved || previous !== log.cursor)
       sql.exec(
