@@ -1,7 +1,6 @@
 import * as crypto from "node:crypto";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import { isHttpClientError } from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -161,6 +160,18 @@ export class Client extends Context.Service<
   }
 >()("T3Code.Client") {}
 
+interface ShellState {
+  readonly threads: Map<string, ShellThread>;
+  /** Absent until the first full projection on this connection. */
+  readonly hiddenParents?: ReadonlySet<string>;
+}
+
+interface Projection {
+  /** Undefined replaces the whole list. A single id with no threads removes it. */
+  readonly changedId: string | undefined;
+  readonly threads: ReadonlyArray<ServerThread>;
+}
+
 /** Whether T3 lists the chat itself, not only inside the one it belongs to. */
 const isListed = ({ archivedAt, deletedAt, lineage }: ShellThread) =>
   !archivedAt &&
@@ -186,9 +197,15 @@ const isWorking = ({ activeRunId, status, pendingBackgroundTasks = [] }: ShellTh
  * The chats that wait for a person, by the rules of T3's own sidebar. What a
  * chat inside another one waits for shows on the listed chat above it.
  */
-const waitingChats = (threads: ReadonlyArray<ShellThread>): ReadonlySet<string> => {
-  const byId = new Map(threads.map((thread) => [thread.id, thread]));
+const waitingChats = (
+  threads: ReadonlyArray<ShellThread>,
+  byId: ReadonlyMap<string, ShellThread> = new Map(threads.map((thread) => [thread.id, thread])),
+): ReadonlySet<string> => {
   const waiting = new Set<string>();
+  // Only a question for the agent stops at a working parent. Walk each
+  // ancestor once per rule, even when many children share the same path.
+  let agentPaths: Set<string> | undefined;
+  let userPaths: Set<string> | undefined;
   for (const thread of threads) {
     const { lineage, pendingRuntimeRequest: request } = thread;
     const isSubagent = lineage.relationshipToParent === "subagent";
@@ -199,23 +216,34 @@ const waitingChats = (threads: ReadonlyArray<ShellThread>): ReadonlySet<string> 
       // A subagent that has stopped no longer waits for its answer.
       (!isSubagent || thread.activeRunId !== null || request.userOnly === true);
     if (!asks && !acts && !thread.pendingGuestMessageCount) continue;
+    waiting.add(thread.id);
+    if (isListed(thread)) continue;
     // The agent that started a subagent answers its questions while it works.
     const forAgent = isSubagent && !acts && request?.kind === "user_input" && !request.userOnly;
-    const seen = new Set<string>();
-    let next: ShellThread | undefined = thread;
-    while (next && !seen.has(next.id)) {
+    // An earlier duplicate can have a different parent from the row in byId.
+    // Its walk stops if it returns to that id, so don't share its path.
+    const seen =
+      byId.size !== threads.length && byId.get(thread.id) !== thread
+        ? new Set([thread.id])
+        : forAgent
+          ? (agentPaths ??= new Set<string>())
+          : (userPaths ??= new Set<string>());
+    let next = byId.get(lineage.parentThreadId ?? "");
+    while (next && !(forAgent && next.activeRunId) && !seen.has(next.id)) {
       seen.add(next.id);
       waiting.add(next.id);
       if (isListed(next)) break;
       next = byId.get(next.lineage.parentThreadId ?? "");
-      if (forAgent && next?.activeRunId) break;
     }
   }
   return waiting;
 };
 
-const toServerThreads = (threads: ReadonlyArray<ShellThread>): ReadonlyArray<ServerThread> => {
-  const waiting = waitingChats(threads);
+const toServerThreads = (
+  threads: ReadonlyArray<ShellThread>,
+  byId?: ReadonlyMap<string, ShellThread>,
+): ReadonlyArray<ServerThread> => {
+  const waiting = waitingChats(threads, byId);
   return threads.filter(isListed).map((thread) => {
     const status = waiting.has(thread.id)
       ? "needs-input"
@@ -239,8 +267,30 @@ const toServerThreads = (threads: ReadonlyArray<ShellThread>): ReadonlyArray<Ser
   });
 };
 
+// Compare every field except updatedAt without copying each chat twice on reconnect.
 const isSame = (a: ServerThread, b: ServerThread) =>
-  Equal.equals({ ...a, updatedAt: null }, { ...b, updatedAt: null });
+  a.id === b.id &&
+  a.projectId === b.projectId &&
+  a.title === b.title &&
+  a.status === b.status &&
+  a.finishedAt === b.finishedAt &&
+  a.error === b.error &&
+  a.createdAt === b.createdAt &&
+  a.model.instanceId === b.model.instanceId &&
+  a.model.model === b.model.model;
+
+// Revisit isSame when either the public fields or the decoded model grows.
+type AssertNever<T extends never> = T;
+type _UncomparedChatFields = AssertNever<
+  Exclude<
+    keyof Omit<ServerThread, "updatedAt">,
+    "id" | "projectId" | "title" | "model" | "status" | "finishedAt" | "error" | "createdAt"
+  >
+>;
+type _UncomparedModelFields = AssertNever<Exclude<keyof Model, "instanceId" | "model">>;
+type _UncomparedSelectionFields = AssertNever<
+  Exclude<keyof ShellThread["modelSelection"], "instanceId" | "model">
+>;
 
 const isMessage = Schema.Literals(["user_message", "assistant_message"]);
 
@@ -284,26 +334,55 @@ const makeClient = <E extends { readonly message: string; readonly _tag: string 
       run: Parameters<typeof connection.call<A, E>>[0],
     ) => Effect.mapError(connection.call(run), toError);
 
-    /** The chats now and after each change, for as long as the connection holds. */
+    /**
+     * Keep the mutable shell private to one connection. Only emit projected values,
+     * since several events can arrive together before the next stage runs.
+     */
     const connected = Stream.unwrap(
       Effect.map(connection.open, (client) => client["orchestration.subscribeShell"]({})),
     ).pipe(
       Stream.mapAccum(
-        (): ReadonlyMap<string, ShellThread> => new Map(),
-        (threads, { kind, snapshot, resolvedRepositoryIdentityRoots, location, ...change }) => {
+        (): ShellState => ({ threads: new Map() }),
+        (
+          state,
+          { kind, snapshot, resolvedRepositoryIdentityRoots, location, ...change },
+        ): [ShellState, ReadonlyArray<Projection>] => {
+          const { threads, hiddenParents } = state;
           if (kind === "snapshot" && snapshot && resolvedRepositoryIdentityRoots === undefined) {
-            const all = new Map(snapshot.threads.map((thread) => [thread.id, thread]));
-            return [all, [all]];
+            threads.clear();
+            for (const thread of snapshot.threads) threads.set(thread.id, thread);
+          } else {
+            const id = change.thread?.id ?? change.threadId;
+            if (!kind.startsWith("thread.") || id === undefined) return [state, []];
+            const before = threads.get(id);
+            const after = location === "active" ? change.thread : undefined;
+            if (after) threads.set(id, after);
+            else threads.delete(id);
+
+            // Waiting propagates up through hidden chats and stops at the first
+            // listed one. Only an independent listed chat can change in isolation.
+            if (
+              hiddenParents &&
+              !hiddenParents.has(id) &&
+              (!before || isListed(before)) &&
+              (!after || isListed(after))
+            ) {
+              const listed = after ? toServerThreads([after], threads) : [];
+              return [state, [{ changedId: id, threads: listed }]];
+            }
           }
-          const id = change.thread?.id ?? change.threadId;
-          if (!kind.startsWith("thread.") || id === undefined) return [threads, []];
-          const next = new Map(threads);
-          if (change.thread && location === "active") next.set(id, change.thread);
-          else next.delete(id);
-          return [next, [next]];
+
+          const all = [...threads.values()];
+          const parents = new Set<string>();
+          for (const thread of all) {
+            if (!isListed(thread)) parents.add(thread.lineage.parentThreadId ?? "");
+          }
+          return [
+            { threads, hiddenParents: parents },
+            [{ changedId: undefined, threads: toServerThreads(all, threads) }],
+          ];
         },
       ),
-      Stream.map((threads) => toServerThreads([...threads.values()])),
       Stream.concat(
         Stream.fail({ _tag: "Closed" as const, message: "T3 Code closed the connection" }),
       ),
@@ -372,15 +451,16 @@ const makeClient = <E extends { readonly message: string; readonly _tag: string 
             message: "Connect to the remote environment before launching a thread there.",
           });
         }
-        const { projects, threads } = yield* shell;
-        const recent = threads
-          .filter((thread) => isListed(thread) && thread.projectId === projectId)
-          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-        const modelSelection =
-          model ??
-          projects.find(({ id }) => id === projectId)?.defaultModelSelection ??
-          recent?.modelSelection ??
-          (yield* models).find(({ isDefault }) => isDefault);
+        let modelSelection = model;
+        if (modelSelection == null) {
+          const { projects, threads } = yield* shell;
+          modelSelection =
+            projects.find(({ id }) => id === projectId)?.defaultModelSelection ??
+            threads
+              .filter((thread) => isListed(thread) && thread.projectId === projectId)
+              .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]?.modelSelection ??
+            (yield* models).find(({ isDefault }) => isDefault);
+        }
         if (!modelSelection) {
           return yield* ClientError.make({
             message:
@@ -429,7 +509,8 @@ const makeClient = <E extends { readonly message: string; readonly _tag: string 
         connection
           .request(
             HttpClientRequest.get(
-              `/api/orchestration/threads/${encodeURIComponent(threadId)}/bounded`,
+              // Only visible messages are read. Omit duplicate rows and shorten non-message details.
+              `/api/orchestration/threads/${encodeURIComponent(threadId)}/bounded?compactTurnItems=1&compactItemBodies=1`,
             ),
           )
           .pipe(
@@ -454,20 +535,26 @@ const makeClient = <E extends { readonly message: string; readonly _tag: string 
       threadChanges: listed.pipe(
         // Outside what is retried, or every new connection would announce every chat.
         Stream.mapAccum(
-          (): ReadonlyMap<string, ServerThread> => new Map(),
-          (known, threads) => [
-            new Map(threads.map((thread) => [thread.id, thread])),
-            threads.flatMap((thread): ReadonlyArray<ThreadChange> => {
+          () => new Map<string, ServerThread>(),
+          (known, { changedId, threads }) => {
+            const next = changedId === undefined ? new Map<string, ServerThread>() : known;
+            if (changedId !== undefined && threads.length === 0) next.delete(changedId);
+            const changes: ThreadChange[] = [];
+            for (const thread of threads) {
               const previous = known.get(thread.id);
-              return previous && isSame(previous, thread) ? [] : [{ thread, previous }];
-            }),
-          ],
+              // Keep even timestamp-only changes for the next visible change.
+              next.set(thread.id, thread);
+              if (!previous || !isSame(previous, thread)) changes.push({ thread, previous });
+            }
+            return [next, changes];
+          },
         ),
       ),
       // On a connection of its own, whose first chats are never older than this call.
       waitForThread: (threadId) =>
         listed.pipe(
-          Stream.mapEffect((threads) => {
+          Stream.filter(({ changedId }) => changedId === undefined || changedId === threadId),
+          Stream.mapEffect(({ threads }) => {
             const thread = threads.find(({ id }) => id === threadId);
             return thread ? Effect.succeed(thread) : Effect.fail(noChat(threadId));
           }),

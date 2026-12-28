@@ -25,6 +25,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Ref from "effect/Ref";
+import * as Semaphore from "effect/Semaphore";
 import { ClientLive } from "./Client.ts";
 import { DataDirectoryLive } from "./DataDirectory.ts";
 import {
@@ -84,19 +85,38 @@ const AgentToolsLive = Layer.effect(
 );
 
 /** Answers what agents send to the program's tools. */
-const makeToolsEndpoint = Effect.fnUntraced(function* (instructions: string) {
-  const { shell } = yield* programConnection;
+const makeToolsEndpoint = Effect.fnUntraced(function* (
+  instructions: string,
+  resolveProject = true,
+) {
+  const { callerProjects } = yield* programConnection;
+  // If both reads stay busy, let one queued batch use a third slot after
+  // 100 ms. Race only for capacity so each batch still issues one request.
+  const reads = yield* Semaphore.make(2);
+  const overflow = yield* Semaphore.make(1);
+  const permit = Effect.race(
+    reads.takeScoped(1),
+    Effect.delay(overflow.takeScoped(1), "100 millis"),
+  );
+  // Give simultaneous calls one turn to join, then close the batch before
+  // reading so later calls can't inherit an older snapshot or a pending failure.
+  const [snapshot, closeBatch] = yield* Effect.cachedInvalidateWithTTL(
+    Effect.andThen(Effect.yieldNow, (): typeof callerProjects =>
+      Effect.scoped(Effect.andThen(permit, Effect.andThen(closeBatch, callerProjects))),
+    ),
+    0,
+  );
   // Among all chats, because a subagent's isn't listed by itself.
   const projectOf = (threadId: string) =>
-    shell.pipe(
-      Effect.map(({ threads }) => threads.find(({ id }) => id === threadId)?.projectId),
+    snapshot.pipe(
+      Effect.map((lookup) => lookup(threadId)),
       Effect.orElseSucceed(() => undefined),
     );
   const callers = McpServer.middleware<{ provides: Caller }>()(
     (call, { headers }) =>
       Effect.gen(function* () {
         const threadId = headers[THREAD_HEADER];
-        const projectId = threadId && (yield* projectOf(threadId));
+        const projectId = resolveProject ? threadId && (yield* projectOf(threadId)) : undefined;
         return yield* Effect.provideService(call, Caller, { threadId, projectId });
       }),
     { global: true },
@@ -129,12 +149,17 @@ const makeToolsEndpoint = Effect.fnUntraced(function* (instructions: string) {
 /** Listens for agents if the program has started with tools, and tells the launcher. */
 const serveTools = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
-  const all = yield* Effect.flatMap(AgentTools, (tools) => Ref.get(tools.offered));
+  const tools = yield* AgentTools;
+  const all = yield* Ref.get(tools.offered);
   const offered = all.length > 0;
   if (offered) {
     const { port } = new URL(yield* Config.String(TOOLS_URL_ENV));
     const token = yield* Config.String(TOOLS_TOKEN_ENV);
-    const endpoint = yield* makeToolsEndpoint(all.filter(Boolean).join("\n\n"));
+    const skipped = tools.withoutProject ? yield* Ref.get(tools.withoutProject) : 0;
+    const endpoint = yield* makeToolsEndpoint(
+      all.filter(Boolean).join("\n\n"),
+      skipped !== all.length,
+    );
     yield* Effect.flatMap(HttpServer, (server) =>
       server.serve(only("authorization", `Bearer ${token}`, Effect.orDie(endpoint))),
     ).pipe(Effect.provide(NodeHttpServer({ hostname: LOOPBACK, port: Number(port) })));

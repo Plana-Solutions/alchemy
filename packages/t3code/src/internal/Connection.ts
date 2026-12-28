@@ -64,6 +64,14 @@ const Shell = Schema.Struct({
   threads: Schema.Array(ShellThread),
 });
 
+// Validate each caller's own chat so an unreadable chat doesn't hide other callers' projects.
+const CallerShell = Schema.Struct({ ...Shell.fields, threads: Schema.Array(Schema.Unknown) });
+const threadIdOf = (thread: unknown) =>
+  typeof thread === "object" && thread !== null && "id" in thread ? thread.id : undefined;
+const isShellThread = Schema.is(ShellThread);
+const callerProject = (thread: unknown) =>
+  isShellThread(thread) && thread.projectId.trim() ? thread.projectId : undefined;
+
 /**
  * One struct for every kind, so that a chat this package can't read is an
  * error, and only a kind it doesn't know is ignored.
@@ -203,23 +211,64 @@ export const connect = Effect.fnUntraced(function* <E, R>(
   origin: string,
   token: Effect.Effect<string, E, R>,
 ) {
-  const http = yield* HttpClient.HttpClient;
-
-  const request = (request: HttpClientRequest.HttpClientRequest) =>
-    Effect.flatMap(token, (token) =>
-      http
-        .pipe(HttpClient.filterStatusOk)
-        .execute(
-          request.pipe(
-            HttpClientRequest.prependUrl(origin),
-            HttpClientRequest.bearerToken(token),
-            HttpClientRequest.setHeader("x-t3-orchestration-protocol", ORCHESTRATION_PROTOCOL),
-          ),
-        ),
+  const http = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
+  const prepare = (request: HttpClientRequest.HttpClientRequest) =>
+    Effect.map(token, (token) =>
+      request.pipe(
+        HttpClientRequest.prependUrl(origin),
+        HttpClientRequest.bearerToken(token),
+        HttpClientRequest.setHeader("x-t3-orchestration-protocol", ORCHESTRATION_PROTOCOL),
+      ),
     );
+  const request = (request: HttpClientRequest.HttpClientRequest) =>
+    Effect.flatMap(prepare(request), http.execute);
 
-  const shell = request(HttpClientRequest.get("/api/orchestration/shell")).pipe(
+  // A rejected status leaves its body unread. Close it when the shell lookup
+  // ends, even if the server is still sending the error response.
+  const shellResponse = prepare(HttpClientRequest.get("/api/orchestration/shell")).pipe(
+    Effect.flatMap(HttpClient.withScope(http).execute),
+  );
+  const shell = shellResponse.pipe(
     Effect.flatMap(HttpClientResponse.schemaBodyJson(Shell)),
+    Effect.scoped,
+  );
+  const callerProjects = shellResponse.pipe(
+    Effect.flatMap(HttpClientResponse.schemaBodyJson(CallerShell)),
+    Effect.scoped,
+    Effect.map(({ threads }) => {
+      const scanned = new Map<string, string | undefined>();
+      let byId: Map<string, unknown> | undefined;
+      return (threadId: string) => {
+        // Reuse completed scans within this snapshot, including missing or conflicting chats.
+        if (scanned.has(threadId)) return scanned.get(threadId);
+        if (!byId && scanned.size === 16) {
+          byId = new Map();
+          for (const thread of threads) {
+            const id = threadIdOf(thread);
+            if (typeof id !== "string") continue;
+            // Mark duplicate IDs for the full check below.
+            byId.set(id, byId.has(id) ? null : thread);
+          }
+        }
+        if (byId) {
+          const thread = byId.get(threadId);
+          if (thread !== null) return callerProject(thread);
+        }
+        // If two rows disagree, their order mustn't decide which project a tool sees.
+        let projectId: string | undefined;
+        for (const thread of threads) {
+          if (threadIdOf(thread) !== threadId) continue;
+          const id = callerProject(thread);
+          if (id === undefined || (projectId !== undefined && projectId !== id)) {
+            projectId = undefined;
+            break;
+          }
+          projectId = id;
+        }
+        if (!byId) scanned.set(threadId, projectId);
+        return projectId;
+      };
+    }),
   );
 
   /** A client on a WebSocket of its own, which closes with the scope. */
@@ -253,7 +302,7 @@ export const connect = Effect.fnUntraced(function* <E, R>(
       Effect.timeout("30 seconds"),
     );
 
-  return { request, shell, open, call };
+  return { request, shell, callerProjects, open, call };
 });
 
 /** Reaches the T3 Code that the launcher started this program beside. */

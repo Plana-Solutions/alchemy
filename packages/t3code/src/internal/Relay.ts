@@ -50,29 +50,49 @@ const post = (message: Message, session: string | undefined) =>
 
 const LOST = "Lost the connection to the app. The call may have run.";
 
+/** A refused call can retry sooner if another message reopens its session. */
+const waiting = new Set<(lost: string, next: string) => void>();
+const waitForRenewal = (used: string) =>
+  new Promise<string>((resolve) => {
+    const wake = (lost: string, next: string) => {
+      if (lost !== used) return;
+      waiting.delete(wake);
+      clearTimeout(timer);
+      resolve(next);
+    };
+    const timer = setTimeout(() => wake(used, used), 200);
+    waiting.add(wake);
+  });
+
 /** Sends a message again while the program is down, but not a call that may have run. */
-const deliver = async (message: Message, session: string | undefined) => {
+const deliver = async (message: Message, used: string | undefined) => {
   const deadline = Date.now() + PROGRAM_WAIT_MS;
   for (;;) {
     try {
-      return await post(message, session);
+      return { response: await post(message, used), used };
     } catch (error) {
       const refused = (error as NodeJS.ErrnoException).code === "ECONNREFUSED";
       if (!refused && message.method === "tools/call") throw new Error(LOST, { cause: error });
       if (Date.now() > deadline) {
         throw new Error("The app's server program is not running", { cause: error });
       }
+      if (refused && used && message.method === "tools/call") {
+        used = await waitForRenewal(used);
+      } else {
+        await sleep(200);
+      }
     }
-    await sleep(200);
   }
 };
 
 const INITIALIZED = { jsonrpc: "2.0", method: "notifications/initialized" };
+const succeeded = ({ statusCode }: http.IncomingMessage) =>
+  statusCode !== undefined && statusCode >= 200 && statusCode < 300;
 
 const start = async (message: Message) => {
-  const response = await deliver(message, undefined);
+  const { response } = await deliver(message, undefined);
   session = response.headers[SESSION_HEADER] as string | undefined;
-  return response;
+  return { response, session };
 };
 
 let renewal = Promise.resolve();
@@ -81,8 +101,16 @@ const renew = (lost: string) => {
   renewal = renewal
     .then(async () => {
       if (session !== lost || !initialize) return;
-      (await start(initialize)).resume();
-      (await deliver(INITIALIZED, session)).resume();
+      const { response: opened, session: next } = await start(initialize);
+      opened.resume();
+      const { response } = await deliver(INITIALIZED, next);
+      response.resume();
+      if (waiting.size && next && next !== lost && succeeded(opened) && succeeded(response)) {
+        // Give the renewing request a head start on a potentially large burst.
+        setTimeout(() => {
+          if (session === next) for (const wake of waiting) wake(lost, next);
+        }, 2);
+      }
       // An edit may have been what restarted it.
       write({ method: "notifications/tools/list_changed" });
     })
@@ -95,7 +123,9 @@ const reply = async (response: http.IncomingMessage) => {
   response.setEncoding("utf8");
   let text = "";
   const lines = (chunk: string) => {
-    const all = (text + chunk).split("\n");
+    // Split first so each chunk only scans new text, even for a long reply.
+    const all = chunk.split("\n");
+    all[0] = text + all[0];
     text = all.pop()!;
     for (const line of all) {
       const json = line.replace(/^data: /, "");
@@ -113,15 +143,14 @@ const reply = async (response: http.IncomingMessage) => {
 const send = async (message: Message) => {
   if (message.method === "initialize") {
     initialize = message;
-    return start(message);
+    return (await start(message)).response;
   }
-  const used = session;
-  const response = await deliver(message, used);
+  const { response, used } = await deliver(message, session);
   // It didn't run the message, because it doesn't know the session.
   if (response.statusCode !== 404 || used === undefined) return response;
   response.resume();
   await renew(used);
-  return deliver(message, session);
+  return (await deliver(message, session)).response;
 };
 
 const handle = async (message: Message) => {

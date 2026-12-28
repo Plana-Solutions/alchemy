@@ -30,6 +30,8 @@ export class AgentTools extends Context.Service<
     readonly scope: Scope.Scope;
     /** The instructions of each call to {@link tools}, so none when the program offers nothing. */
     readonly offered: Ref.Ref<ReadonlyArray<string | undefined>>;
+    /** How many registrations explicitly opted out of project lookup. */
+    readonly withoutProject?: Ref.Ref<number>;
   }
 >()("T3Code.AgentTools") {}
 
@@ -38,6 +40,7 @@ export const makeAgentTools = Effect.fnUntraced(function* (server: McpServer.Mcp
     server,
     scope: yield* Effect.scope,
     offered: yield* Ref.make<ReadonlyArray<string | undefined>>([]),
+    withoutProject: yield* Ref.make(0),
   };
 });
 
@@ -72,6 +75,13 @@ export interface ToolsOptions {
    * names of tools until it asks for one, but these instructions from the start.
    */
   readonly instructions?: string;
+  /**
+   * Set to `false` if these tools never need `Caller.projectId`. The program
+   * skips the lookup only when every call to {@link tools} opts out. In that
+   * case `projectId` is undefined and `threadId` is still available as usual.
+   * @default true
+   */
+  readonly resolveProject?: boolean;
 }
 
 /**
@@ -112,9 +122,12 @@ export const tools = <E, R>(
   // The rest of `R` is markers in the types, for what comes with each call.
   // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- as Effect's own transports do
   Effect.gen(function* () {
-    const { server, scope, offered } = yield* AgentTools;
+    const { server, scope, offered, withoutProject } = yield* AgentTools;
     yield* Layer.buildWithScope(registrations, scope).pipe(
       Effect.provideService(McpServer.McpServer, server),
     );
     yield* Ref.update(offered, (all) => [...all, options?.instructions]);
+    if (options?.resolveProject === false && withoutProject) {
+      yield* Ref.update(withoutProject, (count) => count + 1);
+    }
   }) as Effect.Effect<void, E, AgentTools | ToolServices<R>>;
