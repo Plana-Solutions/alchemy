@@ -1,3 +1,4 @@
+import { base64ToBytes } from "alchemy/Util/base64";
 import { env, waitUntil } from "cloudflare:workers";
 import type { Contracts } from "nanocode-ts";
 import { serve } from "nanocode-ts/cloudflare/sandbox";
@@ -121,7 +122,7 @@ function runnerShell(
         : "base64 -w0 " + quote(path),
     );
     if (exitCode !== 0) throw new Error(stderr.trim());
-    return Uint8Array.from(atob(stdout), (c) => c.charCodeAt(0));
+    return base64ToBytes(stdout);
   };
   const { exists, read, readBytes, write } = host;
   const found = async (path: string) => (await run("test -e " + quote(path))).exitCode === 0;
