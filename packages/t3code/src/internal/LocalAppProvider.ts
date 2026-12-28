@@ -1,3 +1,4 @@
+import * as crypto from "node:crypto";
 import { rootDir } from "alchemy/Auth/Paths";
 import * as Bundle from "alchemy/Bundle/Bundle";
 import * as LocalProvider from "alchemy/Local/LocalProvider";
@@ -11,6 +12,7 @@ import { TRACE_PARENT_ENV } from "alchemy/Util/TraceParent";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -137,7 +139,9 @@ export const LocalAppProvider = () =>
           const watch = Effect.fnUntraced(function* (
             directory: string,
             bundle: BundleOptions,
-            onChange: Effect.Effect<unknown, PlatformError>,
+            onChange: (
+              output: Bundle.BundleOutput,
+            ) => Effect.Effect<unknown, PlatformError, FileSystem.FileSystem | Path.Path>,
           ) {
             const first = yield* Deferred.make<void>();
             yield* Bundle.watch(...outputTo(root, directory, bundle)).pipe(
@@ -145,8 +149,9 @@ export const LocalAppProvider = () =>
                 Effect.gen(function* () {
                   if (event._tag === "Start") return;
                   if (event._tag === "Error") return yield* event.error;
+                  if (yield* Deferred.isDone(first)) return yield* onChange(event.output);
                   yield* writeFiles(app, inDirectory(directory, event.output));
-                  if (!(yield* Deferred.succeed(first, undefined))) yield* onChange;
+                  yield* Deferred.succeed(first, undefined);
                 }).pipe(
                   Effect.catchCause((cause) =>
                     Effect.andThen(
@@ -162,30 +167,165 @@ export const LocalAppProvider = () =>
             yield* Deferred.await(first);
           });
           if (product.ui) {
+            const published = new Map<string, FileSystem.File.Info>();
+            const inactive = new Map<string, FileSystem.File.Info>();
+            const inspect = (directory: string) =>
+              fs.lstat(directory).pipe(
+                Effect.catchIf(
+                  (error) => error.reason._tag === "NotFound",
+                  () => Effect.succeed(undefined),
+                ),
+              );
             yield* watch(
               UI_DIR,
               yield* uiBundle(product.ui),
-              Effect.gen(function* () {
+              Effect.fnUntraced(function* (output: Bundle.BundleOutput) {
                 const client = path.join(app, "runtime", "client");
-                yield* fs.copy(path.join(app, UI_DIR), path.join(client, UI_PATH), {
-                  overwrite: true,
-                });
+                const from = path.join(app, UI_DIR);
+                const to = path.join(client, UI_PATH);
+                const current = yield* inspect(to);
+                // After a failed first build, placeUi links to app/ui. Those writes are live too.
+                const linked = current && current.type === "SymbolicLink";
+                const directory = linked ? app : path.dirname(to);
+                if (!current) yield* fs.makeDirectory(directory, { recursive: true });
+                const work = yield* fs.makeTempDirectoryScoped({ directory, prefix: ".ui-" });
+                const next = path.join(work, "next");
+                const active = new Map<string, FileSystem.File.Info | undefined>();
+                const targets = new Set<string>();
+                if (!linked) {
+                  for (const file of output.files) {
+                    const target = path.join(to, file.path);
+                    targets.add(target);
+                    const parent = path.dirname(target);
+                    if (active.has(parent)) continue;
+                    const info = !current || parent === to ? current : yield* inspect(parent);
+                    active.set(parent, info);
+                    if (!current || info) continue;
+                    // Restore deleted subtrees before writing new files.
+                    let missing = parent;
+                    while (path.dirname(missing) !== to) {
+                      const ancestor = path.dirname(missing);
+                      if (ancestor === missing || (yield* fs.exists(ancestor))) break;
+                      missing = ancestor;
+                    }
+                    const source = path.join(from, path.relative(to, missing));
+                    if (yield* fs.exists(source)) {
+                      yield* fs.copy(source, next);
+                      yield* fs.rename(next, missing);
+                    }
+                    yield* fs.makeDirectory(parent, { recursive: true });
+                  }
+                }
+                // A failed rewrite must not truncate the only backup of a missing chunk.
+                // Keep staging on the app's filesystem even if the runtime is mounted elsewhere.
+                const staged = linked ? next : path.join(app, `.ui-${crypto.randomUUID()}.next`);
+                const prepared = new Set<string>();
+                // BundleOutput puts the entry first. Publish it last, once its imports exist.
+                const files = output.files.toReversed();
+                for (const file of files) {
+                  const target = path.join(from, file.path);
+                  const parent = path.dirname(target);
+                  if (!prepared.has(parent)) {
+                    yield* fs.makeDirectory(parent, { recursive: true });
+                    prepared.add(parent);
+                  }
+                  const write =
+                    typeof file.content === "string"
+                      ? fs.writeFileString(staged, file.content)
+                      : fs.writeFile(staged, file.content);
+                  yield* write.pipe(
+                    Effect.andThen(fs.rename(staged, target)),
+                    Effect.onError(() => fs.remove(staged, { force: true }).pipe(Effect.ignore)),
+                  );
+                }
+                let repairInactive: Effect.Effect<void> = Effect.void;
+                if (!current) {
+                  // A failed restore must leave the tree missing so the next edit retries it.
+                  yield* fs.copy(from, next, { overwrite: true });
+                  yield* fs.rename(next, to);
+                } else if (!linked) {
+                  const repair = Effect.fnUntraced(function* (
+                    parent: string,
+                    info: FileSystem.File.Info | undefined,
+                    previous: FileSystem.File.Info | undefined,
+                  ) {
+                    if (info?.type !== "Directory") return false;
+                    if (
+                      previous &&
+                      info.dev === previous.dev &&
+                      Equal.equals(info.ino, previous.ino) &&
+                      Equal.equals(info.nlink, previous.nlink) &&
+                      Equal.equals(info.mtime, previous.mtime)
+                    )
+                      return false;
+                    published.delete(parent);
+                    const backup = path.join(from, path.relative(to, parent));
+                    const present = new Set(yield* fs.readDirectory(parent));
+                    for (const { name, type } of yield* fs.readDirectoryEntries(backup)) {
+                      if (present.has(name)) continue;
+                      const target = path.join(parent, name);
+                      if (targets.has(target)) continue;
+                      const source = path.join(backup, name);
+                      if (type === "File") yield* fs.copyFile(source, next);
+                      else if (type === "Directory" && active.has(parent))
+                        yield* fs.copy(source, next);
+                      else continue;
+                      yield* fs.rename(next, target);
+                    }
+                    return true;
+                  });
+                  for (const [parent, info] of active) {
+                    yield* repair(parent, info, published.get(parent));
+                  }
+                  for (const file of files) {
+                    yield* fs.copyFile(path.join(from, file.path), next);
+                    yield* fs.rename(next, path.join(to, file.path));
+                  }
+                  // Check one retired directory for old tabs after signaling the current reload.
+                  for (const parent of active.keys()) inactive.delete(parent);
+                  for (const [parent, info] of published) {
+                    if (active.has(parent)) continue;
+                    // Bound retained metadata even if every build emits a new directory.
+                    if (inactive.size >= 32) inactive.delete(inactive.keys().next().value!);
+                    inactive.set(parent, info);
+                  }
+                  const oldest = inactive.entries().next().value;
+                  if (oldest) {
+                    const [parent, previous] = oldest;
+                    inactive.delete(parent);
+                    inactive.set(parent, previous);
+                    repairInactive = Effect.gen(function* () {
+                      if (yield* repair(parent, yield* inspect(parent), previous)) {
+                        inactive.set(parent, yield* fs.lstat(parent));
+                      }
+                    }).pipe(Effect.ignore);
+                  }
+                }
+                if (!current || linked) inactive.clear();
+                published.clear();
+                for (const parent of active.keys()) published.set(parent, yield* fs.lstat(parent));
                 // T3 Code's desktop app reloads a custom frontend when this file is written.
                 const index = path.join(client, "index.html");
-                yield* fs.writeFile(`${index}.next`, yield* fs.readFile(index));
-                yield* fs.rename(`${index}.next`, index);
+                // Keep the rename on the client's filesystem and clean up only this edit's file.
+                const marker = `${index}.${crypto.randomUUID()}.next`;
+                yield* fs.writeFile(marker, yield* fs.readFile(index)).pipe(
+                  Effect.andThen(fs.rename(marker, index)),
+                  Effect.onError(() => fs.remove(marker, { force: true }).pipe(Effect.ignore)),
+                );
                 yield* Effect.logInfo("Rebuilt the UI. Reload the page to see it.");
-              }),
+                yield* repairInactive;
+              }, Effect.scoped),
             );
           }
           if (product.main) {
             yield* watch(
               PROGRAM_DIR,
               yield* programBundle(product.main),
-              Effect.andThen(
-                Queue.offer(reload, `${RELOAD}\n`),
-                Effect.logInfo("Rebuilt the server program, which starts again."),
-              ),
+              Effect.fnUntraced(function* (output: Bundle.BundleOutput) {
+                yield* writeFiles(app, inDirectory(PROGRAM_DIR, output));
+                yield* Queue.offer(reload, `${RELOAD}\n`);
+                yield* Effect.logInfo("Rebuilt the server program, which starts again.");
+              }),
             );
           }
 

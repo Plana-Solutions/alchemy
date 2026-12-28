@@ -61,14 +61,40 @@ const escapeHtml = (text: string) =>
 
 /** Puts the product's name where T3 Code's is, except in `officialTexts`. */
 const renamer = (name: string, officialTexts: ReadonlyArray<string> = []) => {
+  const brand = /T3[ -]Code/g;
+  const replace = (match: string) => {
+    if (match === "T3 Code") return name;
+    // German compounds hyphenate the name.
+    return match === "T3-Code" ? name.replaceAll(" ", "-") : match;
+  };
+  if (officialTexts.length === 0) return (text: string) => text.replace(brand, replace);
+
   const escaped = officialTexts.map((text) => text.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"));
-  const pattern = new RegExp([...escaped, "T3 Code", "T3-Code"].join("|"), "g");
-  return (text: string) =>
-    text.replace(pattern, (match) => {
-      if (match === "T3 Code") return name;
-      // German compounds hyphenate the name.
-      return match === "T3-Code" ? name.replaceAll(" ", "-") : match;
-    });
+  const pattern = new RegExp([...escaped, brand.source].join("|"), "g");
+
+  // Skip to the earliest possible start of an official text around each brand.
+  // A brandless alternative could consume part of a brand, so keep the full scan then.
+  let prefix = 0;
+  for (const text of officialTexts) {
+    const index = text.search(brand);
+    if (index < 0) return (text: string) => text.replace(pattern, replace);
+    prefix = Math.max(prefix, index);
+  }
+  return (text: string) => {
+    const parts: Array<string> = [];
+    let end = 0;
+    for (let i = text.indexOf("T3"); i !== -1; i = text.indexOf("T3", i + 2)) {
+      // An earlier official text can cover several brands.
+      if (i < end || (!text.startsWith("T3 Code", i) && !text.startsWith("T3-Code", i))) continue;
+      pattern.lastIndex = Math.max(end, i - prefix);
+      const match = pattern.exec(text)!;
+      parts.push(text.slice(end, match.index), replace(match[0]));
+      end = pattern.lastIndex;
+    }
+    if (end === 0) return text;
+    parts.push(text.slice(end));
+    return parts.join("");
+  };
 };
 
 const indexHtml = (html: string, name: string, ui: boolean, theme: Theme | undefined) => {
@@ -84,6 +110,8 @@ const indexHtml = (html: string, name: string, ui: boolean, theme: Theme | undef
     `globalThis.${APP_GLOBAL}=${JSON.stringify(config).replaceAll("<", "\\u003c")}`,
     ...(theme ? [themeScript] : []),
   ].map((script) => `\n    <script>${script}</script>`);
+  // Fetch the UI while T3 loads React. Its import still waits for the bridge.
+  if (config.ui) scripts.push(`\n    <link rel="modulepreload" href="${config.ui}">`);
   return renamer(escapeHtml(name))(html)
     .replace(/<title>[^<]*<\/title>/, () => `<title>${escapeHtml(name)}</title>`)
     .replace(/<head[^>]*>/, (head) => head + scripts.join(""));
@@ -116,12 +144,30 @@ const listFiles = Effect.fn(function* (root: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const entries = yield* fs.readDirectory(root, { recursive: true });
-  const files = yield* Effect.filter(
-    entries,
-    (entry) => Effect.map(fs.stat(path.join(root, entry)), (info) => info.type === "File"),
-    { concurrency: 32 },
+  // Keep the recursive listing's order for the manifest. A typed listing lets
+  // us recognize regular files in bulk, but doesn't follow symbolic links.
+  const files = new Set<string>();
+  yield* Effect.forEach(
+    new Set(entries.map(path.dirname)),
+    Effect.fnUntraced(function* (directory) {
+      const children = yield* fs.readDirectoryEntries(path.join(root, directory)).pipe(
+        // If the extra listing fails, use the original stat checks.
+        Effect.orElseSucceed(() => []),
+      );
+      for (const { name, type } of children) {
+        if (type === "File") files.add(path.join(directory, name));
+      }
+    }),
+    { concurrency: 32, discard: true },
   );
-  return files.map((file) => file.replaceAll("\\", "/"));
+  yield* Effect.forEach(
+    entries.filter((entry) => !files.has(entry)),
+    Effect.fnUntraced(function* (entry) {
+      if ((yield* fs.stat(path.join(root, entry))).type === "File") files.add(entry);
+    }),
+    { concurrency: 32, discard: true },
+  );
+  return entries.filter((entry) => files.has(entry)).map((file) => file.replaceAll("\\", "/"));
 });
 
 /**
@@ -167,13 +213,22 @@ export const assembleClient = Effect.fn(function* (options: {
   const assets = `${ASSETS}${key}/`;
   const move = mover(sources.keys(), assets);
   const kept: Array<string> = [];
+  const directories = new Set<string>();
+  const targets = Array.from(sources, ([file, source]) => {
+    const moved = file.startsWith(ASSETS) ? assets + file.slice(ASSETS.length) : file;
+    if (moved !== file) kept.push(moved);
+    const target = path.join(out, moved);
+    directories.add(path.dirname(target));
+    return { file, source, target };
+  });
   yield* Effect.forEach(
-    sources,
-    Effect.fnUntraced(function* ([file, source]) {
-      const moved = file.startsWith(ASSETS) ? assets + file.slice(ASSETS.length) : file;
-      if (moved !== file) kept.push(moved);
-      const target = path.join(out, moved);
-      yield* fs.makeDirectory(path.dirname(target), { recursive: true });
+    directories,
+    (directory) => fs.makeDirectory(directory, { recursive: true }),
+    { concurrency: 32, discard: true },
+  );
+  yield* Effect.forEach(
+    targets,
+    Effect.fnUntraced(function* ({ file, source, target }) {
       if (ICONS.includes(file)) return yield* fs.writeFile(target, icon);
       if (TEXT.test(file)) {
         const text = yield* fs.readFileString(source);

@@ -170,6 +170,12 @@ for (const version of ["0.1.16", RELEASE] as const) {
 
         const inside = (...command: Array<string>) =>
           docker.run(["exec", "--user", "node", first.name, ...command]);
+        const { stdout: config } = yield* inside(
+          "node",
+          "-p",
+          "JSON.stringify([process.env.PROBE_JSON, 'PROBE_UNSET' in process.env])",
+        );
+        expect(JSON.parse(config)).toEqual(['{"enabled":true}', false]);
         const { stdout: running } = yield* inside("/app/runtime/t3", "--version");
         expect(running).toContain(version);
         const { stdout: token } = yield* inside(

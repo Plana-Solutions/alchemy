@@ -1,3 +1,4 @@
+import * as crypto from "node:crypto";
 import * as Artifacts from "alchemy/Artifacts";
 import { isResolved, stripEffects } from "alchemy/Diff";
 import * as Output from "alchemy/Output";
@@ -22,7 +23,7 @@ import {
   buildFiles,
   environmentOf,
   resolveProduct,
-  writeFiles,
+  stageFiles,
 } from "./internal/Product.ts";
 import type { Version } from "./internal/Releases.ts";
 import type { Providers } from "./Providers.ts";
@@ -292,6 +293,43 @@ export const App: Platform<App, AppServices, Main<AppServices>, AppRuntimeContex
   { createRuntimeContext },
 );
 
+// Match sha256Object's ordered JSON array of [file, base64] pairs without
+// materializing the whole context as a JSON string and then as UTF-8 bytes.
+const contextHash = Effect.fnUntraced(function* (
+  files: ReadonlyMap<string, string | Uint8Array>,
+  runtimeDigest?: string,
+) {
+  const hash = crypto.createHash("sha256").update("[");
+  // Only the last chunk of a file may have base64 padding.
+  const chunkSize = 3 * 16384;
+  // Give other work a turn about every MiB, even across many smaller files.
+  let processed = 0;
+  let separator = "";
+  for (const [file, content] of files) {
+    hash.update(`${separator}[${JSON.stringify(file)},"`);
+    if (file === ARCHIVE && runtimeDigest) {
+      hash.update(runtimeDigest).update('"]');
+      separator = ",";
+      continue;
+    }
+    const bytes =
+      typeof content === "string"
+        ? Buffer.from(content)
+        : Buffer.from(content.buffer, content.byteOffset, content.byteLength);
+    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+      hash.update(bytes.toString("base64", offset, offset + chunkSize));
+      processed += Math.min(chunkSize, bytes.length - offset);
+      if (processed >= 1024 * 1024) {
+        yield* Effect.yieldNow;
+        processed = 0;
+      }
+    }
+    hash.update('"]');
+    separator = ",";
+  }
+  return hash.update("]").digest("hex").slice(0, 16);
+});
+
 /** Prepares a container build context. Running it is another resource's job. */
 export const LiveAppProvider = () =>
   Provider.effect(
@@ -310,14 +348,7 @@ export const LiveAppProvider = () =>
           const files = yield* buildFiles(root, product);
           files.set("Dockerfile", dockerfile(props, files));
           files.set(".dockerignore", "");
-          const hash = (yield* sha256Object(
-            [...files].map(([file, content]) => [
-              file,
-              file === ARCHIVE
-                ? product.app.runtime?.sha256
-                : Buffer.from(content).toString("base64"),
-            ]),
-          )).slice(0, 16);
+          const hash = yield* contextHash(files, product.app.runtime?.sha256);
           const directory = path.join(root, hash);
           return { product, root, files, hash, directory };
         }).pipe(Artifacts.cached(`app-${inputs}`));
@@ -346,7 +377,7 @@ export const LiveAppProvider = () =>
             // Renamed into place, so an interrupted deploy leaves no half a context behind.
             const next = `${directory}.next`;
             yield* fs.remove(next, { recursive: true, force: true });
-            yield* writeFiles(next, files);
+            yield* stageFiles(next, files);
             yield* fs.rename(next, directory);
           }
           // Older contexts, but not the bundles or the development data.

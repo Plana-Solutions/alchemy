@@ -69,7 +69,12 @@ export default class Probe extends T3Code.App<Probe>()(
       ),
       // Only for the container.
       url: "https://probe.example.com",
-      env: { PROBE_SECRET: "for the program", PROBE_BOTH: "for the program" },
+      env: {
+        PROBE_JSON: { enabled: true },
+        PROBE_UNSET: null,
+        PROBE_SECRET: "for the program",
+        PROBE_BOTH: "for the program",
+      },
       agentEnv: {
         PROBE_BOTH: "for the agents",
         PROBE_SHARED: "for the agents",
