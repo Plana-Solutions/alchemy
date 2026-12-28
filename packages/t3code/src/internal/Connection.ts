@@ -68,6 +68,8 @@ const Shell = Schema.Struct({
 // Validate each caller's own chat so an unreadable chat doesn't hide other callers' projects.
 const CallerShell = Schema.Struct({ ...Shell.fields, threads: Schema.Array(Schema.Unknown) });
 const isShellThread = Schema.is(ShellThread);
+const callerProject = (thread: unknown) =>
+  isShellThread(thread) && thread.projectId.trim() ? thread.projectId : undefined;
 
 /**
  * One struct for every kind, so that a chat this package can't read is an
@@ -220,16 +222,33 @@ export const connect = Effect.fnUntraced(function* <E, R>(
   const callerProjects = shellResponse.pipe(
     Effect.flatMap(HttpClientResponse.schemaBodyJson(CallerShell)),
     Effect.scoped,
-    Effect.map(({ threads }) => (threadId: string) => {
-      // If two rows disagree, their order mustn't decide which project a tool sees.
-      let projectId: string | undefined;
-      for (const thread of threads) {
-        if (!Predicate.hasProperty(thread, "id") || thread.id !== threadId) continue;
-        if (!isShellThread(thread) || !thread.projectId.trim()) return undefined;
-        if (projectId !== undefined && projectId !== thread.projectId) return undefined;
-        projectId = thread.projectId;
-      }
-      return projectId;
+    Effect.map(({ threads }) => {
+      let lookups = 0;
+      let byId: Map<string, unknown> | undefined;
+      return (threadId: string) => {
+        // Avoid allocating a snapshot-wide index for bursts of 16 calls or fewer.
+        if (++lookups === 17) {
+          byId = new Map();
+          for (const thread of threads) {
+            if (!Predicate.hasProperty(thread, "id") || typeof thread.id !== "string") continue;
+            // Mark duplicate IDs for the full check below.
+            byId.set(thread.id, byId.has(thread.id) ? null : thread);
+          }
+        }
+        if (byId) {
+          const thread = byId.get(threadId);
+          if (thread !== null) return callerProject(thread);
+        }
+        // If two rows disagree, their order mustn't decide which project a tool sees.
+        let projectId: string | undefined;
+        for (const thread of threads) {
+          if (!Predicate.hasProperty(thread, "id") || thread.id !== threadId) continue;
+          const id = callerProject(thread);
+          if (id === undefined || (projectId !== undefined && projectId !== id)) return undefined;
+          projectId = id;
+        }
+        return projectId;
+      };
     }),
   );
 
