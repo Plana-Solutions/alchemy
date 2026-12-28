@@ -309,7 +309,10 @@ export const ClientLive = Layer.effect(
       Effect.succeed,
     ).pipe(HttpClient.withScope);
     const projectSnapshot = Effect.gen(function* () {
-      const response = yield* projectHttp.get("/api/projects");
+      // Prefer JSON when a gateway offers both JSON and its HTML index.
+      const response = yield* projectHttp.get("/api/projects", {
+        accept: "application/json, */*;q=0.1",
+      });
       // Some shell-only servers return their index page for unknown routes.
       if (
         response.status === 200 &&

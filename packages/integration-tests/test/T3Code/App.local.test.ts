@@ -887,6 +887,7 @@ describe("T3Code.Client", { tags: ["local", "provider:t3code"] }, () => {
           );
         }
         expect(url.pathname).toBe("/api/projects");
+        expect(request.headers.accept).toBe("application/json, */*;q=0.1");
         previous = signal;
         return Effect.succeed(HttpClientResponse.fromWeb(request, reply));
       });
