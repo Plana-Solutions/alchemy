@@ -37,6 +37,7 @@ void mock.module("@alchemy.run/t3code/UI", () => ({
   Input: () => <input />,
 }));
 const { Board, BoardNavigation } = await import("../src/Board.tsx");
+const { Report } = await import("../src/Chat.tsx");
 
 const project = (key: string, title: string, archived = false) => ({
   key,
@@ -83,6 +84,16 @@ const board = (
   const Page = Effect.runSync(Effect.provideService(Board, Desk, desk));
   return renderToStaticMarkup(<Page path={path} />);
 };
+/** What the panel beside the chat "works" first draws, before its stream has a value. */
+const panel = (current: Reports | undefined) => {
+  const desk = { reports: undefined, currentReports: () => current } as unknown as Desk["Service"];
+  const Panel = Effect.runSync(Effect.provideService(Report, Desk, desk));
+  const props = {
+    thread: { environmentId: "here", threadId: "works" },
+    draft: false,
+  } as unknown as UI.ChatProps;
+  return renderToStaticMarkup(<Panel {...props} />);
+};
 /** The chats in each column, in order. */
 const columns = (html: string) =>
   Object.fromEntries(
@@ -123,6 +134,14 @@ test("a card has its project and report, and a button unless the agent waits", (
   expect(card("asks")).not.toContain("Ask for an update");
   expect(card("asks")).not.toContain("Framing is up");
   expect(card("archived")).toContain("Old");
+});
+
+test("a report panel tells loading from nothing reported", () => {
+  expect(panel(undefined)).toContain("Loading reports");
+  expect(panel(undefined)).not.toContain("reported anything");
+  expect(panel({})).toContain("reported anything yet");
+  expect(panel({})).not.toContain("Loading reports");
+  expect(panel({ works: { text: "Framing is up", at: "" } })).toContain("Framing is up");
 });
 
 test("hides finished work while it isn't known whether to show it", () => {

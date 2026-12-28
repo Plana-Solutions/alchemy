@@ -129,6 +129,60 @@ test("reads the full reports of a program from before", () =>
     }),
   ));
 
+test("asks for reports once a view reads them, and once for all views", () =>
+  withDesk(
+    { reports: [events([{ a: said("a") }, 0], [[{ b: said("b") }, []], 1])] },
+    (desk, connections) =>
+      Effect.gen(function* () {
+        yield* first(desk.preferences);
+        yield* Effect.sleep("50 millis");
+        expect(connections()).toBe(0);
+        expect(desk.currentReports()).toBeUndefined();
+
+        const both = first(desk.reports, ({ b }) => b !== undefined);
+        const all = { a: said("a"), b: said("b") };
+        expect(yield* Effect.all([both, both], { concurrency: "unbounded" })).toEqual([all, all]);
+        // Every view has closed. The next one draws what is there without asking again.
+        expect(desk.currentReports()).toEqual(all);
+        expect(yield* first(desk.reports)).toEqual(all);
+        yield* Effect.sleep("50 millis");
+        expect(connections()).toBe(1);
+      }),
+  ));
+
+test("a view that closes right away asks for no reports", () =>
+  withDesk({ reports: [events([{ a: said("a") }, 0])] }, (desk, connections) =>
+    Effect.gen(function* () {
+      const view = Effect.runFork(Stream.runDrain(desk.reports));
+      yield* Fiber.interrupt(view);
+      yield* Effect.sleep("50 millis");
+      expect(connections()).toBe(0);
+      // The next view still gets them.
+      expect(yield* first(desk.reports)).toEqual({ a: said("a") });
+      expect(connections()).toBe(1);
+    }),
+  ));
+
+test("has no reports until the program answers", () =>
+  withDesk({ reports: [events()] }, (desk) =>
+    Effect.gen(function* () {
+      const waiting = yield* Effect.exit(first(desk.reports).pipe(Effect.timeout("50 millis")));
+      expect(waiting._tag).toBe("Failure");
+      expect(desk.currentReports()).toBeUndefined();
+    }),
+  ));
+
+test("soon asks again when the first connection fails", () =>
+  withDesk(
+    { reports: [new Response(null, { status: 503 }), events([{}, 0])] },
+    (desk, connections) =>
+      Effect.gen(function* () {
+        expect(yield* first(desk.reports)).toEqual({});
+        expect(desk.currentReports()).toEqual({});
+        expect(connections()).toBe(2);
+      }),
+  ));
+
 test("a late first read doesn't undo a save", () => {
   const saved: Preferences = { instructions: "saved", showDone: false };
   const late = Deferred.makeUnsafe<void>();

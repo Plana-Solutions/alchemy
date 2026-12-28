@@ -3,8 +3,10 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -52,8 +54,19 @@ const make = Effect.gen(function* () {
     Effect.ignore,
     Effect.forkScoped,
   );
-  const reports = yield* SubscriptionRef.make<Reports>({});
+  // Undefined until the server sends its first snapshot, which can be empty.
+  const reports = yield* SubscriptionRef.make<Reports | undefined>(undefined);
   const gap = Symbol("Report sequence gap");
+  // The first reader opens the one feed that every later reader shares.
+  const wanted = yield* Latch.make();
+  // A reader without any reports yet waits less for the first reconnect.
+  const reconnect = Schedule.spaced("2 seconds").pipe(
+    Schedule.modifyDelay(({ attempt, duration }) =>
+      Effect.sync(() =>
+        attempt === 1 && SubscriptionRef.getUnsafe(reports) === undefined ? "250 millis" : duration,
+      ),
+    ),
+  );
   // Opened again when the program restarts or the connection drops.
   yield* api.reports({ query: { sequenced: "1" } }).pipe(
     Effect.flatMap((events) =>
@@ -76,12 +89,19 @@ const make = Effect.gen(function* () {
     // Discard the rest of a broken stream and request a fresh snapshot immediately.
     Effect.retry({ times: 1, while: (error) => error === gap }),
     Effect.ignore,
-    Effect.repeat(Schedule.spaced("2 seconds")),
+    Effect.repeat(reconnect),
+    wanted.whenOpen,
     Effect.forkScoped,
   );
   return {
     /** What each agent last said about its work, as it says it. */
-    reports: SubscriptionRef.changes(reports) as Stream.Stream<Reports>,
+    reports: SubscriptionRef.changes(reports).pipe(
+      Stream.filter(Predicate.isNotUndefined),
+      // A view that closes right away is interrupted at the yield and opens nothing.
+      Stream.onStart(Effect.andThen(Effect.yieldNow, wanted.open)),
+    ),
+    // A panel can reopen before its stream subscription starts.
+    currentReports: () => SubscriptionRef.getUnsafe(reports),
     // A board can reopen before its stream subscription starts.
     currentPreferences: (): Preferences | "checking" =>
       pending ? "checking" : SubscriptionRef.getUnsafe(preferences),
