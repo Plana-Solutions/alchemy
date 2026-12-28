@@ -340,6 +340,39 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           }
           const log = new SplitLog(size);
           const entries: SessionEntry[] = [];
+          // Only history requests can ask for descending order. A custom runner
+          // pages forward, so keep a rolling window up to the exclusive item cursor.
+          const limit = history.take ?? 50;
+          if (
+            history.order === "desc" &&
+            Number.isSafeInteger(limit) &&
+            limit > 0 &&
+            (history.after === undefined || Number.isSafeInteger(history.after))
+          ) {
+            const before = history.after;
+            let count = 0;
+            yield* replay(key, log).pipe(
+              Stream.chunks,
+              Stream.runForEachWhile((updates) =>
+                Effect.sync(() => {
+                  for (const update of updates) {
+                    if (update.type !== "item") continue;
+                    if (before !== undefined && update.seq >= before) return false;
+                    entries[count % limit] = { seq: update.seq, item: update.item };
+                    count++;
+                    // Item ordinals are contiguous even when native offsets have gaps.
+                    if (before !== undefined && update.seq + 1 >= before) return false;
+                  }
+                  return true;
+                }),
+              ),
+            );
+            const page = Array.from(
+              { length: entries.length },
+              (_, i) => entries[(count - 1 - i) % limit]!,
+            );
+            return { log, entries: page, next: count > limit ? page[limit - 1]!.seq : undefined };
+          }
           yield* replay(key, log).pipe(
             Stream.runForEach((update) =>
               Effect.sync(() => {
