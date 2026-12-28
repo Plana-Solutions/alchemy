@@ -98,7 +98,7 @@
     "@alchemy.run/ai": "workspace:*",
     "@distilled.cloud/nanocode": "workspace:*",
     "@hyzyla/pdfium": "^3.0.1",
-    "nanocode-ts": "https://github.com/Plana-Solutions/alchemy/releases/download/nanocode-sdk-425b9ee3290c/nanocode-ts-425b9ee3290c.tgz"
+    "nanocode-ts": "https://github.com/Plana-Solutions/alchemy/releases/download/nanocode-sdk-9303b6feb5f9/nanocode-ts-9303b6feb5f9.tgz"
   },
   "devDependencies": {
     "@alchemy.run/aws": "workspace:*",
