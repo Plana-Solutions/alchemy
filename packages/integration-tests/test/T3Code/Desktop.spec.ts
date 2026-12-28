@@ -134,6 +134,20 @@ test("T3 Code's desktop app runs a product's client, with its server and through
           expect(yield* themeOf(page)).toBe(null);
           yield* screenshot(page, "desktop/stock");
 
+          // A proxy can return an HTML error page while the product is starting.
+          // Discovery must retry on the same connection without a desktop restart.
+          let probes = 0;
+          yield* play(() =>
+            context.route("**/_x/app", async (route) => {
+              if (new URL(route.request().url()).origin !== new URL(signIn).origin)
+                return route.continue();
+              probes++;
+              if (probes === 1)
+                return route.fulfill({ contentType: "text/html", body: "<html>Starting</html>" });
+              if (probes === 2) return route.abort();
+              return route.continue();
+            }),
+          );
           const opened = play(() => context.waitForEvent("page"));
           yield* frontend(page, "chooseCustomFrontend");
           const picker = yield* opened;
@@ -168,6 +182,7 @@ test("T3 Code's desktop app runs a product's client, with its server and through
             ),
           );
 
+          expect(probes).toBeGreaterThanOrEqual(3);
           yield* goTo(page, "/");
           yield* visible(page, /^Echo$/);
           yield* sendMessage(page, MESSAGE);

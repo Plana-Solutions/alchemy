@@ -78,46 +78,55 @@ export const connectHost = (next: { readonly host: Host; readonly components: Co
 };
 
 const START_SECONDS = 15;
-const startDeadline = () =>
-  new Promise<never>((_, reject) => {
-    setTimeout(
-      () =>
-        reject(
-          new Error(
-            `The UI module did not start within ${START_SECONDS} seconds. T3 starts after its layers and slots, so an Effect that builds one can't wait for what UI.Client answers. Fork it, or ask from a component or an action.`,
-          ),
-        ),
-      START_SECONDS * 1000,
-    );
-  });
+const startUI = async (config: AppConfig, ui: string, signal: AbortSignal) => {
+  const { React, jsxRuntime, ReactDOM } = await import("./react");
+  signal.throwIfAborted();
+  (globalThis as Record<string, unknown>)[BRIDGE_GLOBAL] = {
+    protocol: PROTOCOL,
+    app: config,
+    ownOrigin: window.desktopBridge === undefined,
+    react: React,
+    jsxRuntime,
+    reactDom: ReactDOM,
+    host: () => host,
+    components: () => components,
+  };
+  const bridge = (globalThis as Record<string, unknown>)[BRIDGE_GLOBAL] as never;
+  const module = (await import(/* @vite-ignore */ ui)) as { readonly default?: UIModule };
+  if (module.default?.protocol !== PROTOCOL) {
+    throw new Error("The UI module must default-export UI.make(...) from @alchemy.run/t3code/UI");
+  }
+  signal.throwIfAborted();
+  return module.default.start(bridge);
+};
 
 /** Never rejects: a broken product UI must not keep T3 from starting. */
 export async function loadAlchemyHost(): Promise<void> {
   if (!app) return;
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     if (app.protocol !== PROTOCOL) {
       throw new Error(`This client speaks protocol ${PROTOCOL}, not ${app.protocol}`);
     }
     if (app.ui === null) return;
-    const { React, jsxRuntime, ReactDOM } = await import("./react");
-    (globalThis as Record<string, unknown>)[BRIDGE_GLOBAL] = {
-      protocol: PROTOCOL,
-      app,
-      ownOrigin: window.desktopBridge === undefined,
-      react: React,
-      jsxRuntime,
-      reactDom: ReactDOM,
-      host: () => host,
-      components: () => components,
-    };
-    const bridge = (globalThis as Record<string, unknown>)[BRIDGE_GLOBAL] as never;
-    const module = (await import(/* @vite-ignore */ app.ui)) as { readonly default?: UIModule };
-    if (module.default?.protocol !== PROTOCOL) {
-      throw new Error("The UI module must default-export UI.make(...) from @alchemy.run/t3code/UI");
-    }
-    contributions = await Promise.race([module.default.start(bridge), startDeadline()]);
+    contributions = await Promise.race([
+      startUI(app, app.ui, controller.signal),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(
+            new Error(
+              `The UI module did not start within ${START_SECONDS} seconds. T3 starts after its layers and slots, so an Effect that builds one can't wait for what UI.Client answers. Fork it, or ask from a component or an action.`,
+            ),
+          );
+        }, START_SECONDS * 1000);
+      }),
+    ]);
   } catch (error) {
     loadError = error instanceof Error ? error.message : String(error);
     console.error(`${app.name}: its UI failed to load, so only T3's own screens are shown.`, error);
+  } finally {
+    clearTimeout(timer);
   }
 }

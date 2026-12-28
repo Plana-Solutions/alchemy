@@ -33,41 +33,74 @@ const sessionCredentials = createRuntimeCommand(connectionAtomRuntime, {
     ),
 });
 
-const answers = new WeakMap<PreparedConnection, Promise<boolean>>();
-/** Asked once for each connection. Another T3 Code answers with a page of its own. */
-const isProduct = (connection: PreparedConnection, name: string) => {
-  const known = answers.get(connection);
+const WAIT_MS = 15_000;
+const identities = new WeakMap<PreparedConnection, Promise<string | null>>();
+
+// Share in-flight reads. Cache only a well-formed identity, never a proxy error.
+// Bound each attempt so a stalled environment cannot consume the entire search.
+const identityOf = (connection: PreparedConnection, remaining: number) => {
+  const known = identities.get(connection);
   if (known) return known;
-  const answer = fetch(new URL(IDENTITY_PATH, connection.httpBaseUrl))
-    .then((response) => response.json() as Promise<Identity>)
-    .then((identity) => identity.name === name)
-    .catch(() => false);
-  answers.set(connection, answer);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), Math.min(remaining, 1500));
+  const answer = fetch(new URL(IDENTITY_PATH, connection.httpBaseUrl), {
+    signal: controller.signal,
+    cache: "no-store",
+  })
+    .then(async (response) => {
+      if (!response.ok) {
+        await response.body?.cancel();
+        return null;
+      }
+      const identity = (await response.json()) as Identity;
+      return typeof identity?.name === "string" ? identity.name : null;
+    })
+    .catch(() => null)
+    .then((name) => {
+      clearTimeout(timer);
+      if (name === null) identities.delete(connection);
+      return name;
+    });
+  identities.set(connection, answer);
   return answer;
 };
 
-const WAIT_MS = 15_000;
-
-/** Waits a while, because the page starts before its connections do. */
+/** A caller may join a shared probe with less time left than its creator. */
 export const findProgram = async (
   name: string,
   connected: () => ReadonlyArray<EnvironmentId>,
 ): Promise<Program | null> => {
-  for (const deadline = Date.now() + WAIT_MS; Date.now() < deadline;) {
-    for (const environmentId of connected()) {
-      const connection = readPreparedConnection(environmentId);
-      if (!connection || !(await isProduct(connection, name))) continue;
-      const result = await runAtomCommand(appAtomRegistry, sessionCredentials, environmentId, {
-        reportFailure: false,
-      });
-      if (result._tag === "Success") {
-        return {
-          origin: new URL(connection.httpBaseUrl).origin,
-          headers: result.value as Readonly<Record<string, string>>,
-        };
+  const deadline = Date.now() + WAIT_MS;
+  const remaining = () => Math.max(0, deadline - Date.now());
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), WAIT_MS);
+  });
+  try {
+    while (remaining() > 0) {
+      for (const environmentId of connected()) {
+        if (!remaining()) return null;
+        const connection = readPreparedConnection(environmentId);
+        if (!connection) continue;
+        const identity = await Promise.race([identityOf(connection, remaining()), expired]);
+        if (identity !== name || !remaining()) continue;
+        const result = await Promise.race([
+          runAtomCommand(appAtomRegistry, sessionCredentials, environmentId, {
+            reportFailure: false,
+          }),
+          expired,
+        ]);
+        if (result?._tag === "Success") {
+          return {
+            origin: new URL(connection.httpBaseUrl).origin,
+            headers: result.value as Readonly<Record<string, string>>,
+          };
+        }
       }
+      await new Promise((resolve) => setTimeout(resolve, Math.min(250, remaining())));
     }
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    return null;
+  } finally {
+    clearTimeout(timer);
   }
-  return null;
 };

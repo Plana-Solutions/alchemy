@@ -154,8 +154,20 @@ const fetchFromDesktop = async (input: RequestInfo | URL, init?: RequestInit) =>
   const url = new URL(input instanceof Request ? input.url : input, location.href);
   const own = url.protocol === location.protocol && url.host === location.host;
   if (!own || !`${url.pathname}/`.startsWith(`${API_PATH}/`)) return fetch(input, init);
-  const { origin, headers } = await Effect.runPromise(ask((host) => host.program()));
-  const request = new Request(origin + url.pathname + url.search, init);
+  // An explicit null signal detaches the request from the input's signal.
+  const { signal = input instanceof Request ? input.signal : undefined } = init ?? {};
+  signal?.throwIfAborted();
+  const exit = await Effect.runPromiseExit(
+    ask((host) => host.program()),
+    { signal: signal ?? undefined },
+  );
+  // Report the caller's abort reason even if the lookup finished just before cancellation.
+  signal?.throwIfAborted();
+  if (Exit.isFailure(exit)) throw Cause.squash(exit.cause);
+  const { origin, headers } = exit.value;
+  // Keep the same signal through fetch, even if the caller reused init during the wait.
+  const options = init?.signal === signal ? init : { ...init, signal };
+  const request = new Request(origin + url.pathname + url.search, options);
   for (const [name, value] of Object.entries(headers)) request.headers.set(name, value);
   return fetch(request);
 };
