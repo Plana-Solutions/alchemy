@@ -51,13 +51,16 @@ export const makeReports = Effect.gen(function* () {
   // Each keeps its own turn if the shared write fails or is interrupted.
   type Group = Map<string, Reports[string]>;
   let waiting: Group = new Map();
+  const publishing = new WeakMap<Group, { json: string; next: Reports }>();
   const writeGroup = Effect.fnUntraced(function* (current: Reports, group: Group) {
     const size = group.size;
     const next = { ...current, ...Object.fromEntries(group) };
     // Stage as in writeWhole, but discard this snapshot if a peer cancelled
     // during encoding or writing.
-    yield* fs.writeFileString(`${file}.next`, yield* encodeSnapshot(next));
+    const json = yield* encodeSnapshot(next);
+    yield* fs.writeFileString(`${file}.next`, json);
     if (group.size !== size) return;
+    publishing.set(group, { json, next });
     yield* fs.rename(`${file}.next`, file);
     return next;
   });
@@ -74,12 +77,26 @@ export const makeReports = Effect.gen(function* () {
     const commit = Effect.fnUntraced(function* (current: Reports, group?: Group) {
       // A previous waiter may already have published this exact report.
       if (current[threadId] === report) return Option.none();
+      // The writer can be interrupted after rename but before publication.
+      // Let the next waiter confirm the exact snapshot before replaying it.
+      const pending = group && publishing.get(group);
+      if (group && pending) {
+        const saved = yield* fs.readFileString(file).pipe(
+          Effect.timeout("250 millis"),
+          Effect.orElseSucceed(() => undefined),
+        );
+        if (saved === pending.json) return Option.some(pending.next);
+        publishing.delete(group);
+      }
       if (group && group.size > 1) {
         const saved = yield* writeGroup(current, group).pipe(
           // A cancellation can leave dozens of callers. Restage the smaller
           // group once before falling back to their individual turns.
           Effect.repeat({ times: 1, while: (next) => !next && group.size > 1 }),
-          Effect.orElseSucceed(() => undefined),
+          Effect.orElseSucceed(() => {
+            publishing.delete(group);
+            return undefined;
+          }),
           Effect.ensuring(Effect.sync(() => group.clear())),
         );
         if (saved) return Option.some(saved);
