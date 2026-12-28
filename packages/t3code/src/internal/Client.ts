@@ -84,6 +84,8 @@ const indexHtml = (html: string, name: string, ui: boolean, theme: Theme | undef
     `globalThis.${APP_GLOBAL}=${JSON.stringify(config).replaceAll("<", "\\u003c")}`,
     ...(theme ? [themeScript] : []),
   ].map((script) => `\n    <script>${script}</script>`);
+  // Fetch the UI while T3 loads React. Its import still waits for the bridge.
+  if (config.ui) scripts.push(`\n    <link rel="modulepreload" href="${config.ui}">`);
   return renamer(escapeHtml(name))(html)
     .replace(/<title>[^<]*<\/title>/, () => `<title>${escapeHtml(name)}</title>`)
     .replace(/<head[^>]*>/, (head) => head + scripts.join(""));
