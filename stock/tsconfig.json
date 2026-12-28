@@ -1,0 +1,15 @@
+{
+  "include": [
+    "alchemy.run.ts"
+  ],
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": ".",
+    "module": "Preserve",
+    "moduleResolution": "Bundler",
+    "target": "ESNext",
+    "strict": true,
+    "allowImportingTsExtensions": true,
+    "skipLibCheck": true
+  }
+}

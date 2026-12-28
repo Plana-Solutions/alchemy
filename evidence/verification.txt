@@ -1,0 +1,26 @@
+Independent npm projects
+added 35 packages in 2s
+> t3code-stock-example@0.0.0 typecheck
+stock verified
+added 38 packages in 2s
+> t3code-product-example@0.0.0 typecheck
+custom Foreman verified
+Nanocode browser checks, CPU inference then deterministic control
+onnx/model_q4.onnx: OK
+[00:22:38.419] INFO (#4): Sending What is the capital city of France? Give only the city name.
+[00:22:38.770] INFO (#4): Waiting for Paris
+[00:22:52.655] INFO (#4): Sending [probe:interrupt-write]
+[00:22:52.778] INFO (#4): Waiting for toolu_once
+  ✓  1 Nanocode.spec.ts:22:1 › the source-built server runs a Nanocode HarnessLive process over ACP (28.7s)
+  1 passed (29.6s)
+[00:23:08.185] INFO (#4): Sending Remember first-marker please
+[00:23:08.419] INFO (#4): Waiting for first-marker
+[00:23:09.841] INFO (#4): Sending Remember second-marker please
+[00:23:09.991] INFO (#4): Waiting for second-marker
+[00:23:10.289] INFO (#4): Sending [probe:interrupt-write]
+[00:23:10.396] INFO (#4): Waiting for toolu_once
+  ✓  1 Nanocode.spec.ts:22:1 › the source-built server runs a Nanocode HarnessLive process over ACP (16.4s)
+  1 passed (17.2s)
+Isolated Alchemy deployment
+[1/1 ✓1 ✗0] ✓ test/T3Code/RuntimeDeployment.test.ts > deploys the custom runtime on loopback and keeps its home across replacement (81.9s)
+Tests: 0 failed | 1 passed (1 files, 82.0s)
