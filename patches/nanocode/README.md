@@ -46,7 +46,7 @@ then rebase the remaining patches and run their regression tests.
 | 14 | Crash recovery progress and byte-bounded reads of completed reports |
 | 15 | Read the saved turn report if a cached runner holds another request’s I/O |
 | 16 | Persist a Stop until recovery consumes it |
-| 17 | Hand an admitted turn to the session alarm at once |
+| 17 | Hand an admitted turn to the session alarm at once, and drop the admitting runner's copy of the session |
 | 18 | Bound a recovery slice so it yields before Cloudflare’s 15-minute limit |
 | 19 | Give the model each MCP server’s `initialize` instructions after the workspace’s own |
 | 20 | Settle a Stop that lands during a tool call instead of retrying it into a crash loop |
@@ -54,6 +54,16 @@ then rebase the remaining patches and run their regression tests.
 | 22 | Move a long drive to a fresh runner between model calls from 9 minutes on, and resume at once instead of after 30 s |
 | 23 | Let a host describe its own shell, and check files outside the workspace in the sandbox |
 | 24 | Save every model reply, and hand a drive over when its memory passes the runtime budget |
+| 25 | Add `defaultOrchestration` and `directCodeTools` (`direct_code_tools`) for direct/hybrid native Code Mode |
+| 26 | Stop a turn’s background commands with the turn, and tell the sandbox when a session closed without a Stop, so they can outlive a finished turn |
+
+### Tracked SDK Patch Registry (10, 11, 25)
+
+| Patch | Upstream deficiency | Consumer workaround eliminated | Regression test | Upstream shedding target |
+| --- | --- | --- | --- | --- |
+| [Rust 10](nanocodex/10-structured-result-blobs.patch) | `Fact::EffectResult.structured_result` & nested Code Mode call records kept raw inline image base64 in SQLite `mws_gate` | Caps on consumer screenshot size (`192 KB` / `1.5 MiB`) to stay under `eventPageDefaultBytes` | [hybrid-and-blobs.ts](tests/hybrid-and-blobs.ts) (`mws_gate < 16 KB`) | `nanocodexyz/nanocode` |
+| [Rust 11](nanocodex/11-wasm-direct-code-tools.patch) | WASM `HostCells` returned `CodeOnly`, ignoring `also_direct`, and Claude `runtime.rs` set `code_only(true)` when `HostServices::direct_code_tools()` was empty | Blocking mixed direct + `AI.CodeMode(...)` tools under `Nanocode.CodeModeNative` | [hybrid-and-blobs.ts](tests/hybrid-and-blobs.ts) | `nanocodexyz/nanocode` |
+| [TS 25](nanocode-ts/25-default-orchestration-and-hybrid.patch) | `App.create` / `Split.create` hardcoded `'code_mode'` default orchestration and did not forward `direct_code_tools` to `wasm.rs` | ~170 lines of HTTP/RPC `/turns` + `/warm` request-body rewriting in `AgentRunner.ts` | [hybrid-and-blobs.ts](tests/hybrid-and-blobs.ts) | `nanocodexyz/nanocode-ts` |
 
 Alchemy binds Workers and buckets, scopes access to each session, manages
 sandbox lifetimes and supplies the durable journal. The application owns
@@ -86,7 +96,7 @@ database to include the four gate storage tests. CI supplies PostgreSQL 17.
 
 - [Rust 07](nanocodex/07-code-output.patch) tracks [Nanocode #1603](https://github.com/nanocodexyz/nanocode/pull/1603). The reader reconstructs nested text from the structured result. An older reader still sees the structured value but cannot reconstruct the text. Keep reader support when rolling back a writer.
 - [TypeScript 14](nanocode-ts/14-recovery-and-reports.patch) tracks [Nanocode TS #343](https://github.com/nanocodexyz/nanocode-ts/pull/343). Model output alone cannot reset the crash counter. Report reads follow the existing byte budget.
-- [TypeScript 17](nanocode-ts/17-alarm-admission.patch) lets a trusted caller set `x-nanocode-drive: alarm` on a JSON turn. After durable admission, the session alarm runs the first step. This avoids interrupting a nested tool when the initial background request reaches its 24-second cap. The default path is unchanged.
+- [TypeScript 17](nanocode-ts/17-alarm-admission.patch) lets a trusted caller set `x-nanocode-drive: alarm` on a JSON turn. After durable admission, the session alarm runs the first step. This avoids interrupting a nested tool when the initial background request reaches its 24-second cap. The admitting runner evicts its copy before the handoff, as upstream's own handoffs do. Otherwise `/events` on that runner keeps returning the log from before the turn ran. The default path is unchanged.
 - [TypeScript 18](nanocode-ts/18-runner-deadline.patch) passes the recovery deadline into the split Worker. The default 14 minutes leaves one minute of the Cloudflare alarm budget for cancellation, eviction and handoff. A tool interrupted mid-call can still return an unknown outcome.
 
 At each repin, drop the hunks covered by upstream. Run the

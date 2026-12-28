@@ -6,6 +6,8 @@ import {
 } from "@alchemy.run/cloudflare/Workers/Worker";
 import { WorkerEntrypoint } from "@alchemy.run/cloudflare/Workers/WorkerEntrypoint";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
+import { ConfigurationError } from "../ConfigurationError.ts";
 
 export interface SplitProps extends Pick<
   WorkerProps<WorkerBindingProps>,
@@ -22,6 +24,11 @@ export interface SplitProps extends Pick<
   main: string;
   /** Private service that rechecks grants for active sessions. */
   authority?: Worker;
+  /**
+   * Bind Nanocode's SQLite `PlanVault` Durable Object on the objects Worker and
+   * expose it to the runner as `PLANS` (sealed with `secret`, >= 32 characters).
+   */
+  plans?: { readonly secret: Redacted.Redacted<string> };
 }
 
 /**
@@ -42,14 +49,22 @@ export interface SplitProps extends Pick<
  * });
  * ```
  */
-export const Split = (id: string, { authority, ...props }: SplitProps) =>
+export const Split = (id: string, { authority, plans, ...props }: SplitProps) =>
   Effect.gen(function* () {
+    if (plans && Redacted.value(plans.secret).length < 32) {
+      return yield* Effect.die(
+        new ConfigurationError({
+          message: "Nanocode plans.secret must be at least 32 characters",
+        }),
+      );
+    }
     const objects = yield* Worker(`${id}Objects`, {
       main: import.meta.resolve("@alchemy.run/nanocode/Cloudflare/SessionObjects"),
       workersDev: false,
       compatibility: props.compatibility,
       env: {
         ...(authority ? { AUTH: authority } : {}),
+        ...(plans ? { PlanVault: DurableObject("PlanVault"), PLAN_SECRET: plans.secret } : {}),
         AgentSession: DurableObject("AgentSession"),
         RUNNER: WorkerEntrypoint(yield* Worker.ref(id), "SessionRunner"),
       },
@@ -60,6 +75,11 @@ export const Split = (id: string, { authority, ...props }: SplitProps) =>
       env: {
         ...props.env,
         SESSIONS: DurableObject("AgentSession", { scriptName: objects.workerName }),
+        ...(plans
+          ? {
+              PLANS: DurableObject("PlanVault", { scriptName: objects.workerName }),
+            }
+          : {}),
       },
     });
     return { runner, objects };

@@ -1,0 +1,193 @@
+diff --git a/crates/backends/claude/src/agent/turn.rs b/crates/backends/claude/src/agent/turn.rs
+index 4af7a43..3f361f3 100644
+--- a/crates/backends/claude/src/agent/turn.rs
++++ b/crates/backends/claude/src/agent/turn.rs
+@@ -180,9 +180,16 @@ pub(super) fn call_tool<'a>(
+             Some(&state.blob_sizes),
+         )
+         .await?;
+-        let structured_result = structured_result.filter(|value| {
++        let mut structured_result = structured_result.filter(|value| {
+             !matches!((&content, value), (ToolResultContent::Text(text), Value::String(value)) if text == value)
+         });
++        if let Some(value) = structured_result.as_mut() {
++            state
++                .images
++                .externalize_structured_images(value)
++                .await
++                .map_err(crate::durability_rt::agent_store_error)?;
++        }
+         if matches!(name, "exec" | "wait")
+             && let Some(calls) = metadata
+                 .as_mut()
+@@ -198,6 +205,13 @@ pub(super) fn call_tool<'a>(
+                     call.remove("output");
+                     call.insert("output_from_structured".into(), Value::Bool(true));
+                 }
++                if let Some(result) = call.get_mut("structured_result") {
++                    state
++                        .images
++                        .externalize_structured_images(result)
++                        .await
++                        .map_err(crate::durability_rt::agent_store_error)?;
++                }
+             }
+         }
+         state
+diff --git a/crates/backends/codex/src/model/run/tool_calls.rs b/crates/backends/codex/src/model/run/tool_calls.rs
+index 60d9515..3b81a5b 100644
+--- a/crates/backends/codex/src/model/run/tool_calls.rs
++++ b/crates/backends/codex/src/model/run/tool_calls.rs
+@@ -1389,7 +1389,11 @@ impl ModelRun {
+                 .prepare_output_images(&mut execution.output)
+                 .await
+                 .map_err(nanocode_durability::agent_store_error)?;
+-            let structured_result = execution.take_structured_result();
++            let mut structured_result = execution.take_structured_result();
++            images
++                .externalize_structured_images(&mut structured_result)
++                .await
++                .map_err(nanocode_durability::agent_store_error)?;
+             if let Some(content) = serialize_trace_content(&execution.output) {
+                 record_span_content(tool_span, "tool.output", &content);
+             }
+@@ -1570,23 +1574,24 @@ impl ModelRun {
+                 unreachable!("native tool_search returned through Code Mode")
+             }
+         };
+-        let calls = execution
+-            .nested_calls
+-            .into_iter()
+-            .map(|nested| {
+-                let mut fields = serde_json::Map::new();
+-                fields.insert("call_id".into(), nested.call_id.into());
+-                fields.insert("name".into(), nested.name.into());
+-                fields.insert("input".into(), nested.input);
+-                fields.insert("output".into(), serde_json::json!(nested.output));
+-                fields.insert("structured_result".into(), nested.structured_result);
+-                fields.insert("metadata".into(), serde_json::json!(nested.metadata));
+-                fields.insert("success".into(), nested.success.into());
+-                fields.insert("started_after_ns".into(), nested.started_after_ns.into());
+-                fields.insert("duration_ns".into(), nested.duration_ns.into());
+-                Value::Object(fields)
+-            })
+-            .collect();
++        let mut calls = Vec::with_capacity(execution.nested_calls.len());
++        for mut nested in execution.nested_calls {
++            images
++                .externalize_structured_images(&mut nested.structured_result)
++                .await
++                .map_err(nanocode_durability::agent_store_error)?;
++            let mut fields = serde_json::Map::new();
++            fields.insert("call_id".into(), nested.call_id.into());
++            fields.insert("name".into(), nested.name.into());
++            fields.insert("input".into(), nested.input);
++            fields.insert("output".into(), serde_json::json!(nested.output));
++            fields.insert("structured_result".into(), nested.structured_result);
++            fields.insert("metadata".into(), serde_json::json!(nested.metadata));
++            fields.insert("success".into(), nested.success.into());
++            fields.insert("started_after_ns".into(), nested.started_after_ns.into());
++            fields.insert("duration_ns".into(), nested.duration_ns.into());
++            calls.push(Value::Object(fields));
++        }
+         let mut code = serde_json::Map::new();
+         code.insert("calls".into(), Value::Array(calls));
+         code.insert(
+diff --git a/crates/runtime/tool-host/src/image.rs b/crates/runtime/tool-host/src/image.rs
+index e6fdf13..ced588d 100644
+--- a/crates/runtime/tool-host/src/image.rs
++++ b/crates/runtime/tool-host/src/image.rs
+@@ -152,6 +152,93 @@ impl ImageHistory {
+         }
+         Ok(())
+     }
++
++    pub async fn externalize_structured_images(
++        &self,
++        value: &mut serde_json::Value,
++    ) -> Result<(), StoreError> {
++        if self.blobs.is_none() || self.inlined {
++            return Ok(());
++        }
++        let mut stack = vec![value];
++        while let Some(current) = stack.pop() {
++            match current {
++                serde_json::Value::Array(items) => {
++                    for item in items.iter_mut().rev() {
++                        stack.push(item);
++                    }
++                }
++                serde_json::Value::Object(map) => {
++                    if let Some(kind) = map.get("type").and_then(serde_json::Value::as_str) {
++                        match kind {
++                            "image" => {
++                                if let Some(data) = map
++                                    .get("data")
++                                    .and_then(serde_json::Value::as_str)
++                                    .filter(|data| !data.is_empty())
++                                {
++                                    let mime = map
++                                        .get("mimeType")
++                                        .or_else(|| map.get("media_type"))
++                                        .and_then(serde_json::Value::as_str)
++                                        .unwrap_or("image/png");
++                                    let url = format!("data:{mime};base64,{data}");
++                                    if let Some(blob) = self.store(&url).await? {
++                                        map.remove("data");
++                                        map.insert("url".into(), serde_json::Value::String(blob));
++                                        continue;
++                                    }
++                                }
++                                if let Some(source) =
++                                    map.get_mut("source").and_then(serde_json::Value::as_object_mut)
++                                    && source.get("type").and_then(serde_json::Value::as_str)
++                                        == Some("base64")
++                                    && let Some(data) = source
++                                        .get("data")
++                                        .and_then(serde_json::Value::as_str)
++                                        .filter(|data| !data.is_empty())
++                                {
++                                    let mime = source
++                                        .get("media_type")
++                                        .or_else(|| source.get("mimeType"))
++                                        .and_then(serde_json::Value::as_str)
++                                        .unwrap_or("image/png");
++                                    let url = format!("data:{mime};base64,{data}");
++                                    if let Some(blob) = self.store(&url).await? {
++                                        *source = serde_json::Map::from_iter([
++                                            ("type".into(), serde_json::Value::String("url".into())),
++                                            ("url".into(), serde_json::Value::String(blob)),
++                                        ]);
++                                        continue;
++                                    }
++                                }
++                            }
++                            "input_image" => {
++                                if let Some(url) = map
++                                    .get("image_url")
++                                    .and_then(serde_json::Value::as_str)
++                                    .filter(|url| url.starts_with("data:"))
++                                    && let Some(blob) = self.store(url).await?
++                                {
++                                    map.insert(
++                                        "image_url".into(),
++                                        serde_json::Value::String(blob),
++                                    );
++                                    continue;
++                                }
++                            }
++                            _ => {}
++                        }
++                    }
++                    for entry in map.values_mut() {
++                        stack.push(entry);
++                    }
++                }
++                _ => {}
++            }
++        }
++        Ok(())
++    }
+ }
+ 
+ fn has_blob_image(input: &PromptInput) -> bool {

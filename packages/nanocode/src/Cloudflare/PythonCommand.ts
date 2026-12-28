@@ -6,13 +6,17 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import { Pdf } from "nanocode-ts/bash";
-import { syncedShell } from "./WorkspaceSync.ts";
+import { stopFile, syncedShell } from "./WorkspaceSync.ts";
 
 export { mountPath } from "./WorkspaceSync.ts";
 
 const PdfRange = Schema.Struct({ first: Schema.Int, last: Schema.Int });
 
 const Session = Schema.String.check(Schema.isPattern(/^[a-z0-9-]{1,64}$/));
+const Id = Schema.String.check(Schema.isUUID());
+const stop = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ session: Session, network: Schema.Boolean, id: Id })),
+);
 const pdf = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
@@ -27,6 +31,7 @@ const command = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
       session: Session,
+      id: Schema.optional(Id),
       network: Schema.Boolean,
       args: Schema.Array(Schema.String),
       shell: Schema.optional(Schema.Boolean),
@@ -75,13 +80,21 @@ export const PythonCommand = <E, R, CommandError>(
         contentType: "application/json",
       });
     }
+    if (req.url === "/stop") {
+      const input = stop(yield* req.text);
+      if (Option.isNone(input)) return Response.text("Invalid stop request", { status: 400 });
+      const { session, network, id } = input.value;
+      const box = yield* open(session, network);
+      yield* box.files.write(stopFile(id), "");
+      return Response.empty();
+    }
     const input = command(yield* req.text);
     if (Option.isNone(input)) return Response.text("Invalid Python command", { status: 400 });
-    const { session, args, cwd, stdin, env, timeoutMs } = input.value;
+    const { session, id, args, cwd, stdin, env, timeoutMs } = input.value;
     const box = yield* open(session, input.value.network);
     // Daytona v2 exec has no stdin option. Keep the script out of argv and R2.
     const argv: [string, ...string[]] = input.value.shell
-      ? [...syncedShell(args[0] ?? "", cwd, timeoutMs ?? 120_000)]
+      ? [...syncedShell(args[0] ?? "", cwd, timeoutMs ?? 120_000, id)]
       : ["python3", ...args];
     if (stdin !== undefined) {
       const file = "/tmp/nanocode-stdin-" + crypto.randomUUID();

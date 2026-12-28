@@ -25,9 +25,9 @@ import type * as Scope from "effect/Scope";
 import type { Contracts } from "nanocode-ts";
 import { failure } from "../Runtime.ts";
 import {
+  NATIVE_WORKSPACE_TOOL_NAME,
   describe,
   hostTools,
-  mixedTools,
   namespaceOf,
   resolveHostTool,
   runSharedCodeMode,
@@ -221,7 +221,6 @@ export const toolset = Effect.fn(function* (
           `Nanocode was given ${given.value.engine}'s code mode, which only runs on that harness. Provide Nanocode.CodeModeNative, AI.CodeModeAsync, or AI.CodeModeEffect.`,
         );
       }
-      if (mixed) return yield* failure(mixedTools);
       mode = "native";
     } else {
       mode = "shared";
@@ -248,7 +247,24 @@ export const toolset = Effect.fn(function* (
   for (const tag of native) directRefs.delete(tag);
 
   const resolveTool = (ref: unknown) => resolveDirect(ref, session, sandbox, mcpCache);
-  const direct = (yield* Effect.forEach(directRefs, resolveTool)).flat();
+  const resolvedByRef = yield* Effect.forEach(directRefs, (ref) =>
+    Effect.map(resolveTool(ref), (resolved) => ({ ref, resolved })),
+  );
+  const direct = resolvedByRef.flatMap(({ resolved }) => resolved);
+  const directCodeTools: string[] = [];
+  if (mode === "native" && mixed) {
+    for (const { ref, resolved } of resolvedByRef) {
+      if (!directSet.has(ref)) continue;
+      for (const tool of resolved) {
+        if (!directCodeTools.includes(tool.spec.name)) directCodeTools.push(tool.spec.name);
+      }
+    }
+    for (const tag of native) {
+      if (!directSet.has(tag)) continue;
+      const name = full ? (NATIVE_WORKSPACE_TOOL_NAME[tag.toolName] ?? tag.toolName) : tag.toolName;
+      if (!directCodeTools.includes(name)) directCodeTools.push(name);
+    }
+  }
   if (native.length && !full) {
     if (!sandboxes) return yield* failure("Provide AI.Sandboxes to use coding tools");
     const subset = yield* Effect.forEach(native, resolveTool).pipe(
@@ -324,6 +340,7 @@ export const toolset = Effect.fn(function* (
     specs: direct.map(({ spec }) => spec),
     tools,
     codeMode: mode,
+    directCodeTools,
     programsInstructions,
     workspace: useWorkspace ? yield* workspaceHost(sandbox, root ?? cwd) : undefined,
   };

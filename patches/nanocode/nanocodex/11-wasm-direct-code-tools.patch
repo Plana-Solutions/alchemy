@@ -1,0 +1,197 @@
+diff --git a/crates/backends/claude/src/runtime.rs b/crates/backends/claude/src/runtime.rs
+index 9d8f2df..57bd973 100644
+--- a/crates/backends/claude/src/runtime.rs
++++ b/crates/backends/claude/src/runtime.rs
+@@ -210,7 +210,11 @@ impl RuntimeBackend for ClaudeHarness {
+                 && !matches!(settings.tools, Some(AgentTools::PerAgent(_)));
+             #[cfg(not(nanocode_gates_only))]
+             let host = services.clone();
+-            let mixed = !services.direct_code_tools().is_empty();
++            let mixed = !services.direct_code_tools().is_empty()
++                || settings
++                    .tools
++                    .as_ref()
++                    .is_some_and(AgentTools::has_direct_code_tools);
+             let shared = services.shared_tools(remote).await?;
+             if spec.model.family() != HarnessFamily::Claude {
+                 return Err(NanocodeError::InvalidRequest(
+diff --git a/crates/backends/codex/src/model/run/tool_calls.rs b/crates/backends/codex/src/model/run/tool_calls.rs
+index 3b81a5b..4009d18 100644
+--- a/crates/backends/codex/src/model/run/tool_calls.rs
++++ b/crates/backends/codex/src/model/run/tool_calls.rs
+@@ -1354,7 +1354,7 @@ impl ModelRun {
+                     ));
+                 };
+                 recovered
+-            } else if tools.is_code_only() {
++            } else if !tools.allows_direct_tool(&qualified_name) {
+                 ToolOutput::error(
+                     "This tool requires Code Mode; no direct handler was invoked. Reconcile any prior recovered effect before calling it through tools inside exec.",
+                 )
+diff --git a/crates/runtime/agent-config/src/configuration.rs b/crates/runtime/agent-config/src/configuration.rs
+index a186f9a..7932502 100644
+--- a/crates/runtime/agent-config/src/configuration.rs
++++ b/crates/runtime/agent-config/src/configuration.rs
+@@ -30,6 +30,13 @@ impl AgentTools {
+         }
+     }
+ 
++    pub fn has_direct_code_tools(&self) -> bool {
++        match self {
++            Self::Shared(tools) => tools.has_direct_code_tools(),
++            Self::PerAgent(_) => false,
++        }
++    }
++
+     pub fn materialize(&self, handle: AgentHandle) -> std::result::Result<Tools, ToolsBuildError> {
+         match self {
+             Self::Shared(tools) => Ok(tools.clone()),
+diff --git a/crates/runtime/tool-host/src/embedded/runtime.rs b/crates/runtime/tool-host/src/embedded/runtime.rs
+index 8a7a455..9e7dd62 100644
+--- a/crates/runtime/tool-host/src/embedded/runtime.rs
++++ b/crates/runtime/tool-host/src/embedded/runtime.rs
+@@ -343,7 +343,7 @@ impl EmbeddedToolRuntime {
+                             .iter()
+                             .any(|policy| policy.direct_host_tool(definition.name())))
+             });
+-        if mode != EmbeddedToolMode::CodeOnly {
++        if mode != EmbeddedToolMode::CodeOnly || !self.also_direct.is_empty() {
+             direct_definitions.extend(
+                 code_mode_definitions
+                     .iter()
+@@ -418,7 +418,7 @@ impl EmbeddedToolRuntime {
+                 &visible_definitions,
+                 &summaries,
+                 has_deferred_tools || !deferred.is_empty(),
+-                true,
++                direct_definitions.is_empty(),
+                 !self.full_exec_description,
+                 &self.layout,
+             );
+@@ -475,7 +475,7 @@ impl EmbeddedToolRuntime {
+                         &summaries,
+                         &deferred,
+                         has_deferred_tools,
+-                        mode == EmbeddedToolMode::CodeOnly,
++                        mode == EmbeddedToolMode::CodeOnly && direct_definitions.is_empty(),
+                         self.full_exec_description,
+                     ),
+                 );
+@@ -556,14 +556,31 @@ impl EmbeddedToolRuntime {
+             .any(|policy| policy.hidden_host_tool(name))
+     }
+ 
++    #[must_use]
++    pub fn is_also_direct(&self, name: &str) -> bool {
++        self.also_direct
++            .iter()
++            .any(|candidate| candidate == name)
++    }
++
+     #[must_use]
+     pub fn is_code_only(&self) -> bool {
+         !self.direct
++            && self.also_direct.is_empty()
+             && self
+                 .host()
+                 .is_some_and(|host| host.tool_mode() == EmbeddedToolMode::CodeOnly)
+     }
+ 
++    #[must_use]
++    pub fn allows_direct_tool(&self, name: &str) -> bool {
++        self.direct
++            || self
++                .host()
++                .is_none_or(|host| host.tool_mode() != EmbeddedToolMode::CodeOnly)
++            || self.is_also_direct(name)
++    }
++
+     #[must_use]
+     pub fn contains(&self, name: &str) -> bool {
+         if self.local.iter().any(|tool| tool.name.as_ref() == name) {
+@@ -631,7 +648,7 @@ impl EmbeddedToolRuntime {
+         input: ToolInput,
+         context: ToolContext<'_>,
+     ) -> Result<ToolOutput, CodeModeHostError> {
+-        if self.is_code_only() {
++        if !self.allows_direct_tool(name) {
+             return Ok(ToolOutput::error(format!(
+                 "tool `{name}` requires Code Mode; no direct handler was invoked in this attempt. If this call was recovered, a previous attempt may have run with an unknown outcome; reconcile its effects before repeating through tools inside exec"
+             )));
+@@ -653,7 +670,9 @@ impl EmbeddedToolRuntime {
+                 "direct embedded tool `{name}` is unavailable"
+             )));
+         }
+-        if !self.direct || host.tool_mode() == EmbeddedToolMode::Direct {
++        if (!self.direct && !self.is_also_direct(name))
++            || host.tool_mode() == EmbeddedToolMode::Direct
++        {
+             return host.execute_tool(name, input, context).await;
+         }
+         match hand_input(name, input) {
+diff --git a/crates/runtime/tool-host/src/runtime/execution.rs b/crates/runtime/tool-host/src/runtime/execution.rs
+index d1e2b9e..7e7596b 100644
+--- a/crates/runtime/tool-host/src/runtime/execution.rs
++++ b/crates/runtime/tool-host/src/runtime/execution.rs
+@@ -181,6 +181,13 @@ impl ToolRuntime {
+         }
+     }
+ 
++    pub fn allows_direct_tool(&self, name: &str) -> bool {
++        match &self.inner {
++            Runtime::Native(runtime) => runtime.allows_direct_tool(name),
++            Runtime::Host(runtime) => runtime.allows_direct_tool(name),
++        }
++    }
++
+     #[must_use]
+     pub fn running_tasks(&self) -> Vec<crate::contract::RunningTask> {
+         match &self.inner {
+@@ -940,6 +947,11 @@ impl NativeToolRuntime {
+         self.exposure.unwrap_or_default() == ToolExposure::CodeModeOnly
+     }
+ 
++    #[must_use]
++    pub fn allows_direct_tool(&self, name: &str) -> bool {
++        !self.is_code_only() || self.registry.allows_direct_tool(name)
++    }
++
+     #[must_use]
+     pub fn model_specs(&self, _session_id: &str) -> Vec<ToolDefinition> {
+         let catalog = self.registry.catalog();
+diff --git a/crates/runtime/tool-host/src/runtime/registry.rs b/crates/runtime/tool-host/src/runtime/registry.rs
+index 01d16ce..ccf88c8 100644
+--- a/crates/runtime/tool-host/src/runtime/registry.rs
++++ b/crates/runtime/tool-host/src/runtime/registry.rs
+@@ -739,6 +739,15 @@ impl ToolRegistry {
+         }
+     }
+ 
++    pub(super) fn allows_direct_tool(&self, name: &str) -> bool {
++        self.by_name.get(name).is_some_and(|index| {
++            matches!(
++                self.exposures[*index],
++                ToolExposure::DirectOnly | ToolExposure::DirectAndCodeMode
++            )
++        })
++    }
++
+     pub(super) fn extend(
+         &mut self,
+         tools: impl IntoIterator<Item = (Arc<dyn Tool>, ToolExposure)>,
+diff --git a/crates/runtime/tool-host/src/selection.rs b/crates/runtime/tool-host/src/selection.rs
+index c06349f..bab57fc 100644
+--- a/crates/runtime/tool-host/src/selection.rs
++++ b/crates/runtime/tool-host/src/selection.rs
+@@ -467,6 +467,11 @@ impl Tools {
+         self.embedded().is_some()
+     }
+ 
++    #[must_use]
++    pub fn has_direct_code_tools(&self) -> bool {
++        !self.direct_code_tools.is_empty()
++    }
++
+     pub(crate) fn embedded(&self) -> Option<&Arc<dyn crate::embedded::CodeModeHost>> {
+         self.embedded_host.as_ref().filter(|_| code_mode_hosts())
+     }

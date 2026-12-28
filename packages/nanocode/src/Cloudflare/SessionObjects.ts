@@ -7,6 +7,8 @@ import { active } from "../internal/authority.ts";
 import type { Operation } from "../internal/sessionState.ts";
 import { index, type Append } from "../internal/splitIndex.ts";
 
+export { PlanVault } from "nanocode-ts/plans/cloudflare";
+
 const { AgentSession: Base } = Objects.create<{
   RUNNER: Objects.Runner;
   AUTH?: App.PrivateBinding;

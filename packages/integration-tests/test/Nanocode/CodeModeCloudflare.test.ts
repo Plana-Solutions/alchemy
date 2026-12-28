@@ -45,6 +45,32 @@ test(
 );
 
 test(
+  "Nanocode.CodeModeNative hybrid mode mixes direct multimodal AI.Tool alongside native exec cells on Cloudflare",
+  Effect.gen(function* () {
+    const { url } = yield* deployed;
+    const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
+    const result = (yield* client
+      .get(new URL("/hybrid?id=run1", url).href)
+      .pipe(
+        Effect.flatMap((response) => response.json),
+        Effect.retry({ times: 4, schedule: Schedule.exponential("1 second") }),
+      )) as { reply: string; items: SessionEntry[]; hasPngBase64InHistory: boolean };
+    expect(result.reply).toContain("42");
+    expect(result.reply).toContain("211");
+    expect(result.reply.toLowerCase()).toContain("blue");
+    expect(result.hasPngBase64InHistory).toBe(false);
+    const tools = result.items
+      .filter(({ item }) => item.type === "tool" && !item.isError)
+      .map(({ item }) => (item.type === "tool" ? item.name : ""));
+    expect(tools).toContain("exec");
+    expect(tools).toContain("add");
+    expect(tools).toContain("inspect_swatch");
+    expect(tools).not.toContain("codemode");
+  }),
+  { timeout: 120_000, tags: ["provider:cloudflare", "provider:nanocode", "provider:anthropic", "live"] },
+);
+
+test(
   "AI.CodeModeAsync + AICloudflare.EvalWorkerLoader mixes shared codemode with direct multimodal AI.Tool on Nanocode",
   Effect.gen(function* () {
     const { url } = yield* deployed;

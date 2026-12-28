@@ -229,9 +229,9 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
         : Effect.succeed(token);
       const timeout = options.timeout ?? "5 minutes";
       const turn = {
+        ...(declaration ? { web_search: false } : {}),
         ...(declaration && !declaration.codeMode
           ? {
-              web_search: false,
               ...(options.provider === "claude"
                 ? { claude_orchestration: "direct" as const }
                 : options.provider === "codex"

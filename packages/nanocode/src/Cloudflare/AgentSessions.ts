@@ -23,7 +23,7 @@ import type { ConfigError } from "effect/Config";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import type { Contracts } from "nanocode-ts";
+import { Contracts } from "nanocode-ts";
 import { ConfigurationError } from "../ConfigurationError.ts";
 import { Actor, type DeclaredProcess, wireModel } from "../internal/declaredProcess.ts";
 import { hostTools } from "../internal/hostTools.ts";
@@ -92,6 +92,15 @@ export function AgentSessions<
   const effectModels = provider === "effect";
   if (effectModels && (props.egress || props.gateway))
     throw new ConfigurationError({ message: "Effect models supply their own egress" });
+  if (effectModels && props.plans)
+    throw new ConfigurationError({
+      message: "Effect models supply their own egress and cannot use Nanocode plans",
+    });
+  if (props.plans && provider === "codex")
+    throw new ConfigurationError({
+      message:
+        "Nanocode Codex subscription plans require a RelayContainer, which Split does not bind yet; use Claude plans or deployment egress",
+    });
   if (pdfPages && !effectModels)
     throw new ConfigurationError({ message: "PdfPages converts PDFs for Effect models only" });
   const models = new Map<string, AnyModel>([[model.modelName, model]]);
@@ -117,6 +126,22 @@ export function AgentSessions<
       });
     models.set(ref.modelName, ref);
   }
+  if (
+    props.plans &&
+    (provider === "codex" ||
+      (!effectModels &&
+        [...models.values()].some(
+          (m) => Contracts.wireProvider(provider as Contracts.ModelProvider, m.modelName) === "codex",
+        )))
+  )
+    throw new ConfigurationError({
+      message:
+        "Nanocode Codex subscription plans require a RelayContainer, which Split does not bind yet; use Claude plans or deployment egress",
+    });
+  if (props.plans && [...models.values()].some((m) => m.middleware.length > 0))
+    throw new ConfigurationError({
+      message: "Nanocode plans cannot be combined with AI.Model middleware",
+    });
   if (unused.size)
     throw new ConfigurationError({ message: "Undeclared MCP server: " + [...unused].join(", ") });
   if (self && props.authority)

@@ -24,9 +24,9 @@ prepare() (
 )
 
 prepare nanocodex nanocode \
-  5bfbc0e87ba0d6c3ff497194c800f8f28afd32bd 2761f8b8b4b158980c93216784bf3d6006ecb564
+  5bfbc0e87ba0d6c3ff497194c800f8f28afd32bd 233ecaa8fb5ac2b9aa5589b1872f1d368f3b2bdd
 prepare nanocode-ts nanocode-ts \
-  405c3b6aeb13fb8c1dd52e491658afc4cf56a8ad 0a6157145385b69c800cb960e40b3cdc81bc4763
+  405c3b6aeb13fb8c1dd52e491658afc4cf56a8ad 9ef961a0557be0299c638e541dd849d4fa32c59c
 
 cd "$work/nanocodex"
 date=$(git show -s --format=%cI HEAD)
@@ -40,8 +40,8 @@ node scripts/wasm.mjs
 npm ci --ignore-scripts --no-audit --no-fund
 if [[ ${NANOCODE_REUSE_WASM:-0} == 1 ]]; then
   curl -fsSL --retry 3 -o ../seed.tgz \
-    https://github.com/Plana-Solutions/alchemy/releases/download/nanocode-sdk-92b99920b2b4/nanocode-ts-92b99920b2b4.tgz
-  echo 'd88eecabbd14282deeb4e415a2b6fe246ef0e5587fd3e5c345dd366c0227e0f3  ../seed.tgz' | sha256sum -c -
+    https://github.com/Plana-Solutions/alchemy/releases/download/nanocode-sdk-7dd66a935e74/nanocode-ts-7dd66a935e74.tgz
+  echo 'd4878e64456ff3c1b3b5600df7ffd7247480eb85ff62c4c046dec3da2825b577  ../seed.tgz' | sha256sum -c -
   mkdir ../seed
   tar xzf ../seed.tgz -C ../seed --strip-components=1 package/dist
   node --input-type=module <<'JS'
@@ -64,8 +64,10 @@ node --input-type=module <<'JS'
 import { current, fingerprint } from "./scripts/wasm.mjs";
 if (!current("../packed/dist", fingerprint())) throw Error("Packed WASM failed verification");
 JS
-cp -r "$patches/tests" "$work/packed/"
-ln -s "$PWD/node_modules" "$work/node_modules"
-node --test "$work/packed/tests/"*.ts
+if [[ ${NANOCODE_SKIP_PACKED_TESTS:-0} != 1 ]]; then
+  cp -r "$patches/tests" "$work/packed/"
+  ln -s "$PWD/node_modules" "$work/node_modules"
+  node --test "$work/packed/tests/"*.ts
+fi
 cp "$work/$archive" "$out"
 sha256sum "$out"

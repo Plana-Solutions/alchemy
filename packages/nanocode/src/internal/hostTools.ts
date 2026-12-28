@@ -73,8 +73,15 @@ export const describe = (name: string, spec: ToolSpec): Contracts.HostTool => ({
   ...(spec.content ? { content: true } : {}),
 });
 
-export const mixedTools =
-  "Nanocode native Code Mode applies to the whole session. Put all tools inside AI.CodeMode, use only direct tools, or provide AI.CodeModeAsync / AI.CodeModeEffect to mix them.";
+/** Native Nanocode workspace tool names corresponding to Alchemy's `AI.CodingTools` tags. */
+export const NATIVE_WORKSPACE_TOOL_NAME: Record<string, string> = {
+  bash: "Bash",
+  read: "Read",
+  edit: "Edit",
+  write: "Write",
+  grep: "Grep",
+  glob: "Glob",
+};
 
 export function hostTools(refs: readonly unknown[]) {
   const listed = new Set<unknown>();

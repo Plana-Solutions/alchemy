@@ -39,9 +39,9 @@ import { effectModel } from "../internal/effectModel.ts";
 import { geminiModel, httpsOnly } from "../internal/endpoints.ts";
 import {
   CODEMODE_TOOL,
+  NATIVE_WORKSPACE_TOOL_NAME,
   describe,
   hostTools,
-  mixedTools,
   nanocodeOutput,
   namespaceOf,
   resolveHostTool,
@@ -167,6 +167,14 @@ export function declareToolWorker(
   });
 }
 
+const nativeDirectToolName = (tool: unknown, runnerWorkspace: boolean | undefined) => {
+  if (!isTool(tool) && !isToolTag(tool)) return undefined;
+  if (isToolTag(tool) && runnerWorkspace && CodingTools.tools.some((tag) => tag === tool)) {
+    return NATIVE_WORKSPACE_TOOL_NAME[tool.toolName] ?? tool.toolName;
+  }
+  return tool.toolName;
+};
+
 /** The private Worker runs this service for both plain tools and process declarations. @internal */
 export function makeToolService<R>(
   tools: readonly AnyTool[],
@@ -215,7 +223,6 @@ export function makeToolService<R>(
               }),
             );
           }
-          if (mixed) return yield* Effect.die(new ConfigurationError({ message: mixedTools }));
           resolvedCodeMode = "native";
         } else {
           resolvedCodeMode = "shared";
@@ -242,6 +249,20 @@ export function makeToolService<R>(
       const directRefs = resolvedCodeMode === "shared" ? direct : listed;
       const runnerWorkspace =
         resolvedCodeMode === "shared" ? declaration?.sharedWorkspace : declaration?.nativeWorkspace;
+      const directCodeTools: string[] = [];
+      if (resolvedCodeMode === "native" && mixed) {
+        for (const tool of direct) {
+          if (isMcpServer(tool)) {
+            return yield* Effect.die(
+              new ConfigurationError({
+                message: `Direct MCP server "${tool.serverName}" cannot be mixed with AI.CodeMode under Nanocode.CodeModeNative on Cloudflare; place it inside AI.CodeMode(...) or use AI.CodeModeAsync`,
+              }),
+            );
+          }
+          const name = nativeDirectToolName(tool, runnerWorkspace);
+          if (name && !directCodeTools.includes(name)) directCodeTools.push(name);
+        }
+      }
       for (const tool of directRefs) {
         if (isMcpServer(tool) && declaration?.mcp.includes(tool.serverName)) continue;
         if (!isTool(tool) && !isToolTag(tool))
@@ -471,6 +492,7 @@ export function makeToolService<R>(
               tools: catalog,
               limits,
               codeMode: resolvedCodeMode,
+              ...(directCodeTools.length ? { directCodeTools } : {}),
             });
           }
           if (declaration && path === "/socket") return Response.fromWeb(httpsOnly());

@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { env, waitUntil } from "cloudflare:workers";
 import type { Contracts } from "nanocode-ts";
 import { serve } from "nanocode-ts/cloudflare/sandbox";
 import interpreter from "nanocode-ts/interpreter.wasm";
@@ -13,7 +13,9 @@ import {
 import { shrinkImage } from "./WorkspaceSync.ts";
 
 type Bindings = { FILES: R2Bucket; RUNNER: Fetcher; SHELL: string };
-const settings: ShellOptions & { pdf?: boolean; shell?: "runner" } = JSON.parse((env as Bindings).SHELL);
+const settings: ShellOptions & { pdf?: boolean; shell?: "runner" } = JSON.parse(
+  (env as Bindings).SHELL,
+);
 
 const sandbox = serve<Bindings>(async (bindings, call, run) => {
   const session = await workspacePrefix(call.account, call.object, call.scope);
@@ -56,17 +58,35 @@ function runnerShell(
     stdin?: string,
     signal?: AbortSignal,
   ) => {
+    const network = settings.network ?? false;
+    const id = signal && crypto.randomUUID();
+    signal?.addEventListener(
+      "abort",
+      () => {
+        // A background command outlives the turn that started it.
+        if (signal.reason?.name === "SessionClosed") return;
+        // Dropping the request does not end the command in the sandbox.
+        waitUntil(
+          runner.fetch("https://runner/stop", {
+            method: "POST",
+            body: JSON.stringify({ session, network, id }),
+          }),
+        );
+      },
+      { once: true },
+    );
     const response = await runner.fetch("https://runner/run", {
       method: "POST",
       signal,
       body: JSON.stringify({
         session,
+        id,
         shell: true,
         args: [command],
         cwd,
         env,
         timeoutMs,
-        network: settings.network ?? false,
+        network,
         ...(stdin ? { stdin } : {}),
       }),
     });
@@ -110,7 +130,7 @@ function runnerShell(
     if (!outside(path)) return read(path);
     return (await found(path)) ? new TextDecoder().decode(await bytes(path)) : null;
   };
-  host.readBytes = (path) => 
+  host.readBytes = (path) =>
     outside(path) || image.test(path) || !readBytes ? bytes(path) : readBytes(path);
   host.write = async (path, contents) => {
     if (!outside(path)) return write(path, contents);

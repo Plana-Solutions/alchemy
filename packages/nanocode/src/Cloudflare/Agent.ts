@@ -167,8 +167,23 @@ export type AgentProps = Selection &
     turnEvents?: Worker;
     /** Forward host tool calls to a private Worker that returns JSON. */
     tools?: { worker: Worker; definitions: Contracts.HostTool[]; recover?: boolean } | ToolWorker;
+    /**
+     * Tool names also exposed directly to the model alongside native Code Mode
+     * (`exec` + `wait`) cells (hybrid native Code Mode).
+     */
+    directCodeTools?: readonly string[];
     /** Accept authenticated DELETE requests for individual sessions. */
     deleteSessions?: boolean;
+    /**
+     * Enable Nanocode's native per-account subscription plans (e.g. Claude Pro/Max OAuth).
+     * Binds a SQLite `PlanVault` Durable Object sealed with `secret` (>= 32 characters),
+     * mounts `/plans` OAuth sign-in routes on the runner, and allows sessions to select
+     * `payer: "plan"` alongside deployment egress (`payer: "deployment"`).
+     */
+    plans?: {
+      readonly secret: Redacted.Redacted<string>;
+      readonly payers?: readonly Contracts.Payer[];
+    };
     /** Runner settings passed unchanged to the Nanocode SDK. */
     runtime?: AgentRuntime;
   };
@@ -179,12 +194,14 @@ export type AgentSettings = Pick<
   | "maxTokens"
   | "subagents"
   | "deleteSessions"
+  | "directCodeTools"
   | "autoCompactWindowTokens"
   | "runtime"
 > & {
   provider: Contracts.ModelProvider;
   model: string;
   models: string[];
+  payers?: readonly Contracts.Payer[];
   process?: ProcessSettings;
   guardModels?: boolean;
   workspace?: Shell;
@@ -283,6 +300,8 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
       workerLoader,
       subagents,
       deleteSessions,
+      directCodeTools,
+      plans,
       tools: declaredTools,
       egress: supplied,
       runtime,
@@ -328,6 +347,19 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
     if (subagents && (provider === "pi" || provider === "antigravity"))
       return yield* Effect.die(
         new ConfigurationError({ message: "Native subagents require Claude or Codex" }),
+      );
+    if (plans && (provider === "codex" || Contracts.wireProvider(provider, model) === "codex"))
+      return yield* Effect.die(
+        new ConfigurationError({
+          message:
+            "Nanocode Codex subscription plans require a RelayContainer, which Split does not bind yet; use Claude plans or deployment egress",
+        }),
+      );
+    if (plans && guardModels)
+      return yield* Effect.die(
+        new ConfigurationError({
+          message: "Nanocode plans cannot be combined with AI.Model middleware",
+        }),
       );
     if (
       typeof subagents === "object" &&
@@ -393,6 +425,7 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
       provider,
       model,
       models,
+      ...(plans?.payers ? { payers: plans.payers } : {}),
       guardModels,
       process: declaration && {
         name: declaration.name,
@@ -406,6 +439,7 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
       autoCompactWindowTokens,
       subagents,
       deleteSessions,
+      ...(directCodeTools?.length ? { directCodeTools } : {}),
       runtime,
       region,
       backend: egress.type === "bedrock" || egress.type === "azure" ? egress.type : "direct",
@@ -517,6 +551,7 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
     const split = yield* Split(id, {
       ...worker,
       authority,
+      ...(plans ? { plans: { secret: plans.secret } } : {}),
       main: import.meta.resolve("@alchemy.run/nanocode/Cloudflare/AgentRunner"),
       // Every Cloudflare runner entry in nanocode-ts loads the front build, which runs only
       // Claude and Codex. A Pi or Antigravity runner resolves it to the full build, so the
