@@ -1,0 +1,107 @@
+diff --git a/src/cloudflare/R2Workspace.ts b/src/cloudflare/R2Workspace.ts
+index ccd9e78..b388c39 100644
+--- a/src/cloudflare/R2Workspace.ts
++++ b/src/cloudflare/R2Workspace.ts
+@@ -155,36 +155,74 @@ function bucketFileSystem(bucket: R2Bucket, prefix: string, maxFileBytes: number
+       cursor = page.truncated ? page.cursor : undefined
+     } while (cursor)
+   }
++  const directory: FileSystem.FileStat = { kind: 'directory', size: 0, mtime: 0, mode: 0o755 }
++  const fileStat = (object: R2Object): FileSystem.FileStat => ({
++    kind: 'file',
++    size: object.size,
++    mtime: object.uploaded.getTime(),
++    mode: 0o644,
++  })
+   const stat = async (path: string): Promise<FileSystem.FileStat | null> => {
+-    if (FileSystem.normalize(path) === '/')
+-      return { kind: 'directory', size: 0, mtime: 0, mode: 0o755 }
++    if (FileSystem.normalize(path) === '/') return directory
+     const object = await bucket.head(fileKey(path))
+-    if (object)
+-      return { kind: 'file', size: object.size, mtime: object.uploaded.getTime(), mode: 0o644 }
++    if (object) return fileStat(object)
+     const inside = await bucket.list({ prefix: dirKey(path), limit: 1 })
+-    return inside.objects.length ? { kind: 'directory', size: 0, mtime: 0, mode: 0o755 } : null
++    return inside.objects.length ? directory : null
+   }
+-  const list = async (path: string) => {
++  /** What one listing of a directory says about each entry in it. */
++  const entries = async (path: string) => {
+     const from = dirKey(path)
+-    const names = new Set<string>()
++    const found = new Map<string, FileSystem.FileStat>()
+     let cursor: string | undefined
+     do {
+       const page = await bucket.list({ prefix: from, delimiter: '/', cursor })
+       for (const object of page.objects)
+-        if (object.key !== from) names.add(object.key.slice(from.length))
+-      for (const dir of page.delimitedPrefixes) names.add(dir.slice(from.length, -1))
++        if (object.key !== from) found.set(object.key.slice(from.length), fileStat(object))
++      for (const dir of page.delimitedPrefixes) {
++        const name = dir.slice(from.length, -1)
++        if (!found.has(name)) found.set(name, directory)
++      }
+       cursor = page.truncated ? page.cursor : undefined
+     } while (cursor)
+-    if (!names.size) {
++    return found
++  }
++  const list = async (path: string) => {
++    const names = [...(await entries(path)).keys()]
++    if (!names.length) {
+       const found = await stat(path)
+       if (!found) fail('ENOENT', path)
+       if (found?.kind === 'file') fail('ENOTDIR', path)
+     }
+-    return [...names].sort()
++    return names.sort()
+   }
+   return {
+     stat,
+     list,
++    /** Paths that share a directory are answered from one listing of it. */
++    async statMany(paths) {
++      const byDir = new Map<string, number[]>()
++      const full = paths.map((path) => FileSystem.normalize(path))
++      for (const [i, path] of full.entries()) {
++        const dir = path.slice(0, path.lastIndexOf('/')) || '/'
++        const shared = byDir.get(dir)
++        if (shared) shared.push(i)
++        else byDir.set(dir, [i])
++      }
++      const stats: (FileSystem.FileStat | null)[] = []
++      await Promise.all(
++        [...byDir].map(async ([dir, indices]) => {
++          const found = indices.length > 1 ? await entries(dir) : undefined
++          for (const i of indices) {
++            const path = full[i]!
++            stats[i] =
++              found && path !== '/'
++                ? (found.get(path.slice(path.lastIndexOf('/') + 1)) ?? null)
++                : await stat(path)
++          }
++        }),
++      )
++      return stats
++    },
+     async read(path) {
+       const object = await bucket.get(fileKey(path))
+       if (!object) return fail((await stat(path)) ? 'EISDIR' : 'ENOENT', path)
+diff --git a/src/internal/Files.ts b/src/internal/Files.ts
+index 43c8dd5..99355fb 100644
+--- a/src/internal/Files.ts
++++ b/src/internal/Files.ts
+@@ -176,8 +176,10 @@ export async function listing(
+   if (!stat) return problem('no such directory', 404)
+   if (stat.kind !== 'directory') return problem('not a directory', 400)
+   const entries: Entry[] = []
+-  for (const name of (await fs.list(path)).sort()) {
+-    const entry = await fs.stat(path + '/' + name).catch(() => null)
++  const names = (await fs.list(path)).sort()
++  const stats = await fs.statMany?.(names.map((name) => path + '/' + name)).catch(() => undefined)
++  for (const [i, name] of names.entries()) {
++    const entry = stats ? stats[i] : await fs.stat(path + '/' + name).catch(() => null)
+     if (entry) entries.push({ kind: entry.kind, mtime: entry.mtime, name, size: entry.size })
+   }
+   return Response.json({ entries, path }, { headers: { 'cache-control': 'private, no-cache' } })
