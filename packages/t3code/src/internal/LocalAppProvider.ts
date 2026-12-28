@@ -238,6 +238,7 @@ export const LocalAppProvider = () =>
                     Effect.onError(() => fs.remove(staged, { force: true }).pipe(Effect.ignore)),
                   );
                 }
+                let repairInactive: Effect.Effect<void> = Effect.void;
                 if (!current) {
                   // A failed restore must leave the tree missing so the next edit retries it.
                   yield* fs.copy(from, next, { overwrite: true });
@@ -280,8 +281,7 @@ export const LocalAppProvider = () =>
                     yield* fs.copyFile(path.join(from, file.path), next);
                     yield* fs.rename(next, path.join(to, file.path));
                   }
-                  // Check one retired directory per edit for old tabs. An inaccessible
-                  // backup must not prevent the current bundle from reloading.
+                  // Check one retired directory for old tabs after signaling the current reload.
                   for (const parent of active.keys()) inactive.delete(parent);
                   for (const [parent, info] of published) {
                     if (active.has(parent)) continue;
@@ -294,7 +294,7 @@ export const LocalAppProvider = () =>
                     const [parent, previous] = oldest;
                     inactive.delete(parent);
                     inactive.set(parent, previous);
-                    yield* Effect.gen(function* () {
+                    repairInactive = Effect.gen(function* () {
                       if (yield* repair(parent, yield* inspect(parent), previous)) {
                         inactive.set(parent, yield* fs.lstat(parent));
                       }
@@ -313,6 +313,7 @@ export const LocalAppProvider = () =>
                   Effect.onError(() => fs.remove(marker, { force: true }).pipe(Effect.ignore)),
                 );
                 yield* Effect.logInfo("Rebuilt the UI. Reload the page to see it.");
+                yield* repairInactive;
               }, Effect.scoped),
             );
           }
