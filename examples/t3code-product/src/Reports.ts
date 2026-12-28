@@ -123,13 +123,21 @@ export const makeReports = Effect.gen(function* () {
     }).pipe(Effect.ensuring(Effect.sync(() => reading.delete(thread.id))), Effect.catch(warn));
 
   const saveAnswer = (answer: Update) => save([answer], "answer").pipe(Effect.catch(warn));
+  const retryAnswers = Effect.fnUntraced(function* (answers: readonly Update[]) {
+    for (const answer of answers) {
+      // Progress can cover a later retry while an earlier one is writing.
+      // Skip the wait for the writer in that case. Save still checks under the lock.
+      const saved = (yield* SubscriptionRef.get(reports))[answer.threadId];
+      if (answer.at > (saved?.at ?? "")) yield* saveAnswer(answer);
+    }
+  });
   const saveAnswers = (answers: readonly Update[]) =>
     answers.length === 1
       ? saveAnswer(answers[0])
       : save(answers, "answer").pipe(
           // Retry a transient failure as a batch before isolating individual reports.
           Effect.retry({ times: 1 }),
-          Effect.catch(() => Effect.forEach(answers, saveAnswer, { discard: true })),
+          Effect.catch(() => retryAnswers(answers)),
         );
 
   const catchUp = Effect.fnUntraced(function* (threads: T3Code.ServerThread[]) {
