@@ -114,34 +114,6 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       expect((yield* session.history()).items[0]?.item).toEqual({ type: "user", text: "Describe" });
     }).pipe(Effect.provide(client(async () => Response.json(page))));
   });
-  test.effect("descending history stops once the item before the cursor is known", () => {
-    const reads: number[] = [];
-    return Effect.gen(function* () {
-      const session = (yield* Notes).get("one");
-      const page = yield* session.history({ order: "desc", after: 6, take: 2 });
-      expect(page.items.map(({ seq }) => seq)).toEqual([5, 4]);
-      expect(page.next).toBe(4);
-      expect(reads).toEqual([0, 60]);
-      const earlier = yield* session.history({ order: "desc", after: page.next, take: 3 });
-      expect(earlier.items.map(({ seq }) => seq)).toEqual([3, 2, 1]);
-      expect(earlier.next).toBeUndefined();
-      expect(reads).toEqual([0, 60, 0]);
-    }).pipe(
-      Effect.provide(
-        client(async (request) => {
-          const after = Number(new URL(request.url).searchParams.get("after"));
-          reads.push(after);
-          const events = [
-            logged(after + 10, "run.started"),
-            ...[20, 40, 60].map((step) =>
-              logged(after + step, "assistant.message", { text: String(after + step) }),
-            ),
-          ];
-          return Response.json({ events, next_cursor: after + 60, has_more: after < 120 });
-        }),
-      ),
-    );
-  });
   test.effect("status reports the last call's usage, failures and cancellation", () => {
     let terminal = logged(190, "run.failed", { error: "model offline" });
     return Effect.gen(function* () {
@@ -348,6 +320,34 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       );
     },
   );
+  test.effect("descending history stops once the item before the cursor is known", () => {
+    const reads: number[] = [];
+    return Effect.gen(function* () {
+      const session = (yield* Notes).get("one");
+      const page = yield* session.history({ order: "desc", after: 6, take: 2 });
+      expect(page.items.map(({ seq }) => seq)).toEqual([5, 4]);
+      expect(page.next).toBe(4);
+      expect(reads).toEqual([0, 60]);
+      const earlier = yield* session.history({ order: "desc", after: page.next, take: 3 });
+      expect(earlier.items.map(({ seq }) => seq)).toEqual([3, 2, 1]);
+      expect(earlier.next).toBeUndefined();
+      expect(reads).toEqual([0, 60, 0]);
+    }).pipe(
+      Effect.provide(
+        client(async (request) => {
+          const after = Number(new URL(request.url).searchParams.get("after"));
+          reads.push(after);
+          const events = [
+            logged(after + 10, "run.started"),
+            ...[20, 40, 60].map((step) =>
+              logged(after + step, "assistant.message", { text: String(after + step) }),
+            ),
+          ];
+          return Response.json({ events, next_cursor: after + 60, has_more: after < 120 });
+        }),
+      ),
+    );
+  });
   test.effect("controls children through the runner's subagent routes", () => {
     const summary = (agent_id: number) => ({
       agent_id,
