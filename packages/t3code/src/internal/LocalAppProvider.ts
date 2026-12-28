@@ -12,6 +12,7 @@ import { TRACE_PARENT_ENV } from "alchemy/Util/TraceParent";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -166,6 +167,7 @@ export const LocalAppProvider = () =>
             yield* Deferred.await(first);
           });
           if (product.ui) {
+            let published: FileSystem.File.Info | undefined;
             yield* watch(
               UI_DIR,
               yield* uiBundle(product.ui),
@@ -193,6 +195,28 @@ export const LocalAppProvider = () =>
                   yield* fs.copy(from, next, { overwrite: true });
                   yield* fs.rename(next, to);
                 } else {
+                  // Check for lost chunks once, then only when the copied directory
+                  // changed between edits. A link has no separate copy to repair.
+                  if (
+                    !linked &&
+                    (!published ||
+                      current.dev !== published.dev ||
+                      !Equal.equals(current.ino, published.ino) ||
+                      !Equal.equals(current.nlink, published.nlink) ||
+                      !Equal.equals(current.mtime, published.mtime))
+                  ) {
+                    published = undefined;
+                    const present = new Set(yield* fs.readDirectory(to));
+                    for (const file of output.files) present.add(file.path);
+                    for (const { name, type } of yield* fs.readDirectoryEntries(from)) {
+                      if (present.has(name)) continue;
+                      const source = path.join(from, name);
+                      if (type === "File") yield* fs.copyFile(source, next);
+                      else if (type === "Directory") yield* fs.copy(source, next);
+                      else continue;
+                      yield* fs.rename(next, path.join(to, name));
+                    }
+                  }
                   // BundleOutput puts the entry first. Publish it last, once its imports exist.
                   for (const file of output.files.toReversed()) {
                     const target = path.join(destination, file.path);
@@ -209,6 +233,7 @@ export const LocalAppProvider = () =>
                     yield* fs.rename(next, target);
                   }
                 }
+                published = linked ? undefined : yield* fs.lstat(to);
                 // T3 Code's desktop app reloads a custom frontend when this file is written.
                 const index = path.join(client, "index.html");
                 // Keep the rename on the client's filesystem and clean up only this edit's file.
