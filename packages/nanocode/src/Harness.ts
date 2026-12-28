@@ -38,6 +38,7 @@ import { Transport } from "nanocode-ts/client";
 import { ModelUnavailable, RecoveryError, UnsupportedAttachment } from "./Errors.ts";
 import { itemOf, Progress, publishedProgress } from "./internal/history.ts";
 import { messagesStream } from "./internal/model.ts";
+import { queueSnapshot } from "./internal/queue.ts";
 import * as Retry from "./internal/retry.ts";
 import { store } from "./internal/store.ts";
 import { modelCall, timings, type SessionMetric, type Metric } from "./internal/telemetry.ts";
@@ -119,6 +120,7 @@ interface Session {
   dispose: Effect.Effect<void>;
   entry: Identity;
   inbox: ReturnType<ReturnType<typeof store>["tables"]>["inbox"];
+  failedWithdrawals?: Set<string>;
   reusable: boolean;
   receipts: boolean;
   workspace: Workspace;
@@ -293,6 +295,7 @@ function makeEngine(
       };
       const timing = metered && timings(metric);
       let state = idle;
+      let restoredPause = false;
       let driving = false;
       let wake = Deferred.makeUnsafe<void>();
       let interrupted = Deferred.makeUnsafe<void>();
@@ -310,6 +313,8 @@ function makeEngine(
       };
       const update = (next: SessionState) => {
         state = next;
+        restoredPause = false;
+        snapshot.dirty = false;
         emit(status());
       };
       const live = (live: SessionLive) => {
@@ -331,9 +336,19 @@ function makeEngine(
         }
       };
       const lock = Semaphore.makeUnsafe(1);
-      const closeIdle = Effect.suspend(() => {
+      const closeIdle: Effect.Effect<void> = Effect.suspend(() => {
         if (driving || !opened) return Effect.void;
         const session = opened;
+        // Buffered cancellations disappear with this runtime. Recheck failed
+        // deletes once under the lock before releasing it, never on a new one.
+        if (session.failedWithdrawals && !session.runtime.closed && !deleted) {
+          const ids = session.failedWithdrawals;
+          session.failedWithdrawals = undefined;
+          return Effect.andThen(
+            snapshot.retryWithdrawals(session.runtime, ids, session.inbox.clear),
+            closeIdle,
+          );
+        }
         opened = undefined;
         if (
           !deleted &&
@@ -373,6 +388,7 @@ function makeEngine(
             if (current.error) state = { ...idle, stopReason: "error", error: current.error };
             else if (current.stopReason)
               state = { ...idle, stopReason: current.stopReason, usage: current.usage };
+            restoredPause = !!current.paused;
           }
         }
         return current;
@@ -394,7 +410,9 @@ function makeEngine(
         images?: string[],
         files?: Contracts.PromptFile[],
       ) {
-        const result = yield* attempt(() =>
+        // The SDK can accept a write and then reject the call, including on recovery.
+        if (driving) snapshot.dirty = true;
+        const result = yield* queueWrite(runtime, id, () =>
           runtime.submit(name, {
             request_id: id,
             prompt: text,
@@ -407,6 +425,7 @@ function makeEngine(
           yield* attempt(() => inbox.clear(id));
           return yield* refuse(result.submitted);
         }
+        return result.submitted === "accepted" ? result.turn : undefined;
       });
       const resolveModel = Effect.fnUntraced(function* (name: string, entry?: Identity) {
         const model = yield* findModel(name);
@@ -638,12 +657,39 @@ function makeEngine(
           reusable: !waitUntil && !recover && !acting && !options.tools.length && !workspace,
         };
         if (entry.active) metric({ type: "resume" });
+        // A paused listener may still need a provisional view if pending()
+        // fails again. GateLog sequence numbers can change across reopen.
+        let replay =
+          entry.paused && snapshot.dirty && followers.size
+            ? new Map<string, Contracts.TurnView>()
+            : undefined;
         for (const row of yield* attempt(() => inbox.list())) {
-          const turn = yield* attempt(() => runtime.turn(name, row.id));
+          let turn = yield* attempt(() => runtime.turn(name, row.id));
           if (turn?.last_seq != null && row.id !== entry.active)
             yield* attempt(() => inbox.clear(row.id));
           else if (!turn)
-            yield* submit(session, row.id, row.text, row.model, row.images, row.files);
+            turn =
+              (yield* submit(session, row.id, row.text, row.model, row.images, row.files)) ?? null;
+          if (replay && row.id !== entry.active) {
+            if (
+              followers.size &&
+              turn?.report.request_id === row.id &&
+              (turn.last_seq != null ||
+                (turn.report.status === "queued" &&
+                  typeof (turn.metadata as { text?: unknown } | null)?.text === "string"))
+            )
+              replay.set(row.id, turn);
+            else replay = undefined;
+          }
+        }
+        // Never infer a withdrawal from an absent inbox row. Replace only
+        // after the new runtime accounted for every previously visible turn.
+        const confirmed = replay;
+        if (confirmed && followers.size && state.queued.every((q) => confirmed.has(q.id))) {
+          const turns = [...confirmed.values()]
+            .filter((turn) => turn.last_seq == null)
+            .sort((a, b) => a.first_seq - b.first_seq);
+          state = { ...state, queued: queued(turns) };
         }
         return session;
       });
@@ -679,6 +725,62 @@ function makeEngine(
             text: String((t.metadata as { text: string }).text),
             delivery: "queue" as const,
           }));
+      // Only the status snapshot can wait. The drain always reads the SDK queue
+      // itself. A pause can leave pending work for the next reader.
+      const snapshot = queueSnapshot(
+        name,
+        (turns) => update({ ...state, queued: queued(turns) }),
+        (id) => {
+          if (driving && opened) (opened.failedWithdrawals ??= new Set()).add(id);
+        },
+      );
+      const readQueue = Effect.gen(function* () {
+        const entry = current;
+        if (restoredPause && entry) {
+          // A fresh handle has only the identity. Avoid opening a model runtime
+          // when the inbox contains just the paused turn.
+          snapshot.dirty ||= yield* attempt(() => tables(entry.id).inbox.pending(entry.active));
+          restoredPause = false;
+        }
+        if (snapshot.dirty) yield* snapshot.refresh((yield* open()).runtime);
+      });
+      // If publication fails, a listener may see a pause before pending()
+      // works again. Keep only changes confirmed by the SDK, without marking
+      // the snapshot clean. A string identifies a confirmed withdrawal.
+      const rememberQueueWrite = (change: Contracts.TurnView | string) => {
+        if (!followers.size || !snapshot.dirty) return;
+        const next = snapshot.reconcile(state.queued, change, current?.active);
+        if (next !== state.queued) state = { ...state, queued: next };
+      };
+      const queueWrite = <A>(
+        runtime: AgentRuntime.AgentRuntime,
+        id: string,
+        write: () => Promise<A>,
+        clearCancelled?: Session["inbox"]["clear"],
+      ) =>
+        !clearCancelled && (!followers.size || !snapshot.dirty)
+          ? attempt(write)
+          : attempt(write).pipe(
+              Effect.tapError(() =>
+                (clearCancelled || followers.size) && !runtime.closed
+                  ? snapshot.recover(runtime, id, rememberQueueWrite, clearCancelled)
+                  : Effect.void,
+              ),
+            );
+      const afterQueueWrite = <A>(
+        effect: Effect.Effect<A, HarnessError>,
+        change: Contracts.TurnView | string | undefined,
+      ) =>
+        !followers.size || change === undefined
+          ? effect
+          : effect.pipe(Effect.tapError(() => Effect.sync(() => rememberQueueWrite(change))));
+      const queueChanged = (runtime: AgentRuntime.AgentRuntime) => {
+        if (!driving || !current?.active || followers.size) return snapshot.refresh(runtime);
+        // Drop the stale queue once per unobserved burst. Callers may still
+        // hold the previous state or its array, so replace both in one step.
+        if (state.queued.length) state = { ...state, queued: [] };
+        return Effect.void;
+      };
       const reply = (
         report: Contracts.TurnReport,
         entries: readonly SessionEntry[],
@@ -754,6 +856,22 @@ function makeEngine(
         live(progress.reset());
         return { ...idle, stopReason, usage, ...(error === undefined ? {} : { error }) };
       });
+      const reportPause = (error: string) => {
+        // A failed refresh must not turn a nonempty queue into an empty one.
+        // Only existing listeners get this provisional view. New readers retry.
+        let queue = state.queued;
+        if (snapshot.dirty)
+          queue = followers.size ? queue.filter((q) => q.id !== current?.active) : [];
+        state = { status: "idle", stopReason: "error", error, queued: queue };
+        emit(
+          snapshot.dirty
+            ? {
+                ...status(),
+                error: error + "\nShowing the last known queue until refresh succeeds.",
+              }
+            : status(),
+        );
+      };
       const pause = (error: unknown) =>
         Effect.suspend(() =>
           deleted
@@ -763,7 +881,7 @@ function makeEngine(
                 inFlight = undefined;
                 rejectAll(error);
                 const message = String(error);
-                update({ ...idle, stopReason: "error", error: message });
+                reportPause(message);
                 if (current && (waitUntil || !pool.closed)) {
                   current.error = message;
                   current.paused = true;
@@ -774,8 +892,7 @@ function makeEngine(
         ).pipe(
           Effect.catchCause((cause) =>
             Effect.sync(() => {
-              if (!deleted)
-                update({ ...idle, stopReason: "error", error: String(Cause.squash(cause)) });
+              if (!deleted) reportPause(String(Cause.squash(cause)));
             }),
           ),
         );
@@ -832,6 +949,8 @@ function makeEngine(
               }
               entry.error = undefined;
               entry.paused = undefined;
+              // A failed save can pause before we publish the new active turn.
+              snapshot.dirty = true;
               entry.active = next.report.request_id;
               if (model) entry.model = model;
               yield* save(entry);
@@ -892,18 +1011,23 @@ function makeEngine(
           stopped = yield* task(finish(step.session, report));
         }
       });
-      const start = () => {
+      const start = (turns?: Contracts.TurnView[]) => {
         if (driving) return;
         driving = true;
-        update({ status: "working", queued: [] });
+        // On retry, keep the queue visible until the drain selects the next turn.
+        const queue = followers.size && turns ? queued(turns) : state.queued;
+        update({ status: "working", queued: followers.size ? queue : [] });
+        // The first drain read can fail before it publishes the recovered queue.
+        snapshot.dirty = true;
         // The drain outlives the request that started it, so it runs on a fiber of its own.
         const work = run(Effect.catchCause(drain, (cause) => cause.pipe(Cause.squash, pause)));
         waitUntil?.(work);
       };
       const continueQueue = Effect.fnUntraced(function* (session: Session, stopped: SessionState) {
-        if ((yield* attempt(() => session.runtime.pending(name))).length) {
+        const turns = yield* attempt(() => session.runtime.pending(name));
+        if (turns.length) {
           if (alarm) yield* alarm.schedule(name, { every: "10 seconds", payload: name });
-          start();
+          start(turns);
         } else {
           if (alarm) yield* alarm.cancel(name);
           update(stopped);
@@ -921,6 +1045,10 @@ function makeEngine(
             const session = yield* open(sent.model);
             const { runtime, entry, inbox } = session;
             const existing = yield* attempt(() => runtime.turn(name, id));
+            // Terminal replays and paused retries skip the refresh below.
+            // Their lookup may confirm a previously unacknowledged write.
+            if (existing && (existing.last_seq != null || entry.paused))
+              rememberQueueWrite(existing);
             if (existing?.last_seq != null) {
               if (entry.active === id && !driving)
                 yield* continueQueue(session, yield* finish(session, existing.report));
@@ -952,17 +1080,25 @@ function makeEngine(
                   );
             if (alarm && !driving)
               yield* alarm.schedule(name, { every: "10 seconds", payload: name });
+            let submitted: Contracts.TurnView | undefined;
             if (!existing) {
+              // A paused write can reach the inbox but fail before start() resets the queue.
+              if (entry.paused) snapshot.dirty = true;
               yield* attempt(() => inbox.add(id, prompt, sent.model?.modelName, images, files));
-              yield* submit(session, id, prompt, sent.model?.modelName, images, files);
+              submitted = yield* submit(session, id, prompt, sent.model?.modelName, images, files);
             }
             if (entry.paused) {
+              if (submitted) rememberQueueWrite(submitted);
               entry.paused = undefined;
               entry.error = undefined;
               yield* save(entry);
             }
-            if (driving)
-              update({ ...state, queued: queued(yield* attempt(() => runtime.pending(name))) });
+            // Replaying an existing request changes no queue data. Keep the
+            // eager notification for followers without invalidating a clean poll.
+            if (driving && (!existing || followers.size || !entry.active)) {
+              if (existing) snapshot.dirty = true;
+              yield* afterQueueWrite(queueChanged(runtime), submitted ?? existing ?? undefined);
+            }
             start();
             if (delivery !== "prompt") return accepted;
             const waiter = waiters.get(id) ?? Deferred.makeUnsafe<Reply, HarnessError>();
@@ -1171,9 +1307,20 @@ function makeEngine(
               const entry = yield* identity;
               if (entry && id !== entry.active) {
                 const { runtime, inbox } = yield* open();
-                const result = yield* attempt(() => runtime.cancel(name, id, {}));
-                if (result.dequeued || result.turn?.report.status === "cancelled") {
-                  yield* attempt(() => inbox.clear(id));
+                if (driving || entry.paused) snapshot.dirty = true;
+                const result = yield* queueWrite(
+                  runtime,
+                  id,
+                  () => runtime.cancel(name, id, {}),
+                  inbox.clear,
+                );
+                const removed =
+                  result.dequeued ||
+                  (result.turn?.report.request_id === id &&
+                    result.turn.report.status === "cancelled" &&
+                    result.turn.last_seq != null);
+                if (removed) {
+                  yield* afterQueueWrite(snapshot.clearWithdrawal(id, inbox.clear), id);
                   const waiter = waiters.get(id);
                   if (waiter)
                     Deferred.doneUnsafe(
@@ -1182,13 +1329,15 @@ function makeEngine(
                     );
                   waiters.delete(id);
                 }
-                update({ ...state, queued: queued(yield* attempt(() => runtime.pending(name))) });
+                yield* afterQueueWrite(queueChanged(runtime), removed ? id : undefined);
               }
             }),
           ),
         state: task(
           Effect.gen(function* () {
-            yield* resume;
+            const runtime = yield* resume;
+            if (runtime) yield* snapshot.flush(runtime);
+            else if (restoredPause || snapshot.dirty) yield* readQueue;
             if (!driving && alarm) yield* alarm.cancel(name);
             return state;
           }),
@@ -1207,6 +1356,7 @@ function makeEngine(
                 Effect.gen(function* () {
                   const before = revision;
                   const entries = yield* read(after);
+                  if (restoredPause || snapshot.dirty) yield* readQueue;
                   let seen = entries.at(-1)?.seq ?? after;
                   const follow = (event: SessionEvent) => {
                     if (event.type === "item") {
@@ -1223,7 +1373,14 @@ function makeEngine(
                   return follow;
                 }),
               ),
-              (follow) => Effect.sync(() => void followers.delete(follow)),
+              (follow) =>
+                Effect.sync(() => {
+                  followers.delete(follow);
+                  // Do not wait on a blocked writer to release the last listener.
+                  // New readers must still refresh under the session lock.
+                  if (!followers.size && snapshot.dirty && state.queued.length)
+                    state = { ...state, queued: [] };
+                }),
             ),
           ),
         delete: task(
