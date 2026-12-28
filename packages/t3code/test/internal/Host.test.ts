@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
-import { stripTypeScriptTypes } from "node:module";
 import { test } from "node:test";
+import { transformSync } from "esbuild";
 
 interface Snapshot {
   pathname: string;
@@ -14,6 +14,12 @@ interface Host {
 }
 
 // The overlay only builds inside a T3 checkout, so run it with its imports replaced.
+const source = fs.readFileSync(
+  new URL("../../upstream/overlay/src/alchemy/host.tsx", import.meta.url),
+  "utf8",
+);
+const { code: script } = transformSync(source, { loader: "tsx", format: "cjs" });
+
 const load = () => {
   const state = {
     source: {
@@ -74,17 +80,12 @@ const load = () => {
       host = connected.host;
     },
   };
-  const source = fs.readFileSync(
-    new URL("../../upstream/overlay/src/alchemy/host.tsx", import.meta.url),
-    "utf8",
-  );
-  const script = stripTypeScriptTypes(source)
-    .replace(/^import\s*\{([^}]*)\}\s*from\s*"[^"]*";/gm, "const {$1} = stubs;")
-    .replace(/^export /gm, "");
-  new Function("stubs", `${script}\nconnectAlchemyHost(stubs.router);`)({
-    ...stubs,
-    router: state.router,
-  });
+  const overlay = { exports: {} };
+  new Function("module", "require", script)(overlay, () => stubs);
+  const { connectAlchemyHost } = overlay.exports as {
+    connectAlchemyHost: (router: typeof state.router) => void;
+  };
+  connectAlchemyHost(state.router);
   return { state, host: host! };
 };
 
