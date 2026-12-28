@@ -148,7 +148,7 @@ const sessionOf = (body: string): string | null | undefined => {
  * T3's record of the browser's session as JSON, `null` when it has none, or
  * `undefined` when T3 doesn't answer with one.
  */
-const readSession = (request: http.IncomingMessage, t3Port: number) =>
+const readSession = (request: http.IncomingMessage, t3Port: number, upgrade?: Duplex) =>
   new Promise<string | null | undefined>((resolve) => {
     // T3 leaves requests without an `Origin` to the cookie's SameSite rule.
     const site = request.headers["sec-fetch-site"];
@@ -168,7 +168,7 @@ const readSession = (request: http.IncomingMessage, t3Port: number) =>
         return value === undefined ? [] : [[name, value]];
       }),
     );
-    http
+    const lookup = http
       .get({ host: LOOPBACK, port: t3Port, path: "/api/auth/session", headers }, (response) => {
         let body = "";
         response.setEncoding("utf8");
@@ -183,6 +183,12 @@ const readSession = (request: http.IncomingMessage, t3Port: number) =>
         this.destroy(new Error("T3 Code did not answer"));
       })
       .on("error", () => resolve(undefined));
+    if (upgrade) {
+      // A half-closed client can still receive the reply. Only cancel on full closure.
+      const cancel = () => lookup.destroy();
+      upgrade.once("close", cancel);
+      lookup.once("close", () => upgrade.off("close", cancel));
+    }
   });
 
 const waitForPort = async (
@@ -233,13 +239,14 @@ interface Refusal {
 const route = async (
   request: http.IncomingMessage,
   options: GatewayOptions,
-  webSocket = false,
+  upgrade?: Duplex,
 ): Promise<Target | Refusal> => {
   const url = request.url ?? "/";
   if (!isApi(url)) return { port: options.t3Port, path: url, headers: forwarded(request) };
-  const session = await readSession(request, options.t3Port);
+  const session = await readSession(request, options.t3Port, upgrade);
   if (session === undefined) return { status: 502, message: "T3 Code is not running" };
   if (session === null) return { status: 401, message: "Sign in to T3 Code first" };
+  const webSocket = upgrade !== undefined && request.headers.upgrade?.toLowerCase() === "websocket";
   if (!(await waitForPort(options.programPort, request.socket, webSocket))) {
     return { status: 503, message: "The product's server program is not running" };
   }
@@ -321,8 +328,7 @@ const onUpgrade =
   (options: GatewayOptions) =>
   async (request: http.IncomingMessage, socket: Duplex, head: Buffer) => {
     socket.on("error", () => socket.destroy());
-    const webSocket = request.headers.upgrade?.toLowerCase() === "websocket";
-    const target = await route(request, options, webSocket);
+    const target = await route(request, options, socket);
     if (socket.destroyed) return;
     if ("status" in target) {
       socket.end(
