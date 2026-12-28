@@ -99,6 +99,8 @@ database to include the four gate storage tests. CI supplies PostgreSQL 17.
 - [TypeScript 17](nanocode-ts/17-alarm-admission.patch) lets a trusted caller set `x-nanocode-drive: alarm` on a JSON turn. After durable admission, the session alarm runs the first step. This avoids interrupting a nested tool when the initial background request reaches its 24-second cap. The admitting runner evicts its copy before the handoff, as upstream's own handoffs do. Otherwise `/events` on that runner keeps returning the log from before the turn ran. The default path is unchanged.
 - [TypeScript 18](nanocode-ts/18-runner-deadline.patch) passes the recovery deadline into the split Worker. The default 14 minutes leaves one minute of the Cloudflare alarm budget for cancellation, eviction and handoff. A tool interrupted mid-call can still return an unknown outcome.
 
+- [TypeScript 27](nanocode-ts/27-file-listing.patch) reads a directory's sizes and dates in one lookup. `Files.listing` now uses the file system's optional `statMany`, as the shell already does, and the R2 workspace answers it from one bucket listing. The `Files.ts` hunk applies to upstream too.
+
 At each repin, drop the hunks covered by upstream. Run the
 [synthetic replay](replay/README.md), the SDK crash-loop simulator and
 the provider consumer checks. Verify the hosted client with an attached
