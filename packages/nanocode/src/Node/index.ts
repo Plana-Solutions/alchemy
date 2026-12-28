@@ -4,14 +4,20 @@ import * as Layer from "effect/Layer";
 import { Sql } from "nanocode-ts/node";
 import { Storage, failure } from "../Runtime.ts";
 
-const compile = async () =>
-  WebAssembly.compile(
-    await readFile(new URL(import.meta.resolve("nanocode-ts/nanocode_wasm.wasm"))),
-  );
-
 type Waiter = (result: Promise<WebAssembly.Module>) => void;
 let compiled: WeakRef<WebAssembly.Module> | undefined;
 let compiling: Set<Waiter> | undefined;
+
+const compile = async (signal?: AbortSignal) => {
+  const bytes = await readFile(new URL(import.meta.resolve("nanocode-ts/nanocode_wasm.wasm")));
+  if (signal?.aborted && compiling?.size === 0) {
+    // Let a new opener retry before the abandoned load's rejection is delivered.
+    compiling = undefined;
+    signal.throwIfAborted();
+  }
+  return WebAssembly.compile(bytes);
+};
+
 const loadModule = async (signal: AbortSignal) => {
   // Reusing the compiled module on Bun changes the GateLog key on reopen.
   if (process.versions.bun) return compile();
@@ -34,13 +40,13 @@ const loadModule = async (signal: AbortSignal) => {
   // Publish before any promise or file hook can reenter.
   const waiters = new Set<Waiter>();
   compiling = waiters;
-  const result = compile();
+  const result = compile(signal);
   try {
     const module = await result;
     compiled = new WeakRef(module);
     return module;
   } finally {
-    compiling = undefined;
+    if (compiling === waiters) compiling = undefined;
     for (const resolve of waiters) resolve(result);
     waiters.clear();
   }

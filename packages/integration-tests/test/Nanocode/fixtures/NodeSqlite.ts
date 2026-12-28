@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import { AsyncLocalStorage, createHook } from "node:async_hooks";
-import { registerHooks } from "node:module";
+import fs from "node:fs/promises";
+import { registerHooks, syncBuiltinESMExports } from "node:module";
 import { setImmediate } from "node:timers/promises";
 import { SqliteStorage } from "@alchemy.run/nanocode/Node";
 import { Storage } from "@alchemy.run/nanocode/Runtime";
@@ -27,14 +28,36 @@ async function cancelWaiter() {
   return new WeakRef(request);
 }
 
+const readFile = fs.readFile;
+const bytes = Promise.withResolvers<Uint8Array>();
+let reads = 0;
+Object.assign(fs, {
+  readFile: () => {
+    reads++;
+    return bytes.promise;
+  },
+});
+syncBuiltinESMExports();
 const compile = WebAssembly.compile;
+let compiles = 0;
 const started = Promise.withResolvers<void>();
 const pending = Promise.withResolvers<WebAssembly.Module>();
 WebAssembly.compile = () => {
+  compiles++;
   started.resolve();
   return pending.promise;
 };
 try {
+  // No owners remain when this read completes. Reopen before its cleanup runs.
+  const controller = new AbortController();
+  const abandoned = open(controller.signal);
+  controller.abort();
+  await assert.rejects(abandoned);
+  assert.equal(reads, 1);
+  bytes.resolve(new Uint8Array());
+  await Promise.resolve();
+  assert.equal(compiles, 0);
+
   const loading = open();
   await started.promise;
   const cancelled = await cancelWaiter();
@@ -43,10 +66,14 @@ try {
     globalThis.gc!();
   }
   assert.equal(cancelled.deref(), undefined);
+  assert.equal(reads, 2);
+  assert.equal(compiles, 1);
   pending.reject(new WebAssembly.CompileError("synthetic compilation failure"));
   assert.ok(Result.isFailure(await loading));
 } finally {
   WebAssembly.compile = compile;
+  Object.assign(fs, { readFile });
+  syncBuiltinESMExports();
 }
 
 // A synchronous loader hook can open another store before the first read starts.
