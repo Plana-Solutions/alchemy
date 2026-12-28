@@ -18,8 +18,19 @@ const make = Effect.gen(function* () {
   const saving = yield* Semaphore.make(1);
   const changes = SubscriptionRef.changes(preferences) as Stream.Stream<Preferences>;
   // Share an in-flight read across reopening views, but never cache a failed read.
-  const recheck = Effect.cachedWithTTL(api.preferences(), 0);
+  const recheck = Effect.cachedWithTTL(api.preferences().pipe(Effect.timeout("10 seconds")), 0);
   let pending: Effect.Success<typeof recheck> | undefined;
+  const checkPreferences = Effect.gen(function* () {
+    const read = pending;
+    if (!read) return;
+    const saved = yield* read;
+    yield* SubscriptionRef.updateSome(preferences, () => {
+      // A newer save may have settled while the read was in flight.
+      if (read !== pending) return Option.none();
+      pending = undefined;
+      return Option.some(saved);
+    });
+  });
   // Only the initial value is the defaults object. A save can finish before this read.
   yield* api.preferences().pipe(
     Effect.flatMap((saved) =>
@@ -46,25 +57,13 @@ const make = Effect.gen(function* () {
     // A board can reopen before its stream subscription starts.
     currentPreferences: (): Preferences | "checking" =>
       pending ? "checking" : SubscriptionRef.getUnsafe(preferences),
+    checkPreferences,
     preferences: Stream.suspend(() => {
-      const read = pending;
-      if (!read) return changes;
+      if (!pending) return changes;
       let verified = false;
       return Stream.merge(
         changes,
-        read.pipe(
-          Effect.flatMap((saved) =>
-            SubscriptionRef.updateSome(preferences, () => {
-              // A newer save may have settled while the read was in flight.
-              if (read !== pending) return Option.none();
-              pending = undefined;
-              return Option.some(saved);
-            }),
-          ),
-          Effect.ignore,
-          Effect.as("unavailable" as const),
-          Stream.fromEffect,
-        ),
+        checkPreferences.pipe(Effect.ignore, Effect.as("unavailable" as const), Stream.fromEffect),
       ).pipe(
         // Suppress the cached replay on reopen. A confirmed save can unblock
         // the view before the read finishes, even if the read later fails.

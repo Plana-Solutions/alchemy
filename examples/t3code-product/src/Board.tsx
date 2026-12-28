@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import { useState } from "react";
 import { askForUpdate } from "./Chat.tsx";
 import { Desk } from "./Desk.ts";
+import { RetryPreferences } from "./TaskSettings.tsx";
 import "./board.css";
 
 const columns = [
@@ -99,11 +100,7 @@ export const Board = Effect.gen(function* () {
         {project && own && <NewTask project={project} />}
         {!ready && <p className="foreman-muted">Loading your chats…</p>}
         {saved === "checking" && <p role="status">Checking saved settings…</p>}
-        {saved === "unavailable" && (
-          <p role="alert" className="foreman-alert">
-            Couldn't verify saved settings. Finished work is hidden.
-          </p>
-        )}
+        {saved === "unavailable" && <RetryPreferences desk={desk} board />}
         <div className="foreman-board">
           {columns
             .filter(({ title }) => showDone || title !== "Done")

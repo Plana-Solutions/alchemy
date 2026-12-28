@@ -4,6 +4,24 @@ import { useState } from "react";
 import type { PreferencesChange } from "./Api.ts";
 import { Desk } from "./Desk.ts";
 
+export function RetryPreferences({ desk, board }: { desk: typeof Desk.Service; board?: boolean }) {
+  const check = UI.useAction(() => desk.checkPreferences);
+  return (
+    <>
+      {check.pending ? (
+        <p role="status">Checking saved settings…</p>
+      ) : (
+        <p role="alert" className="foreman-alert">
+          Couldn't verify saved settings.{board && " Finished work is hidden."}
+        </p>
+      )}
+      <UI.Button type="button" size="sm" disabled={check.pending} onClick={() => check.run()}>
+        Try again
+      </UI.Button>
+    </>
+  );
+}
+
 export const TaskSettings = Effect.gen(function* () {
   const desk = yield* Desk;
   return function TaskSettings() {
@@ -16,9 +34,7 @@ export const TaskSettings = Effect.gen(function* () {
           {saved === "checking" ? (
             <p role="status">Checking saved settings…</p>
           ) : (
-            <p role="alert" className="foreman-alert">
-              Couldn't verify saved settings. Reopen settings to check again.
-            </p>
+            <RetryPreferences desk={desk} />
           )}
         </UI.SettingsSection>
       );
