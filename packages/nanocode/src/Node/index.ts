@@ -17,15 +17,18 @@ const wasm = () => new URL(import.meta.resolve("nanocode-ts/nanocode_wasm.wasm")
 const compile = async (load: Load, signal: AbortSignal) => {
   // The initiating caller can leave while another store still needs the read.
   const controller = new AbortController();
+  const idle = () => signal.aborted && load.waiters.size === 0;
   const cancelIfIdle = () => {
-    if (load.onAbort && compiling === load && signal.aborted && load.waiters.size === 0) {
+    if (load.onAbort && compiling === load && idle()) {
       // A replacement must never join a read that is about to reject.
       compiling = undefined;
       controller.abort();
     }
   };
-  // Let a synchronous replacement join before abandoning the read.
-  load.onAbort = () => queueMicrotask(cancelIfIdle);
+  // Only the last cancellation needs a check. A synchronous replacement can still join.
+  load.onAbort = () => {
+    if (idle()) queueMicrotask(cancelIfIdle);
+  };
   signal.addEventListener("abort", load.onAbort);
   try {
     if (signal.aborted) load.onAbort();
@@ -60,15 +63,18 @@ const loadModule = async (signal: AbortSignal) => {
   const active = compiling;
   if (active) {
     return new Promise<WebAssembly.Module>((resolve) => {
-      active.waiters.add(resolve);
-      signal.addEventListener(
-        "abort",
-        () => {
-          active.waiters.delete(resolve);
-          active.onAbort?.();
-        },
-        { once: true },
-      );
+      // Promise creation can reenter before its executor runs.
+      signal.throwIfAborted();
+      const finish: Waiter = (result) => {
+        signal.removeEventListener("abort", cancel);
+        resolve(result);
+      };
+      const cancel = () => {
+        active.waiters.delete(finish);
+        active.onAbort?.();
+      };
+      active.waiters.add(finish);
+      signal.addEventListener("abort", cancel, { once: true });
     });
   }
 

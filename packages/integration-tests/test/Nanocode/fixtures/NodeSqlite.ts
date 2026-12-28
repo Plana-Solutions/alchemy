@@ -1,5 +1,6 @@
 import { strict as assert } from "node:assert";
 import { AsyncLocalStorage, createHook } from "node:async_hooks";
+import { getEventListeners } from "node:events";
 import fs from "node:fs/promises";
 import { registerHooks, syncBuiltinESMExports } from "node:module";
 import { setImmediate } from "node:timers/promises";
@@ -81,8 +82,35 @@ try {
   assert.equal(cancelled.deref(), undefined);
   assert.equal(reads.length, 2);
   assert.equal(compiles, 1);
+
+  // Exercise an already aborted join and retain the next waiter's Effect signal.
+  const Controller = globalThis.AbortController;
+  const signals: AbortSignal[] = [];
+  const reason = new Error("cancelled before joining");
+  globalThis.AbortController = class extends Controller {
+    constructor() {
+      super();
+      if (signals.length === 0) this.abort(reason);
+      signals.push(this.signal);
+    }
+  };
+  let interrupted: ReturnType<typeof open>;
+  let waiter: ReturnType<typeof open>;
+  try {
+    interrupted = open();
+    waiter = open();
+  } finally {
+    globalThis.AbortController = Controller;
+  }
+  const listeners = () => signals.flatMap((signal) => getEventListeners(signal, "abort"));
+  assert.ok(listeners().length > 0);
   pending.reject(new WebAssembly.CompileError("synthetic compilation failure"));
   assert.ok(Result.isFailure(await loading));
+  assert.ok(Result.isFailure(await waiter));
+  assert.equal(listeners().length, 0, "settled waiters must remove abort listeners");
+  const result = await interrupted;
+  assert.ok(Result.isFailure(result));
+  assert.equal(result.failure.cause, reason);
 } finally {
   WebAssembly.compile = compile;
   Object.assign(fs, { readFile });
