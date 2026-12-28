@@ -442,7 +442,7 @@ function makeEngine(
       type PendingRead = {
         session: Session;
         id: string;
-        deliver: () => Effect.Effect<void, HarnessError>;
+        deliver: () => Effect.Effect<void>;
       };
       let pendingRead: PendingRead | undefined;
       let revision = 0;
@@ -478,7 +478,11 @@ function makeEngine(
                 size,
               );
               for (const item of entries) emit({ type: "item", ...item });
-            }),
+            }).pipe(
+              // A notification failure must not mask a drive failure. The
+              // next notification or completion rereads the full transcript.
+              Effect.ignoreCause,
+            ),
         };
         pendingRead = read;
         const flush = () => {
@@ -778,7 +782,7 @@ function makeEngine(
             : Effect.gen(function* () {
                 // On success finish emits the authoritative log. On failure,
                 // deliver pending items before reporting the pause and closing.
-                if (pendingRead) yield* pendingRead.deliver().pipe(Effect.ignoreCause);
+                if (pendingRead) yield* pendingRead.deliver();
                 driving = false;
                 inFlight = undefined;
                 rejectAll(error);
