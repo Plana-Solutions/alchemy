@@ -167,7 +167,14 @@ export const LocalAppProvider = () =>
             yield* Deferred.await(first);
           });
           if (product.ui) {
-            let published: FileSystem.File.Info | undefined;
+            const published = new Map<string, FileSystem.File.Info>();
+            const inspect = (directory: string) =>
+              fs.lstat(directory).pipe(
+                Effect.catchIf(
+                  (error) => error.reason._tag === "NotFound",
+                  () => Effect.succeed(undefined),
+                ),
+              );
             yield* watch(
               UI_DIR,
               yield* uiBundle(product.ui),
@@ -175,12 +182,7 @@ export const LocalAppProvider = () =>
                 const client = path.join(app, "runtime", "client");
                 const from = path.join(app, UI_DIR);
                 const to = path.join(client, UI_PATH);
-                const current = yield* fs.lstat(to).pipe(
-                  Effect.catchIf(
-                    (error) => error.reason._tag === "NotFound",
-                    () => Effect.void,
-                  ),
-                );
+                const current = yield* inspect(to);
                 // After a failed first build, placeUi links to app/ui. Those writes are live too.
                 const linked = current && current.type === "SymbolicLink";
                 if (linked) yield* fs.makeDirectory(from, { recursive: true });
@@ -189,12 +191,18 @@ export const LocalAppProvider = () =>
                 if (!current) yield* fs.makeDirectory(directory, { recursive: true });
                 const work = yield* fs.makeTempDirectoryScoped({ directory, prefix: ".ui-" });
                 const next = path.join(work, "next");
-                if (current && !linked) {
-                  // A deleted subtree can leave the UI root unchanged. Recover it before
-                  // writeFiles creates new directories that have no history to restore.
+                const active = new Map<string, FileSystem.File.Info | undefined>();
+                const targets = new Set<string>();
+                if (!linked) {
                   for (const file of output.files) {
-                    const parent = path.dirname(path.join(to, file.path));
-                    if (parent === to || (yield* fs.exists(parent))) continue;
+                    const target = path.join(to, file.path);
+                    targets.add(target);
+                    const parent = path.dirname(target);
+                    if (active.has(parent)) continue;
+                    const info = !current || parent === to ? current : yield* inspect(parent);
+                    active.set(parent, info);
+                    if (!current || info) continue;
+                    // Restore deleted subtrees before writeFiles creates new directories.
                     let missing = parent;
                     while (path.dirname(missing) !== to) {
                       const ancestor = path.dirname(missing);
@@ -208,33 +216,37 @@ export const LocalAppProvider = () =>
                     }
                     yield* fs.makeDirectory(parent, { recursive: true });
                   }
+                  yield* writeFiles(app, inDirectory(UI_DIR, output));
                 }
-                if (!linked) yield* writeFiles(app, inDirectory(UI_DIR, output));
                 if (!current) {
                   // A failed restore must leave the tree missing so the next edit retries it.
                   yield* fs.copy(from, next, { overwrite: true });
                   yield* fs.rename(next, to);
                 } else {
-                  // Check for lost chunks once, then only when the copied directory
-                  // changed between edits. A link has no separate copy to repair.
-                  if (
-                    !linked &&
-                    (!published ||
-                      current.dev !== published.dev ||
-                      !Equal.equals(current.ino, published.ino) ||
-                      !Equal.equals(current.nlink, published.nlink) ||
-                      !Equal.equals(current.mtime, published.mtime))
-                  ) {
-                    published = undefined;
-                    const present = new Set(yield* fs.readDirectory(to));
-                    for (const file of output.files) present.add(file.path);
-                    for (const { name, type } of yield* fs.readDirectoryEntries(from)) {
+                  // Only list a copied directory when it becomes active or changes between edits.
+                  for (const [parent, info] of active) {
+                    if (info?.type !== "Directory") continue;
+                    const previous = published.get(parent);
+                    if (
+                      previous &&
+                      info.dev === previous.dev &&
+                      Equal.equals(info.ino, previous.ino) &&
+                      Equal.equals(info.nlink, previous.nlink) &&
+                      Equal.equals(info.mtime, previous.mtime)
+                    )
+                      continue;
+                    published.delete(parent);
+                    const backup = path.join(from, path.relative(to, parent));
+                    const present = new Set(yield* fs.readDirectory(parent));
+                    for (const { name, type } of yield* fs.readDirectoryEntries(backup)) {
                       if (present.has(name)) continue;
-                      const source = path.join(from, name);
+                      const target = path.join(parent, name);
+                      if (targets.has(target)) continue;
+                      const source = path.join(backup, name);
                       if (type === "File") yield* fs.copyFile(source, next);
                       else if (type === "Directory") yield* fs.copy(source, next);
                       else continue;
-                      yield* fs.rename(next, path.join(to, name));
+                      yield* fs.rename(next, target);
                     }
                   }
                   // BundleOutput puts the entry first. Publish it last, once its imports exist.
@@ -253,7 +265,9 @@ export const LocalAppProvider = () =>
                     yield* fs.rename(next, target);
                   }
                 }
-                published = linked ? undefined : yield* fs.lstat(to);
+                // Keep metadata only for directories in the most recent output.
+                published.clear();
+                for (const parent of active.keys()) published.set(parent, yield* fs.lstat(parent));
                 // T3 Code's desktop app reloads a custom frontend when this file is written.
                 const index = path.join(client, "index.html");
                 // Keep the rename on the client's filesystem and clean up only this edit's file.
