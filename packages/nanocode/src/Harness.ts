@@ -439,45 +439,52 @@ function makeEngine(
       });
       // Published sequence numbers differ from GateLog page offsets. Use the same
       // stored order for followers and for replay after a reconnect.
-      type Read = { session: Session; id: string };
-      let pendingRead: Read | undefined;
+      type PendingRead = {
+        session: Session;
+        id: string;
+        deliver: () => Effect.Effect<void, HarnessError>;
+      };
+      let pendingRead: PendingRead | undefined;
       let revision = 0;
       const published = (events: Contracts.LoggedEvent[]) => {
         observe(events, true);
         revision++;
         notify();
       };
-      const deliver = Effect.fnUntraced(function* (read: Read) {
-        if (pendingRead !== read) return;
-        pendingRead = undefined;
-        const { session, id } = read;
-        if (
-          !followers.size ||
-          opened !== session ||
-          session.runtime.closed ||
-          session.entry.active !== id
-        )
-          return;
-        const { size } = session.entry;
-        const entries = yield* transcript(
-          session.runtime,
-          name,
-          size === undefined ? undefined : id,
-          size,
-        );
-        for (const item of entries) emit({ type: "item", ...item });
-      });
       const notify = () => {
         const session = opened;
         const id = session?.entry.active;
         if (!session || !id || !followers.size) return;
         if (pendingRead?.session === session && pendingRead.id === id) return;
-        const read = { session, id };
+        const read: PendingRead = {
+          session,
+          id,
+          deliver: () =>
+            Effect.gen(function* () {
+              if (pendingRead !== read) return;
+              pendingRead = undefined;
+              if (
+                !followers.size ||
+                opened !== session ||
+                session.runtime.closed ||
+                session.entry.active !== id
+              )
+                return;
+              const { size } = session.entry;
+              const entries = yield* transcript(
+                session.runtime,
+                name,
+                size === undefined ? undefined : id,
+                size,
+              );
+              for (const item of entries) emit({ type: "item", ...item });
+            }),
+        };
         pendingRead = read;
         const flush = () => {
           if (pendingRead !== read) return;
           void run(
-            deliver(read).pipe(
+            read.deliver().pipe(
               task,
               Effect.catchCause(() =>
                 Effect.sync(() => {
@@ -771,7 +778,7 @@ function makeEngine(
             : Effect.gen(function* () {
                 // On success finish emits the authoritative log. On failure,
                 // deliver pending items before reporting the pause and closing.
-                if (pendingRead) yield* deliver(pendingRead).pipe(Effect.ignoreCause);
+                if (pendingRead) yield* pendingRead.deliver().pipe(Effect.ignoreCause);
                 driving = false;
                 inFlight = undefined;
                 rejectAll(error);
