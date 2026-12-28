@@ -47,13 +47,35 @@ function reply(id: string, call?: { name: string; input: unknown }) {
 }
 
 type Runtime = Awaited<ReturnType<typeof AgentRuntime.instantiate>>;
-const orchestrations = ["direct", "code_mode"] as const;
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Start `sleep 60`, run `after` once the workspace has it, and return why its signal aborted. */
+type Case = {
+  orchestration: "direct" | "code_mode";
+  /** Who runs `sleep 60`. */
+  agent: "root" | "subagent";
+  background: boolean;
+};
+const spawn = {
+  role: "helper",
+  task: "CHILD_TASK",
+  harness: null,
+  model: null,
+  thinking: null,
+  reasoning_mode: null,
+  output_contract: null,
+};
+const cases = (["direct", "code_mode"] as const).flatMap((orchestration) =>
+  (["root", "subagent"] as const).map((agent) => ({ orchestration, agent })),
+);
+
+/**
+ * Start `sleep 60`, run `after` once the workspace has it, then close the session. Return whether
+ * the command was still running before that, and why its signal aborted.
+ */
 async function aborted(
-  orchestration: (typeof orchestrations)[number],
-  background: boolean,
-  after: (runtime: Runtime) => Promise<unknown>,
+  { orchestration, agent, background }: Case,
+  /** `finish` lets the model end its turn. Until then the turn waits for the model. */
+  after: (runtime: Runtime, finish: () => Promise<void>) => Promise<unknown>,
 ) {
   const module = await WebAssembly.compile(
     readFileSync(new URL("../dist/nanocode_wasm_front.wasm", import.meta.url)),
@@ -61,8 +83,14 @@ async function aborted(
   const sql = open(":memory:");
   const runtime = await AgentRuntime.instantiate(module, sql, { published() {} });
   const started = Promise.withResolvers<AbortSignal>();
-  const input = { command: "sleep 60", run_in_background: background };
-  let calls = 0;
+  const finishing = Promise.withResolvers<void>();
+  const call = (name: string, input: unknown) =>
+    orchestration === "direct"
+      ? { name, input }
+      : { name: "exec", input: { code: `await tools.${name}(${JSON.stringify(input)})` } };
+  const bash = call("Bash", { command: "sleep 60", run_in_background: background });
+  const answered = new Set<string>();
+  let replies = 0;
   await runtime.open(
     {
       workspace: "/workspace",
@@ -90,15 +118,18 @@ async function aborted(
           );
         },
       },
-      dispatch: async () =>
-        calls++
-          ? reply("m" + calls)
-          : reply(
-              "m1",
-              orchestration === "direct"
-                ? { name: "Bash", input }
-                : { name: "exec", input: { code: `await tools.Bash(${JSON.stringify(input)})` } },
-            ),
+      dispatch: async ({ body }) => {
+        const { messages } = await new Response(body).json();
+        const asker = JSON.stringify(messages[0]).includes("CHILD_TASK") ? "subagent" : "root";
+        const id = "m" + ++replies;
+        if (!answered.has(asker)) {
+          answered.add(asker);
+          if (asker === agent) return reply(id, bash);
+          return reply(id, call("spawn_agent", spawn));
+        }
+        await finishing.promise;
+        return reply(id);
+      },
     },
   );
   await runtime.submit("s", { request_id: "turn", prompt: "go", metadata: {} });
@@ -107,33 +138,48 @@ async function aborted(
   })().catch(() => {});
   try {
     const signal = await started.promise;
-    await after(runtime);
-    if (background) await turn;
+    await wait(50);
+    await after(runtime, async () => {
+      finishing.resolve();
+      await turn;
+    });
     const outlived = !signal.aborted;
     await runtime.dispose();
     assert.equal(signal.aborted, true);
     return { outlived, reason: (signal.reason as Error).name };
   } finally {
+    finishing.resolve();
     await runtime.dispose();
     await turn;
     sql.close();
   }
 }
 
-const stop = (runtime: Runtime) => runtime.cancel("s", "turn", {});
-const nothing = async () => {};
+const stopped = { outlived: false, reason: "AbortError" };
+const closed = { outlived: true, reason: "SessionClosed" };
 
-for (const orchestration of orchestrations) {
-  test("nobody stopped a background command whose session closed: " + orchestration, async () => {
-    const closed = { outlived: true, reason: "SessionClosed" };
-    assert.deepEqual(await aborted(orchestration, true, nothing), closed);
+for (const { orchestration, agent } of cases) {
+  const who = `${agent}, ${orchestration}`;
+
+  for (const background of [false, true])
+    test(`a stopped turn stops its ${background ? "background" : "foreground"} command: ${who}`, { timeout: 20_000 }, async () => {
+      const stop = (runtime: Runtime) => runtime.cancel("s", "turn", {});
+      assert.deepEqual(await aborted({ orchestration, agent, background }, stop), stopped);
+    });
+
+  test(`a background command outlives a turn that finished, and a later Stop: ${who}`, { timeout: 20_000 }, async () => {
+    const later = async (runtime: Runtime, finish: () => Promise<void>) => {
+      await finish();
+      await runtime.submit("s", { request_id: "later", prompt: "go on", metadata: {} });
+      const drive = runtime.drive("later").catch(() => {});
+      await runtime.cancel("s", "later", {});
+      await drive;
+    };
+    assert.deepEqual(await aborted({ orchestration, agent, background: true }, later), closed);
   });
 
-  test("a stopped turn stops its command: " + orchestration, async () => {
-    assert.equal((await aborted(orchestration, false, stop)).reason, "AbortError");
-  });
-
-  test("a session that closes during a command stops it: " + orchestration, async () => {
-    assert.equal((await aborted(orchestration, false, nothing)).reason, "AbortError");
+  test(`a session that closes during a foreground command stops it: ${who}`, { timeout: 20_000 }, async () => {
+    const { reason } = await aborted({ orchestration, agent, background: false }, async () => {});
+    assert.equal(reason, "AbortError");
   });
 }

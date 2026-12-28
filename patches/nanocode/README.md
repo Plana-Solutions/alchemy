@@ -55,7 +55,7 @@ then rebase the remaining patches and run their regression tests.
 | 23 | Let a host describe its own shell, and check files outside the workspace in the sandbox |
 | 24 | Save every model reply, and hand a drive over when its memory passes the runtime budget |
 | 25 | Add `defaultOrchestration` and `directCodeTools` (`direct_code_tools`) for direct/hybrid native Code Mode |
-| 26 | Tell the sandbox when a background command’s session closed, so the command can outlive its turn while any other is stopped |
+| 26 | Stop a turn’s background commands with the turn, and tell the sandbox when a session closed without a Stop, so they can outlive a finished turn |
 
 ### Tracked SDK Patch Registry (10, 11, 25)
 

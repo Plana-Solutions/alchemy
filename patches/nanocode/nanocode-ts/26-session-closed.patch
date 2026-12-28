@@ -1,5 +1,5 @@
 diff --git a/src/AgentRuntime.ts b/src/AgentRuntime.ts
-index db45c2f..b112ec2 100644
+index db45c2f..b830dff 100644
 --- a/src/AgentRuntime.ts
 +++ b/src/AgentRuntime.ts
 @@ -5,6 +5,7 @@ import * as Remote from './Remote.ts'
@@ -10,26 +10,33 @@ index db45c2f..b112ec2 100644
  import * as Utf8 from './internal/Utf8.ts'
  import * as WasmModule from './internal/WasmModule.ts'
  import * as Timing from './Timing.ts'
-@@ -1407,6 +1408,9 @@ async function create(
+@@ -1407,6 +1408,13 @@ async function create(
      nextSocket: number
      nextCommand: number
      depth: number
 +    /** Commands the model started with `run_in_background`. */
 +    background: Set<string>
++    /** The request driven last. A shell command belongs to the one it starts under. */
++    driving: string | undefined
++    cancelled: Set<string>
++    shells: Set<{ request: string | undefined; controller: AbortController }>
 +    closing: boolean
      stopped: boolean
      failure: Error | undefined
      disposal: Promise<void> | undefined
-@@ -1501,6 +1505,8 @@ async function create(
+@@ -1501,6 +1509,11 @@ async function create(
      nextSocket: 0,
      nextCommand: 0,
      depth: 0,
 +    background: new Set(),
++    driving: undefined,
++    cancelled: new Set(),
++    shells: new Set(),
 +    closing: false,
      stopped: false,
      failure: undefined as unknown as Error | undefined,
      disposal: undefined as unknown as Promise<void> | undefined,
-@@ -1544,6 +1550,7 @@ async function create(
+@@ -1544,6 +1557,7 @@ async function create(
        : 0)
    const internal = {
      async shutdown(): Promise<void> {
@@ -37,7 +44,7 @@ index db45c2f..b112ec2 100644
        state.counters.disposals++
        let failure: unknown
        if (!state.stopped) internal.releaseSpares()
-@@ -1576,6 +1583,10 @@ async function create(
+@@ -1576,6 +1590,10 @@ async function create(
            state.timings.record('bridge.decode', performance.now() - received)
            state.counters.event_batches++
            state.counters.events += published.events.length
@@ -48,21 +55,82 @@ index db45c2f..b112ec2 100644
            state.options.published(published.events, published.bytes)
            internal.notify()
            return
-@@ -2736,7 +2747,13 @@ async function create(
+@@ -2736,16 +2754,34 @@ async function create(
          }
          case 'shell_run': {
            const controller = new AbortController()
 -          internal.onCancel(id, () => controller.abort())
+-          return await internal.workspace().run(
+-            {
+-              command: request.command,
+-              cwd: request.cwd,
+-              timeout_ms: request.timeout_ms ?? null,
+-              ...(typeof request.stdin === 'string' ? { stdin: request.stdin } : {}),
+-            },
+-            controller.signal,
++          const shell = { request: state.driving, controller }
++          const cancelled = () => shell.request !== undefined && state.cancelled.has(shell.request)
 +          internal.onCancel(id, () =>
 +            controller.abort(
-+              (state.closing || state.stopped) && state.background.has(request.command)
++              (state.closing || state.stopped || state.recycling) &&
++                state.background.has(request.command) &&
++                !cancelled()
 +                ? new SessionClosed.SessionClosed()
 +                : undefined,
 +            ),
-+          )
-           return await internal.workspace().run(
-             {
-               command: request.command,
+           )
++          // A Code Mode cell can still start a command while its stopped turn unwinds.
++          if (cancelled()) controller.abort()
++          controller.signal.throwIfAborted()
++          state.shells.add(shell)
++          try {
++            return await internal.workspace().run(
++              {
++                command: request.command,
++                cwd: request.cwd,
++                timeout_ms: request.timeout_ms ?? null,
++                ...(typeof request.stdin === 'string' ? { stdin: request.stdin } : {}),
++              },
++              controller.signal,
++            )
++          } finally {
++            state.shells.delete(shell)
++          }
+         }
+         case 'cell_wasm': {
+           const workspace = internal.workspace()
+@@ -4452,15 +4488,28 @@ async function create(
+       fields: Record<string, unknown>,
+     ): Promise<{ turn: Contracts.TurnView | null; dequeued?: boolean }> {
+       state.counters.cancellations++
+-      return (await internal.command('cancel', { scope, request_id, fields })) as {
+-        turn: Contracts.TurnView | null
+-        dequeued?: boolean
++      state.cancelled.add(request_id)
++      try {
++        return (await internal.command('cancel', { scope, request_id, fields })) as {
++          turn: Contracts.TurnView | null
++          dequeued?: boolean
++        }
++      } finally {
++        self.stopShells(request_id)
+       }
+     },
+ 
++    /** End every shell command a stopped request started. The engine ends its direct calls only. */
++    stopShells(request_id: string): void {
++      state.cancelled.add(request_id)
++      for (const shell of state.shells)
++        if (shell.request === request_id) shell.controller.abort()
++    },
++
+     async drive(next?: string): Promise<Contracts.Driven> {
+       if (self.closed) throw state.failure ?? new Error('agent runtime is closed')
+       state.counters.runs++
++      state.driving = next
+       let result: Contracts.Driven
+       try {
+         result = (await internal.command('drive', { next })) as Contracts.Driven
 diff --git a/src/cloudflare/Sandbox.ts b/src/cloudflare/Sandbox.ts
 index 3b48a9c..dc0cd69 100644
 --- a/src/cloudflare/Sandbox.ts
@@ -92,6 +160,54 @@ index 3b48a9c..dc0cd69 100644
      }
  
      async invalidate(call: Pick<Call, 'object' | 'scope'>): Promise<void> {
+diff --git a/src/cloudflare/internal/AppRunner.ts b/src/cloudflare/internal/AppRunner.ts
+index 8435376..7a05892 100644
+--- a/src/cloudflare/internal/AppRunner.ts
++++ b/src/cloudflare/internal/AppRunner.ts
+@@ -427,6 +427,7 @@ type RunnerRef<E extends App.Env> = {
+   connectControl?: (() => Promise<ControlChannel.ConnectResult>) | undefined
+   control?: ControlChannel.Channel | undefined
+   onControlPush?: ((frame: ControlChannel.SidebandFrame) => void) | undefined
++  stopShells?: ((request_id: string) => void) | undefined
+   remoteSql?: RemoteSql.Host | undefined
+   scope: string
+   steerAcks: Map<string, number[]>
+@@ -2199,6 +2200,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+           const active = driving.get(childKey(ref, id))
+           if (active && active.requestId === requestId) {
+             active.cancelled.add(requestId)
++            active.runtime.stopShells(requestId)
+             active.abort.abort(new TurnCancelled())
+           }
+           Lease.alive(
+@@ -2465,8 +2467,10 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+     ref.watched = sideband.watched
+     for (const id of sideband.cancelled) {
+       ref.cancelled.add(id)
+-      if (ref.current === undefined || ref.current === id)
++      if (ref.current === undefined || ref.current === id) {
++        ref.stopShells?.(id)
+         ref.abort.abort(new TurnCancelled())
++      }
+     }
+     if (sideband.pending_steers.length > 0) {
+       const seen = new Set(ref.pendingSteers.map((steer) => steer.id))
+@@ -2697,6 +2701,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+       rejectStale = reject
+     })
+     staleMoved.catch(() => undefined)
++    ref.stopShells = (id) => runtime.stopShells(id)
+     ref.onControlPush = (frame) => {
+       if (frame.deleted) {
+         driveEntry.evicting = true
+@@ -2774,6 +2779,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+       released = true
+       if (heartbeat !== undefined) clearInterval(heartbeat)
+       ref.onControlPush = undefined
++      ref.stopShells = undefined
+       if (driving.get(activeKey) === driveEntry) driving.delete(activeKey)
+       syncActive(activeKey)
+       ref.current = undefined
 diff --git a/src/cloudflare/internal/SandboxClient.ts b/src/cloudflare/internal/SandboxClient.ts
 index 71d4dfa..4d3f584 100644
 --- a/src/cloudflare/internal/SandboxClient.ts
@@ -124,21 +240,25 @@ index 71d4dfa..4d3f584 100644
        })
      },
 diff --git a/src/internal/Published.ts b/src/internal/Published.ts
-index f6cb1d9..bf70961 100644
+index f6cb1d9..b57c82c 100644
 --- a/src/internal/Published.ts
 +++ b/src/internal/Published.ts
-@@ -135,6 +135,19 @@ export function agentType(event: Contracts.LoggedEvent): string | undefined {
+@@ -135,6 +135,23 @@ export function agentType(event: Contracts.LoggedEvent): string | undefined {
    return PublishedEvent.agentType(event)
  }
  
 +/** The command of a Bash call that asked to run in the background. */
 +export function backgroundCommand(event: Contracts.LoggedEvent): string | undefined {
 +  if ((agentType(event) ?? 'tool.call') !== 'tool.call') return undefined
-+  const logged = event.event as {
-+    event?: { type?: string; payload?: { tool?: string; arguments?: Record<string, unknown> } }
-+  } | null
-+  if (logged?.event?.type !== 'tool.call') return undefined
-+  const { tool, arguments: input } = logged.event.payload ?? {}
++  type Call = {
++    type?: string
++    payload?: { tool?: string; arguments?: Record<string, unknown> }
++  }
++  const logged = event.event as { event?: Call; update?: { event?: Call } } | null
++  // A subagent's events are wrapped in an update.
++  const call = logged?.event ?? logged?.update?.event
++  if (call?.type !== 'tool.call') return undefined
++  const { tool, arguments: input } = call.payload ?? {}
 +  return tool === 'Bash' && input?.run_in_background === true && typeof input.command === 'string'
 +    ? input.command
 +    : undefined
@@ -166,3 +286,15 @@ index 0000000..c7fc24a
 +
 +export const is = (reason: unknown): boolean =>
 +  reason instanceof Error && reason.name === 'SessionClosed'
+diff --git a/test/dst/hooks.ts b/test/dst/hooks.ts
+index d4cc203..e9f2218 100644
+--- a/test/dst/hooks.ts
++++ b/test/dst/hooks.ts
+@@ -498,6 +498,7 @@ export async function instantiate(_wasm, sql, options = {}) {
+         inst.activeReads--
+       }
+     },
++    stopShells() {},
+     async cancel(scope, requestId) {
+       checkLive()
+       await ensureSchema()
