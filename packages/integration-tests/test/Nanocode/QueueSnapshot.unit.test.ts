@@ -28,4 +28,44 @@ describe("Nanocode queue snapshots", { tags: ["unit", "provider:nanocode"] }, ()
       expect(published).toBe(1);
     }),
   );
+  test.effect("a lost write response can update a provisional queue without publishing it", () =>
+    Effect.gen(function* () {
+      const confirmed: string[] = [];
+      let published = 0;
+      const snapshot = queueSnapshot("queue", () => published++);
+      snapshot.dirty = true;
+      const runtime = {
+        turn: async (name: string, id: string) => {
+          expect(name).toBe("queue");
+          if (id === "offline") throw new Error("lookup failed");
+          if (id === "missing") return null;
+          return {
+            report: { request_id: id, status: id === "one" ? "queued" : "cancelled" },
+            metadata: { text: id },
+            first_seq: 1,
+            last_seq: null,
+            cancel_requested: false,
+          };
+        },
+      };
+      for (const id of ["one", "two", "offline", "missing"]) {
+        const failed = Effect.fail("lost response").pipe(
+          Effect.tapError(() =>
+            snapshot.recover(runtime, id, (change) => {
+              confirmed.push(
+                typeof change === "string" ? "-" + change : "+" + change.report.request_id,
+              );
+            }),
+          ),
+        );
+        expect(yield* Effect.flip(failed)).toBe("lost response");
+      }
+      expect(confirmed).toEqual(["+one", "-two"]);
+      expect(published).toBe(0);
+      expect(snapshot.dirty).toBe(true);
+      yield* snapshot.flush({ pending: async () => [] });
+      expect(published).toBe(1);
+      expect(snapshot.dirty).toBe(false);
+    }),
+  );
 });

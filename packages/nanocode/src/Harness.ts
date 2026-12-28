@@ -401,7 +401,7 @@ function makeEngine(
       ) {
         // The SDK can accept a write and then reject the call, including on recovery.
         if (driving) snapshot.dirty = true;
-        const result = yield* attempt(() =>
+        const result = yield* queueWrite(runtime, id, () =>
           runtime.submit(name, {
             request_id: id,
             prompt: text,
@@ -721,6 +721,20 @@ function makeEngine(
         )
           state = { ...state, queued: [...state.queued, { id, text, delivery: "queue" }] };
       };
+      const queueWrite = <A>(
+        runtime: AgentRuntime.AgentRuntime,
+        id: string,
+        write: () => Promise<A>,
+      ) =>
+        !followers.size || !snapshot.dirty
+          ? attempt(write)
+          : attempt(write).pipe(
+              Effect.tapError(() =>
+                followers.size && !runtime.closed
+                  ? snapshot.recover(runtime, id, rememberQueueWrite)
+                  : Effect.void,
+              ),
+            );
       const afterQueueWrite = <A>(
         effect: Effect.Effect<A, HarnessError>,
         change: Contracts.TurnView | string | undefined,
@@ -1046,7 +1060,7 @@ function makeEngine(
             // eager notification for followers without invalidating a clean poll.
             if (driving && (!existing || followers.size || !entry.active)) {
               if (existing) snapshot.dirty = true;
-              yield* afterQueueWrite(queueChanged(runtime), submitted);
+              yield* afterQueueWrite(queueChanged(runtime), submitted ?? existing ?? undefined);
             }
             start();
             if (delivery !== "prompt") return accepted;
@@ -1257,7 +1271,7 @@ function makeEngine(
               if (entry && id !== entry.active) {
                 const { runtime, inbox } = yield* open();
                 if (driving || entry.paused) snapshot.dirty = true;
-                const result = yield* attempt(() => runtime.cancel(name, id, {}));
+                const result = yield* queueWrite(runtime, id, () => runtime.cancel(name, id, {}));
                 const removed = result.dequeued || result.turn?.report.status === "cancelled";
                 if (removed) {
                   yield* afterQueueWrite(
@@ -1316,7 +1330,14 @@ function makeEngine(
                   return follow;
                 }),
               ),
-              (follow) => Effect.sync(() => void followers.delete(follow)),
+              (follow) =>
+                Effect.sync(() => {
+                  followers.delete(follow);
+                  // Do not wait on a blocked writer to release the last listener.
+                  // New readers must still refresh under the session lock.
+                  if (!followers.size && snapshot.dirty && state.queued.length)
+                    state = { ...state, queued: [] };
+                }),
             ),
           ),
         delete: task(
