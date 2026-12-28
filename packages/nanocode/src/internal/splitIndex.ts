@@ -31,6 +31,10 @@ export function index(storage: NativeDurableObjectState["storage"], append?: App
     const saved: { generation: string; checkpoint: Checkpoint } | undefined =
       row && JSON.parse(row.body);
     const generation = saved?.generation ?? crypto.randomUUID();
+    // A head read needs no replay state. Leave initialization and generation
+    // fencing on the normal path for fresh sessions and every append.
+    if (!append && saved?.checkpoint)
+      return { head: { generation, cursor: saved.checkpoint.cursor } };
     if (append && generation !== append.head.generation)
       throw new Error("Nanocode session was deleted");
     const log = new SplitLog(undefined, saved?.checkpoint);
