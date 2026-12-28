@@ -117,6 +117,7 @@ function makeHost(router: AppRouter): Host {
   let stop: (() => void) | null = null;
   let wake: ReturnType<typeof setTimeout> | undefined;
   let queued = false;
+  let inputs: { source: unknown; visited: unknown; at: number; until: number } | undefined;
 
   const readActiveThread = (): ThreadRef | null => {
     const target = isAppModalPage(router.state.location.pathname)
@@ -133,9 +134,10 @@ function makeHost(router: AppRouter): Host {
   const compute = (): Snapshot => {
     const source = appAtomRegistry.get(sourceAtom);
     const visited = useUiStateStore.getState().threadLastVisitedAtById;
+    const now = new Date();
     const sections = partitionThreadList({
       threads: source.threads,
-      now: new Date().toISOString(),
+      now: now.toISOString(),
       delegatedUnderParent: source.delegated,
     });
     const rows = (
@@ -163,6 +165,14 @@ function makeHost(router: AppRouter): Host {
         };
       });
 
+    if (listeners.size > 0) {
+      inputs = {
+        source,
+        visited,
+        at: now.getTime(),
+        until: sections.nextSnoozeWakeAt ? Date.parse(sections.nextSnoozeWakeAt) : Infinity,
+      };
+    }
     clearTimeout(wake);
     if (listeners.size > 0 && sections.nextSnoozeWakeAt) {
       const delay = Date.parse(sections.nextSnoozeWakeAt) - Date.now() + 50;
@@ -200,14 +210,41 @@ function makeHost(router: AppRouter): Host {
   };
 
   function schedule() {
+    // A data change always wins, even if a route has already queued the update.
+    inputs = undefined;
+    scheduleRoute();
+  }
+
+  function scheduleRoute() {
     if (queued) return;
     queued = true;
     queueMicrotask(() => {
       queued = false;
       if (listeners.size === 0) return;
-      const next = compute();
-      if (snapshot && JSON.stringify(snapshot) === JSON.stringify(next)) return;
-      snapshot = next;
+      const now = Date.now();
+      if (
+        snapshot &&
+        inputs &&
+        now >= inputs.at &&
+        now < inputs.until &&
+        inputs.source === appAtomRegistry.get(sourceAtom) &&
+        inputs.visited === useUiStateStore.getState().threadLastVisitedAtById
+      ) {
+        // Only the route changed. Keep the sidebar rows and their wake timer.
+        const pathname = router.state.location.pathname;
+        const activeThread = readActiveThread();
+        if (
+          snapshot.pathname === pathname &&
+          snapshot.activeThread?.environmentId === activeThread?.environmentId &&
+          snapshot.activeThread?.threadId === activeThread?.threadId
+        )
+          return;
+        snapshot = { ...snapshot, pathname, activeThread };
+      } else {
+        const next = compute();
+        if (snapshot && JSON.stringify(snapshot) === JSON.stringify(next)) return;
+        snapshot = next;
+      }
       for (const listener of [...listeners]) listener();
     });
   }
@@ -217,7 +254,7 @@ function makeHost(router: AppRouter): Host {
     const stops = [
       // Without `immediate`, a derived atom nobody has read is never computed.
       appAtomRegistry.subscribe(sourceAtom, schedule, { immediate: true }),
-      router.subscribe("onResolved", schedule),
+      router.subscribe("onResolved", scheduleRoute),
       useUiStateStore.subscribe((next, previous) => {
         if (next.threadLastVisitedAtById !== previous.threadLastVisitedAtById) schedule();
       }),
@@ -231,6 +268,7 @@ function makeHost(router: AppRouter): Host {
     ];
     return () => {
       for (const unsubscribe of stops) unsubscribe();
+      inputs = undefined;
       clearTimeout(wake);
     };
   };
