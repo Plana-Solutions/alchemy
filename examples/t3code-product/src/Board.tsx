@@ -87,7 +87,8 @@ export const Board = Effect.gen(function* () {
   const desk = yield* Desk;
   return function Board({ path }: { readonly path: string }) {
     const { ready, projects, threads, connections } = UI.useSnapshot();
-    const { showDone } = UI.useStream(desk.preferences) ?? desk.currentPreferences();
+    const saved = UI.useStream(desk.preferences) ?? desk.currentPreferences();
+    const showDone = typeof saved !== "string" && saved.showDone;
     const reports = UI.useStream(desk.reports);
     const project = projects.find((p) => p.projectId === path);
     // Foreman's server starts tasks in its own T3 Code, not in others a person has connected.
@@ -97,6 +98,12 @@ export const Board = Effect.gen(function* () {
       <UI.Page title={project ? `${project.title} board` : "All work"}>
         {project && own && <NewTask project={project} />}
         {!ready && <p className="foreman-muted">Loading your chats…</p>}
+        {saved === "checking" && <p role="status">Checking saved settings…</p>}
+        {saved === "unavailable" && (
+          <p role="alert" className="foreman-alert">
+            Couldn't verify saved settings. Finished work is hidden.
+          </p>
+        )}
         <div className="foreman-board">
           {columns
             .filter(({ title }) => showDone || title !== "Done")

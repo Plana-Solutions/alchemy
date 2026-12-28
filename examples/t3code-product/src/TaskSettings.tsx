@@ -10,6 +10,19 @@ export const TaskSettings = Effect.gen(function* () {
     const saved = UI.useStream(desk.preferences) ?? desk.currentPreferences();
     const [draft, setDraft] = useState<string>();
     const save = UI.useAction((change: PreferencesChange) => desk.change(change));
+    if (typeof saved === "string") {
+      return (
+        <UI.SettingsSection title="Tasks">
+          {saved === "checking" ? (
+            <p role="status">Checking saved settings…</p>
+          ) : (
+            <p role="alert" className="foreman-alert">
+              Couldn't verify saved settings. Reopen settings to check again.
+            </p>
+          )}
+        </UI.SettingsSection>
+      );
+    }
     const instructions = draft ?? saved.instructions;
     return (
       <UI.SettingsSection title="Tasks">

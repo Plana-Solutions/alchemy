@@ -44,11 +44,13 @@ const make = Effect.gen(function* () {
     /** What each agent last said about its work, as it says it. */
     reports: SubscriptionRef.changes(reports) as Stream.Stream<Reports>,
     // A board can reopen before its stream subscription starts.
-    currentPreferences: () => SubscriptionRef.getUnsafe(preferences),
+    currentPreferences: (): Preferences | "checking" =>
+      pending ? "checking" : SubscriptionRef.getUnsafe(preferences),
     preferences: Stream.suspend(() => {
       const read = pending;
       if (!read) return changes;
-      return Stream.mergeEffect(
+      let verified = false;
+      return Stream.merge(
         changes,
         read.pipe(
           Effect.flatMap((saved) =>
@@ -60,7 +62,19 @@ const make = Effect.gen(function* () {
             }),
           ),
           Effect.ignore,
+          Effect.as("unavailable" as const),
+          Stream.fromEffect,
         ),
+      ).pipe(
+        // Suppress the cached replay on reopen. A confirmed save can unblock
+        // the view before the read finishes, even if the read later fails.
+        Stream.filter((value) => {
+          if (verified) return value !== "unavailable";
+          if (value === "unavailable") return pending !== undefined;
+          if (pending || value !== SubscriptionRef.getUnsafe(preferences)) return false;
+          verified = true;
+          return true;
+        }),
       );
     }),
     change: (change: PreferencesChange) =>
