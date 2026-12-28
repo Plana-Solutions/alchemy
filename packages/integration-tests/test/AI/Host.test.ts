@@ -1,5 +1,6 @@
 import * as AI from "@alchemy.run/ai";
 import * as Host from "@alchemy.run/ai/Host";
+import { HostedTypeId, type ProcessService } from "@alchemy.run/ai/Process";
 import * as Domain from "@alchemy.run/domain";
 import { InMemory } from "@alchemy.run/domain/InMemory";
 import { describe, expect, it } from "@alchemy.run/test";
@@ -14,6 +15,7 @@ import { LanguageModel } from "effect/ai";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
@@ -211,6 +213,46 @@ describe("AI: a process hosted beside a model", { tags: ["unit", "local"] }, () 
           { type: "item", seq: 2, item: { type: "assistant", text: "Closed.", toolCalls: [] } },
         ]);
       }).pipe(Effect.provide(deskWith(HelperPlayed)), Effect.provide(RuntimeContext.phantom)),
+  );
+
+  it.effect("a hosted tail upgrade transfers only the cursor and accepts older page replies", () =>
+    Effect.gen(function* () {
+      const hosted = Helper[HostedTypeId];
+      const page = {
+        items: [9, 6].map((seq) => ({ seq, item: { type: "user", text: "private history" } })),
+        next: 4,
+      };
+      const methods = hosted.serve({ get: () => ({ history: () => Effect.succeed(page) }) }, "k");
+      const request = HttpServerRequest.fromWeb(
+        new Request("http://desk/k?tail=2", { headers: { upgrade: "websocket" } }),
+      );
+      for (const legacy of [false, true]) {
+        const replies: unknown[] = [];
+        const cursors: number[] = [];
+        const client = hosted.client(
+          {
+            call: (_, method, ...args) =>
+              Effect.suspend(() => methods[method]!(...(legacy ? args.slice(0, 1) : args))).pipe(
+                Effect.tap((reply) =>
+                  Effect.sync(() => {
+                    replies.push(reply);
+                  }),
+                ),
+              ),
+            connect: (_, attachment) => {
+              cursors.push(JSON.parse(attachment).after);
+              return Effect.succeed(HttpServerResponse.empty());
+            },
+          },
+          () => undefined,
+        ) as ProcessService;
+        const session = client.get("k");
+        yield* session.serve(request).pipe(Effect.scoped);
+        expect(cursors).toEqual([5]);
+        expect(replies).toEqual([{ ok: legacy ? page : 5 }]);
+        expect(yield* session.history({ order: "desc", take: 2 })).toEqual(page);
+      }
+    }).pipe(Effect.provide(RuntimeContext.phantom)),
   );
 
   it.effect("a session hosted in memory has no object to hold a socket", () =>

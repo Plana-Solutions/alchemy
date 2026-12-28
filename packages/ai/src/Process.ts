@@ -1492,7 +1492,14 @@ const hostedAs = (name: string): Hosted => {
         withdraw: (id: string) => answer(session.withdraw(id)),
         interrupt: () => answer(session.interrupt),
         status: () => answer(session.status),
-        history: (options?: HistoryOptions) => answer(session.history(options)),
+        history: (options?: HistoryOptions, projection?: "tail") => {
+          const page = session.history(options);
+          // A socket upgrade needs only the cursor. Keep the existing method so
+          // an older instance can ignore the second argument and return a page.
+          return answer<SessionPage | number>(
+            projection === "tail" ? Effect.map(page, tailCursor) : page,
+          );
+        },
         exists: () => answer(service["~exists"]?.(key) ?? Effect.succeed(true)),
         // A session's state, as it is stored: the caller holds its schema.
         stateGet: (name: string) => answer(Effect.flatMap(stateOf, (store) => store.get(name))),
@@ -1626,7 +1633,7 @@ const hostedAs = (name: string): Hosted => {
             if (connect === undefined) return notServed(request, options);
             return Effect.gen(function* () {
               const after = yield* sessionUpgrade(request, options, (history) =>
-                sure(call<SessionPage>(key, "history", history)),
+                sure(call<SessionPage | number>(key, "history", history, "tail")),
               );
               if (typeof after !== "number") return after;
               const attachment: SessionSocket = {
@@ -1756,11 +1763,16 @@ export const Process = (() =>
     return Object.setPrototypeOf(Declared, key);
   }) as unknown as ProcessConstructor;
 
+const tailCursor = (page: SessionPage) =>
+  page.next === undefined ? 0 : (page.items.at(-1)?.seq ?? 1) - 1;
+
 /** Validate an upgrade before reading the session and resolve its replay cursor. @internal */
 export const sessionUpgrade = Effect.fn(function* (
   request: HttpServerRequest,
   options: ServeOptions | undefined,
-  history: Session["history"],
+  history: (
+    options: HistoryOptions,
+  ) => Effect.Effect<SessionPage | number, HarnessError, RuntimeContext>,
 ) {
   if (request.headers.upgrade?.toLowerCase() !== "websocket")
     return HttpServerResponse.empty({ status: 426, headers: { Upgrade: "websocket" } });
@@ -1776,7 +1788,7 @@ export const sessionUpgrade = Effect.fn(function* (
   const tail = options?.tail ?? asked("tail");
   if (after !== undefined || !tail) return after ?? 0;
   const page = yield* history({ order: "desc", take: tail });
-  return page.next === undefined ? 0 : (page.items.at(-1)?.seq ?? 1) - 1;
+  return typeof page === "number" ? page : tailCursor(page);
 });
 
 /** Apply a session socket’s command permissions before dispatch. @internal */
