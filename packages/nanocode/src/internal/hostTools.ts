@@ -28,6 +28,7 @@ import * as Schema from "effect/Schema";
 import type { AST } from "effect/SchemaAST";
 import type { Contracts } from "nanocode-ts";
 import { failure } from "../Runtime.ts";
+import { makeParameterSnapshots, maxSnapshotChars } from "./parameterSnapshots.ts";
 
 /** The harness's own tool that runs shared Code Mode programs. */
 export const CODEMODE_TOOL = "codemode";
@@ -94,9 +95,6 @@ const isBuiltinInt = (checks: NonNullable<AST["checks"]>): boolean => {
     )
   );
 };
-
-// Bound the two serialized strings kept alive by any single schema.
-const maxSnapshotChars = 8 * 1024;
 
 // Recheck the JSON-relevant parts on every reuse. Field names and literal
 // values occupy their own slots, and child counts delimit objects and unions.
@@ -248,8 +246,7 @@ const independentParameters = (spec: ToolSpec): Contracts.HostTool["parameters"]
   return parameters;
 };
 
-// null marks a successful first use. Only repeated bindings need a snapshot.
-const parameterSchemas = new WeakMap<Schema.Top, { shape: string; json: string } | null>();
+const parameterSchemas = makeParameterSnapshots();
 
 const hostParameters = (spec: ToolSpec): Contracts.HostTool["parameters"] => {
   const schema: Schema.Top | undefined = Object.getOwnPropertyDescriptor(spec, "parameters")?.value;
@@ -283,8 +280,7 @@ const hostParameters = (spec: ToolSpec): Contracts.HostTool["parameters"] => {
   if (cached) return JSON.parse(cached.json);
   const parameters = { ...parametersJsonSchema(spec) };
   const json = JSON.stringify(parameters);
-  if (shape.length + json.length <= maxSnapshotChars) parameterSchemas.set(schema, { shape, json });
-  else parameterSchemas.delete(schema);
+  parameterSchemas.set(schema, { shape, json });
   return parameters;
 };
 
