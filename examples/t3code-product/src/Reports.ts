@@ -64,9 +64,8 @@ export const makeReports = Effect.gen(function* () {
   );
   const verify = Effect.gen(function* () {
     // An interrupted rename may still run. Remove its source before checking
-    // what landed, then never reuse that path for another writer's data.
+    // what landed.
     yield* fs.remove(staging, { force: true });
-    staging = `${file}.next.${crypto.randomUUID()}`;
     return yield* readSnapshot;
   }).pipe(Effect.timeout("250 millis"));
   const failedChecks = new WeakMap<Group, Effect.Error<typeof verify>>();
@@ -109,6 +108,9 @@ export const makeReports = Effect.gen(function* () {
             }),
           ),
         );
+        // Rotate only after verification succeeds. If an interrupted write
+        // reopens the old path after removal, a retry can still clean it up.
+        staging = `${file}.next.${crypto.randomUUID()}`;
         if (pending && saved === pending.json) return Option.some(pending.next);
         const disk =
           saved === undefined ? undefined : yield* Schema.decodeEffect(ReportsFile)(saved);
