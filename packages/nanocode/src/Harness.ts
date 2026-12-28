@@ -646,12 +646,39 @@ function makeEngine(
           reusable: !waitUntil && !recover && !acting && !options.tools.length && !workspace,
         };
         if (entry.active) metric({ type: "resume" });
+        // A paused listener may still need a provisional view if pending()
+        // fails again. GateLog sequence numbers can change across reopen.
+        let replay =
+          entry.paused && snapshot.dirty && followers.size
+            ? new Map<string, Contracts.TurnView>()
+            : undefined;
         for (const row of yield* attempt(() => inbox.list())) {
-          const turn = yield* attempt(() => runtime.turn(name, row.id));
+          let turn = yield* attempt(() => runtime.turn(name, row.id));
           if (turn?.last_seq != null && row.id !== entry.active)
             yield* attempt(() => inbox.clear(row.id));
           else if (!turn)
-            yield* submit(session, row.id, row.text, row.model, row.images, row.files);
+            turn =
+              (yield* submit(session, row.id, row.text, row.model, row.images, row.files)) ?? null;
+          if (replay && row.id !== entry.active) {
+            if (
+              followers.size &&
+              turn?.report.request_id === row.id &&
+              (turn.last_seq != null ||
+                (turn.report.status === "queued" &&
+                  typeof (turn.metadata as { text?: unknown } | null)?.text === "string"))
+            )
+              replay.set(row.id, turn);
+            else replay = undefined;
+          }
+        }
+        // Never infer a withdrawal from an absent inbox row. Replace only
+        // after the new runtime accounted for every previously visible turn.
+        const confirmed = replay;
+        if (confirmed && followers.size && state.queued.every((q) => confirmed.has(q.id))) {
+          const turns = [...confirmed.values()]
+            .filter((turn) => turn.last_seq == null)
+            .sort((a, b) => a.first_seq - b.first_seq);
+          state = { ...state, queued: queued(turns) };
         }
         return session;
       });
@@ -1045,6 +1072,7 @@ function makeEngine(
               submitted = yield* submit(session, id, prompt, sent.model?.modelName, images, files);
             }
             if (entry.paused) {
+              if (submitted) rememberQueueWrite(submitted);
               entry.paused = undefined;
               entry.error = undefined;
               yield* save(entry);

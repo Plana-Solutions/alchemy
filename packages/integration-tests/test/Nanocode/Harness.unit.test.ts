@@ -591,6 +591,73 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
     { timeout: 10000 },
   );
   test.effect(
+    "keeps recovered inbox submissions visible to a listener during paused retry",
+    () =>
+      Effect.gen(function* () {
+        const storage = yield* Storage;
+        const host = Effect.isEffect(storage.sql) ? yield* storage.sql : storage.sql;
+        const joined = yield* Deferred.make<void>();
+        const live = Layer.mergeAll(
+          HarnessLive,
+          RuntimeContext.phantom,
+          cannedLive(Effect.void),
+        ).pipe(
+          Layer.provideMerge(
+            Layer.succeed(Storage, {
+              ...storage,
+              sql: {
+                ...host,
+                transaction: (kind, op, statements, ...args) => {
+                  if (op === "checkpoint") throw new Error("checkpoint unavailable");
+                  const result = host.transaction(kind, op, statements, ...args);
+                  if (op === "inbox" && statements.some(([, id]) => id === "lost"))
+                    return Promise.resolve(result).then(() => {
+                      throw new Error("lost inbox response");
+                    });
+                  return result;
+                },
+              },
+            }),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const session = (yield* Harness({ models: [Canned] })).session("retry-inbox");
+          expect((yield* Effect.flip(session.prompt("first-marker"))).message).toContain(
+            "checkpoint unavailable",
+          );
+          const [events] = yield* Effect.all(
+            [
+              session.events().pipe(
+                Stream.filter((event) => event.type === "status"),
+                Stream.tap(() => Deferred.succeed(joined, undefined)),
+                Stream.take(3),
+                Stream.runCollect,
+              ),
+              Effect.gen(function* () {
+                yield* Deferred.await(joined);
+                const lost = yield* Effect.flip(
+                  session.send("second-marker", { requestId: "lost" }),
+                );
+                expect(lost.message).toContain("lost inbox response");
+                yield* session.send("new", { requestId: "new" });
+              }),
+            ],
+            { concurrency: 2 },
+          );
+          const queued = [{ id: "lost" }, { id: "new" }];
+          expect(events).toMatchObject([
+            { status: "idle", queued: [] },
+            { status: "working", queued },
+            { status: "idle", stopReason: "error", queued },
+          ]);
+          expect(events[2]!.error).toContain("checkpoint unavailable");
+          expect(events[2]!.error).toContain("last known queue");
+          expect(yield* session.status).toMatchObject({ queued });
+        }).pipe(Effect.provide(live));
+      }).pipe(Effect.provide(SqliteStorage(":memory:"))),
+    { timeout: 10000 },
+  );
+  test.effect(
     "withdraw a queued turn and interrupt the active one",
     () =>
       Effect.gen(function* () {
