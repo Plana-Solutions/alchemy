@@ -148,6 +148,75 @@ assert not (local / "file").exists()
 `);
     });
 
+    test("missing state after initialization preserves pending edits and deletions", () => {
+      check(`
+(remote / "file").write_text("original")
+(remote / "gone").touch()
+pull()
+previous = state.read_bytes()
+(local / "file").write_text("pending edit")
+(local / "gone").unlink()
+state.unlink()
+for phase in (pull, push, pull):
+    try:
+        phase()
+    except FileNotFoundError as error:
+        assert "missing workspace sync state" in str(error)
+        with open(STATE + ".lock") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    else:
+        raise AssertionError("lost state was treated as first use")
+    assert not state.exists()
+    assert (local / "file").read_text() == "pending edit"
+    assert not (local / "gone").exists()
+    assert (remote / "file").read_text() == "original"
+    assert (remote / "gone").exists()
+state.write_bytes(previous)
+pull()
+push()
+assert (remote / "file").read_text() == "pending edit"
+assert not (remote / "gone").exists()
+`);
+    });
+
+    test("a failed first save can retry with an empty lock", () => {
+      check(`
+replace = os.replace
+def fail(src, dst):
+    raise OSError("first save failed")
+os.replace = fail
+try:
+    pull()
+except OSError as error:
+    assert str(error) == "first save failed"
+else:
+    raise AssertionError("expected first save failure")
+assert not state.exists() and not (root / "state.new").exists()
+os.replace = replace
+pull()
+assert json.loads(state.read_bytes()) == {}
+push()
+`);
+    });
+
+    test("push requires the pull snapshot even when the lock file also disappeared", () => {
+      check(`
+pull()
+(local / "new").write_text("pending")
+state.unlink()
+(root / "state.lock").unlink()
+for phase in (push, pull):
+    try:
+        phase()
+    except FileNotFoundError:
+        pass
+    else:
+        raise AssertionError("accepted a missing snapshot")
+assert not state.exists() and not (remote / "new").exists()
+assert (local / "new").read_text() == "pending"
+`);
+    });
+
     test("truncated state on restart leaves pending edits and deletions recoverable", () => {
       check(`
 (remote / "file").write_text("original")
@@ -217,11 +286,13 @@ prior = {"file": {
     "local": [0, (local / "file").stat().st_mtime_ns],
 }}
 state.write_text(json.dumps(prior))
+(root / "state.lock").write_bytes(b"")
 (local / "file").write_text("pending")
 pull()
 assert json.loads(state.read_text()) == prior
 push()
 assert (remote / "file").read_text() == "pending"
+assert (root / "state.lock").stat().st_size == 1
 `);
     });
 

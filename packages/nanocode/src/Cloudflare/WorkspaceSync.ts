@@ -94,13 +94,20 @@ def valid_stamp(value):
 
 
 class Sync:
+    def __init__(self, *, require_state=False):
+        self.require_state = require_state
+
     def __enter__(self):
         self.snapshot = None
         self.unchanged = False
         os.makedirs(LOCAL, exist_ok=True)
-        self.lock = open(STATE + ".lock", "w")
+        self.lock = open(STATE + ".lock", "ab", buffering=0)
         try:
             fcntl.flock(self.lock, fcntl.LOCK_EX)
+            # A previous holder may have initialized the workspace while we waited.
+            self.initialized = os.fstat(self.lock.fileno()).st_size > 0
+            if self.require_state:
+                self.mark_initialized()
             self.state = self.load()
         except BaseException:
             self.lock.close()
@@ -112,7 +119,9 @@ class Sync:
         # local edits on pull and forget pending deletions on push.
         try:
             f = open(STATE)
-        except FileNotFoundError:
+        except FileNotFoundError as error:
+            if self.initialized:
+                raise FileNotFoundError(errno.ENOENT, "missing workspace sync state", STATE) from error
             return {}
         # Validate the entire snapshot before either phase can modify files or
         # replace the state. A partial record can look like a changed file.
@@ -134,6 +143,9 @@ class Sync:
             # Only retain a bounded copy of this phase's validated input.
             if len(text) <= 4 * 1024 * 1024 and text.isascii():
                 self.snapshot = text
+            # A valid legacy snapshot also proves initialization, even if the
+            # first sync after an upgrade stops before saving.
+            self.mark_initialized()
             return state
         except ValueError as error:
             raise ValueError(f"invalid workspace sync state in {STATE}") from error
@@ -166,6 +178,15 @@ class Sync:
                     separator = ", "
                 f.write("}")
         os.replace(STATE + ".new", STATE)
+        self.mark_initialized()
+
+    def mark_initialized(self):
+        # An empty lock is valid on first use and in older workspaces. Only
+        # record a completed atomic save so an interrupted setup can retry.
+        if not self.initialized:
+            if self.lock.write(b"1") != 1:
+                raise OSError(errno.EIO, "could not mark workspace sync state")
+            self.initialized = True
 
 
 def pull():
@@ -191,7 +212,8 @@ def pull():
 
 
 def push():
-    sync = Sync()
+    # Pull already committed a snapshot before starting the command.
+    sync = Sync(require_state=True)
     with sync as state:
         local = files(LOCAL)
 
