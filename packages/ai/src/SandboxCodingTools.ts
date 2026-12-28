@@ -190,7 +190,20 @@ export const Edit = AI.Edit.make(
             }
           }
         }
-        for (; at >= 0; at = find(at + width)) found++;
+        if (width === 1) {
+          // Count two matches per loop to reduce interpreter overhead.
+          // Each match ends at the next search offset, and a miss gives -1 + 1 = 0.
+          let end = at + 1;
+          while (end) {
+            found++;
+            const next = find(end) + 1;
+            if (!next) break;
+            found++;
+            end = find(next) + 1;
+          }
+        } else {
+          for (; at >= 0; at = find(at + width)) found++;
+        }
       }
       if (width === 0 || found !== 1) {
         return yield* Effect.fail(

@@ -26,9 +26,12 @@ describe("Sandbox edit", { tags: ["unit"] }, () => {
           }),
         );
 
+      const csv = Array.from({ length: 1_500 }, (_, i) => "," + i).join("");
       for (const [text, oldText, count] of [
         ["abc", "x", 0],
         ["aaaaa", "aa", 2],
+        [csv, ",", 1_500],
+        [csv + ",", ",", 1_501],
         ["id,price,value\n" + "1,3,44,55\n".repeat(1_000) + "end,", ",", 3_003],
         [",".repeat(8_191) + "x,,", ",", 8_193],
         [(",".repeat(2_047) + "x").repeat(3), ",", 6_141],
