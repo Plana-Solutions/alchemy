@@ -80,20 +80,3 @@ index 7c415e64bc7d5b2a606977630514617391379bde..95391b4efb442f27e67a2db9ff6c83d4
                      );
                      let response_duration_ns = elapsed_ns();
                      return Ok(ResponseOutcome {
-diff --git a/crates/core/image/src/lib.rs b/crates/core/image/src/lib.rs
-index 8e2feadc8e1e242988101fcc1edc5fcc0a441d9f..9e5242a6e9d586595a73ca18bb590bd9fe86dcd7 100644
---- a/crates/core/image/src/lib.rs
-+++ b/crates/core/image/src/lib.rs
-@@ -53,7 +53,11 @@ const MAX_PROMPT_IMAGE_DECODE_BYTES: u64 = 40 * 1024 * 1024;
- #[cfg(not(target_family = "wasm"))]
- const MAX_PROMPT_IMAGE_DECODE_BYTES: u64 = 512 * 1024 * 1024;
- const MAX_IMAGE_CACHE_ENTRIES: usize = 32;
--const MAX_IMAGE_CACHE_BYTES: usize = 64 * 1024 * 1024;
-+const MAX_IMAGE_CACHE_BYTES: usize = if cfg!(target_family = "wasm") {
-+    2 * 1024 * 1024
-+} else {
-+    64 * 1024 * 1024
-+};
- 
- const HIGH_DETAIL_LIMITS: PromptImageResizeLimits = PromptImageResizeLimits {
-     max_dimension: 2048,
