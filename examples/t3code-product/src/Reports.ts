@@ -74,6 +74,15 @@ export const makeReports = Effect.gen(function* () {
     );
   });
 
+  // The caller can be interrupted as soon as the report is published. Check
+  // what actually committed even on interruption, without shielding file I/O.
+  const releaseCovered = Effect.fnUntraced(function* (threadId: string) {
+    const history = reading.get(threadId);
+    if (!history) return;
+    const saved = (yield* SubscriptionRef.get(reports))[threadId];
+    if (saved && history.at <= saved.at) yield* Deferred.succeed(history.covered, undefined);
+  });
+
   yield* T3Code.tools(
     McpServer.toolkit(Tools).pipe(
       Layer.provide(
@@ -82,9 +91,10 @@ export const makeReports = Effect.gen(function* () {
             const { threadId } = yield* T3Code.Caller;
             if (!threadId) return "Nobody can see this report. Carry on with the task.";
             const at = DateTime.formatIso(yield* DateTime.now);
-            yield* Effect.orDie(save([{ threadId, text, at }], "progress"));
-            const history = reading.get(threadId);
-            if (history && history.at <= at) yield* Deferred.succeed(history.covered, undefined);
+            yield* save([{ threadId, text, at }], "progress").pipe(
+              Effect.ensuring(releaseCovered(threadId)),
+              Effect.orDie,
+            );
             return "The report is saved. Carry on with the task.";
           }),
         }),
