@@ -29,7 +29,7 @@ build() {
   ln -s "../sdk/$1.wasm" "../unbounded/$1.wasm"
 }
 build base
-git -C ../nanocodex apply "$bench/../nanocodex/07-code-output.patch"
+git -C ../nanocodex apply "$bench/code-output.patch"
 build replay
 git apply "$bench/report.patch"
 node bench/memory/run.ts --scenarios tool --tool 1,2,3,4 --budgets 64 --repeat 5 \
