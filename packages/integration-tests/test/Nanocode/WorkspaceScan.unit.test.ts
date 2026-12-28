@@ -94,7 +94,7 @@ pull()
 (local / "file").write_text("unsaved edit")
 previous = state.read_bytes()
 load = json.load
-def fail(f):
+def fail(f, **kwargs):
     f.read(1)
     raise OSError(errno.EIO, "state read failed")
 json.load = fail
@@ -139,6 +139,83 @@ pull()
 push()
 assert not (remote / "file").exists()
 assert not (local / "file").exists()
+`);
+    });
+
+    test("truncated state on restart leaves pending edits and deletions recoverable", () => {
+      check(`
+(remote / "file").write_text("original")
+(remote / "gone").touch()
+pull()
+previous = state.read_bytes()
+(local / "file").write_text("pending edit")
+(local / "gone").unlink()
+state.write_bytes(previous[:-1])
+try:
+    pull()
+except ValueError as error:
+    assert "invalid workspace sync state" in str(error)
+    with open(STATE + ".lock") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+else:
+    raise AssertionError("pull accepted truncated state")
+assert state.read_bytes() == previous[:-1]
+assert (local / "file").read_text() == "pending edit"
+assert not (local / "gone").exists()
+state.write_bytes(previous)
+pull()
+push()
+assert (remote / "file").read_text() == "pending edit"
+assert not (remote / "gone").exists()
+`);
+    });
+
+    test("invalid records stop both phases before any transfers or state writes", () => {
+      check(`
+(remote / "file").write_text("original")
+(local / "file").write_text("pending edit")
+pair = [0, -1]
+entry = {"remote": pair, "local": pair}
+record = json.dumps(entry)
+invalid = [
+    b"", bytes([255]), b"null", b"[]",
+    ('{"a": ' + record + ', "a": ' + record + '}').encode(),
+    json.dumps({"../other": entry}).encode(),
+    json.dumps({"late": {"local": pair}}).encode(),
+    json.dumps({"late": {"remote": pair}}).encode(),
+]
+for value in [None, "bad", [], [1], [1, 2, 3], [True, 1], [-1, 1], [1, 0.5]]:
+    invalid.append(json.dumps({"late": {"local": value, "remote": pair}}).encode())
+for phase in (pull, push):
+    for data in invalid:
+        state.write_bytes(data)
+        try:
+            phase()
+        except ValueError as error:
+            assert "invalid workspace sync state" in str(error)
+        else:
+            raise AssertionError("accepted invalid state")
+        assert state.read_bytes() == data and not (root / "state.new").exists()
+        assert (local / "file").read_text() == "pending edit"
+        assert (remote / "file").read_text() == "original"
+`);
+    });
+
+    test("first run and legacy size and timestamp pairs preserve later edits", () => {
+      check(`
+(remote / "file").touch()
+pull()
+assert (local / "file").exists()
+prior = {"file": {
+    "remote": [0, (remote / "file").stat().st_mtime_ns],
+    "local": [0, (local / "file").stat().st_mtime_ns],
+}}
+state.write_text(json.dumps(prior))
+(local / "file").write_text("pending")
+pull()
+assert json.loads(state.read_text()) == prior
+push()
+assert (remote / "file").read_text() == "pending"
 `);
     });
 

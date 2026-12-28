@@ -79,6 +79,20 @@ def each(work, items):
         return list(pool.map(work, items))
 
 
+def state_object(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate key")
+    return obj
+
+
+def valid_stamp(value):
+    if not isinstance(value, list) or len(value) != 2:
+        return False
+    size, mtime = value
+    return type(size) is int and size >= 0 and type(mtime) is int
+
+
 class Sync:
     def __enter__(self):
         os.makedirs(LOCAL, exist_ok=True)
@@ -98,11 +112,25 @@ class Sync:
             f = open(STATE)
         except FileNotFoundError:
             return {}
-        with f:
-            try:
-                return json.load(f)
-            except ValueError:
-                return {}
+        # Validate the entire snapshot before either phase can modify files or
+        # replace the state. A partial record can look like a changed file.
+        try:
+            with f:
+                state = json.load(f, object_pairs_hook=state_object)
+            if not isinstance(state, dict):
+                raise ValueError("expected a file map")
+            invalid_parts = {"", ".", ".."}
+            for rel, entry in state.items():
+                if chr(0) in rel or not invalid_parts.isdisjoint(rel.split("/")):
+                    raise ValueError("invalid relative path")
+                if not rel.isascii():
+                    os.fsencode(rel)  # Reject names the filesystem cannot represent.
+                if (not isinstance(entry, dict) or len(entry) != 2 or
+                        not valid_stamp(entry.get("local")) or not valid_stamp(entry.get("remote"))):
+                    raise ValueError(f"invalid metadata for {rel!r}")
+            return state
+        except ValueError as error:
+            raise ValueError(f"invalid workspace sync state in {STATE}") from error
 
     def __exit__(self, *_):
         with self.lock:
