@@ -869,6 +869,62 @@ describe("T3Code.Client", { tags: ["local", "provider:t3code"] }, () => {
   });
 
   test(
+    "starting a chat with an explicit model skips the shell snapshot",
+    Effect.gen(function* () {
+      let shellReads = 0;
+      const Launch = RpcGroup.make(
+        Rpc.make("orchestration.launchThread", {
+          payload: {
+            modelSelection: Schema.Struct({
+              instanceId: Schema.Literal("echo"),
+              model: Schema.Literal("chosen"),
+            }),
+          },
+          success: Schema.Struct({ threadId: Schema.String }),
+        }),
+      );
+      const server = yield* Layer.build(
+        HttpRouter.serve(
+          Layer.mergeAll(
+            HttpRouter.add(
+              "GET",
+              "/api/orchestration/shell",
+              Effect.sync(() => {
+                shellReads++;
+                return HttpServerResponse.jsonUnsafe({ projects: [], threads: [] });
+              }),
+            ),
+            HttpRouter.add(
+              "POST",
+              "/api/auth/websocket-ticket",
+              HttpServerResponse.jsonUnsafe({ ticket: "ticket" }),
+            ),
+            RpcServer.layerHttp({ group: Launch, path: "/ws" }).pipe(
+              Layer.provide([
+                Launch.toLayer({
+                  "orchestration.launchThread": () => Effect.succeed({ threadId: "chat" }),
+                }),
+                RpcSerialization.layerJson,
+              ]),
+            ),
+          ),
+        ).pipe(Layer.provideMerge(NodeHttpServer.layerTest)),
+      );
+      const { address } = Context.get(server, HttpServer.HttpServer);
+      const { port } = address as { readonly port: number };
+      const client = yield* clientAt(`http://127.0.0.1:${port}`, "");
+      const id = yield* client.startThread({
+        projectId: "project",
+        prompt: "Hello",
+        model: { instanceId: "echo", model: "chosen" },
+      });
+      expect(id).toBe("chat");
+      expect(shellReads).toBe(0);
+    }).pipe(Effect.scoped),
+    { timeout: 30_000 },
+  );
+
+  test(
     "what an agent sends in passing isn't among the messages",
     Effect.gen(function* () {
       const item = (type: string, text: string, more: object = {}) => ({
