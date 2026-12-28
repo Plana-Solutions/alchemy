@@ -529,18 +529,29 @@ export interface ToolResult {
  * @internal
  */
 export const mcpToolResult = (result: McpSchema.CallToolResult): ToolResult => {
-  const blocks: Array<ToolContent> = [];
+  const lines: string[] = [];
+  let blocks: ToolContent[] | undefined;
+  const appendText = (text: string) => {
+    lines.push(text);
+    blocks?.push({ type: "text", text });
+  };
+  // Text-only results return just the joined string. Materialize earlier
+  // text blocks once, when the first media item makes their order matter.
+  const appendMedia = (media: ToolContent) => {
+    blocks ??= lines.map((text) => ({ type: "text", text }));
+    blocks.push(media);
+  };
   for (const block of result.content) {
     if (block.type === "text") {
-      blocks.push({ type: "text", text: block.text });
+      appendText(block.text);
     } else if (block.type === "image") {
-      blocks.push({
+      appendMedia({
         type: "image",
         mediaType: block.mimeType,
         data: typeof block.data === "string" ? block.data : bytesToBase64(block.data),
       });
     } else if (block.type === "audio") {
-      blocks.push({
+      appendMedia({
         type: "file",
         mediaType: block.mimeType,
         data: typeof block.data === "string" ? block.data : bytesToBase64(block.data),
@@ -551,9 +562,9 @@ export const mcpToolResult = (result: McpSchema.CallToolResult): ToolResult => {
       const data = typeof blob === "string" ? blob : bytesToBase64(blob);
       const fileName = uri.slice(uri.lastIndexOf("/") + 1) || undefined;
       if (mediaType.startsWith("image/")) {
-        blocks.push({ type: "image", mediaType, data });
+        appendMedia({ type: "image", mediaType, data });
       } else {
-        blocks.push({
+        appendMedia({
           type: "file",
           mediaType,
           data,
@@ -561,20 +572,17 @@ export const mcpToolResult = (result: McpSchema.CallToolResult): ToolResult => {
         });
       }
     } else if (block.type === "resource" && "text" in block.resource) {
-      blocks.push({ type: "text", text: block.resource.text });
+      appendText(block.resource.text);
     } else {
-      blocks.push({ type: "text", text: JSON.stringify(block) });
+      appendText(JSON.stringify(block));
     }
   }
-  const hasMedia = blocks.some((block) => block.type !== "text");
   const text =
-    blocks
-      .flatMap((block) => (block.type === "text" ? [block.text] : []))
-      .join("\n") ||
+    lines.join("\n") ||
     (result.structuredContent !== undefined ? JSON.stringify(result.structuredContent) : "");
   return {
     text,
-    ...(hasMedia ? { content: blocks } : {}),
+    ...(blocks ? { content: blocks } : {}),
     ...(result.isError !== true && result.structuredContent !== undefined
       ? { structured: result.structuredContent }
       : {}),

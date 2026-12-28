@@ -126,6 +126,34 @@ describe("Multimodal AI.Tool and MCP adapters", { tags: ["unit"] }, () => {
     }),
   );
 
+  test.effect("MCP text keeps blank lines and its position around the first media block", () =>
+    Effect.sync(() => {
+      const prefix = [
+        { type: "text" as const, text: "first" },
+        { type: "text" as const, text: "" },
+      ];
+      const last = { type: "text" as const, text: "last" };
+      const plain = mcpToolResult(new McpSchema.CallToolResult({ content: [...prefix, last] }));
+      expect(plain.text).toBe("first\n\nlast");
+      expect(plain).not.toHaveProperty("content");
+      const mixed = mcpToolResult(
+        new McpSchema.CallToolResult({
+          content: [
+            ...prefix,
+            { type: "image", mimeType: "image/png", data: base64ToBytes(PIXEL_B64) },
+            last,
+          ],
+        }),
+      );
+      expect(mixed.text).toBe(plain.text);
+      expect(mixed.content).toEqual([
+        ...prefix,
+        { type: "image", mediaType: "image/png", data: PIXEL_B64 },
+        last,
+      ]);
+    }),
+  );
+
   test.effect("mcpToolResult handles audio, image resources, text resources, errors, and plain JSON safety", () =>
     Effect.sync(() => {
       // Plain JSON with a fake brand string must never impersonate a ToolOutput envelope.
