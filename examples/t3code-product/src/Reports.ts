@@ -12,7 +12,6 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { Reports } from "./Api.ts";
-import { writeWhole } from "./writeWhole.ts";
 
 const ReportsFile = Schema.fromJsonString(Reports);
 // Loading validates the whole map. Each new report is also plain JSON, so
@@ -55,25 +54,31 @@ export const makeReports = Effect.gen(function* () {
   // Even a single save can be interrupted after rename. Mark the old
   // snapshot until a successful publication replaces it.
   const uncertain = new WeakSet<Reports>();
-  const verify = Effect.suspend(() => fs.readFileString(file)).pipe(
+  let staging = `${file}.next`;
+  const readSnapshot = Effect.suspend(() => fs.readFileString(file)).pipe(
     Effect.retry({ times: 1 }),
     Effect.catchIf(
       (error) => error.reason?._tag === "NotFound",
       () => Effect.succeed(undefined),
     ),
-    Effect.timeout("250 millis"),
   );
+  const verify = Effect.gen(function* () {
+    // An interrupted rename may still run. Remove its source before checking
+    // what landed, then never reuse that path for another writer's data.
+    yield* fs.remove(staging, { force: true });
+    staging = `${file}.next.${crypto.randomUUID()}`;
+    return yield* readSnapshot;
+  }).pipe(Effect.timeout("250 millis"));
   const failedChecks = new WeakMap<Group, Effect.Error<typeof verify>>();
   const writeGroup = Effect.fnUntraced(function* (current: Reports, group: Group) {
     const size = group.size;
     const next = { ...current, ...Object.fromEntries(group) };
-    // Stage as in writeWhole, but discard this snapshot if a peer cancelled
-    // during encoding or writing.
+    // Discard this snapshot if a peer cancelled during encoding or writing.
     const json = yield* encodeSnapshot(next);
-    yield* fs.writeFileString(`${file}.next`, json);
+    yield* fs.writeFileString(staging, json);
     if (group.size !== size) return;
     publishing.set(group, { json, base: current, next });
-    yield* fs.rename(`${file}.next`, file);
+    yield* fs.rename(staging, file);
     return next;
   });
 
@@ -138,7 +143,8 @@ export const makeReports = Effect.gen(function* () {
         if (saved) return Option.some(saved);
       }
       const next = { ...current, [threadId]: report };
-      yield* writeWhole(fs, file, yield* encodeSnapshot(next));
+      yield* fs.writeFileString(staging, yield* encodeSnapshot(next));
+      yield* fs.rename(staging, file);
       if (group && pending) publishing.delete(group);
       return Option.some(next);
     });
