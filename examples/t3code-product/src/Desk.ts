@@ -44,8 +44,12 @@ const make = Effect.gen(function* () {
     preferences: SubscriptionRef.changes(preferences) as Stream.Stream<Preferences>,
     change: (change: PreferencesChange) =>
       saving.withPermit(
-        Effect.flatMap(api.changePreferences({ payload: change }), (saved) =>
-          SubscriptionRef.set(preferences, saved),
+        // A canceled PATCH can still commit. Let an active save finish before
+        // releasing the permit, but keep waiting edits interruptible.
+        api.changePreferences({ payload: change }).pipe(
+          Effect.timeout("10 seconds"),
+          Effect.flatMap((saved) => SubscriptionRef.set(preferences, saved)),
+          Effect.uninterruptible,
         ),
       ),
     /** Starts a chat with the standing instructions and opens it. */
