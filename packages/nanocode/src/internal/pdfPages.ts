@@ -47,9 +47,9 @@ export const pdfPagesClient =
           // The decoder owns the bytes. Reuse its exact range when backed by
           // an ordinary ArrayBuffer, as required by fetch.
           const body =
-            bytes.buffer instanceof ArrayBuffer
-              ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-              : bytes.slice();
+            bytes.buffer instanceof ArrayBuffer && bytes.buffer.byteLength === bytes.byteLength
+              ? new Uint8Array(bytes.buffer)
+              : new Uint8Array(bytes);
           return bound.fetch("https://pdf-pages/" + (images ? "?images=1" : ""), {
             method: "POST",
             body,
