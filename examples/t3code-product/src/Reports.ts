@@ -2,6 +2,7 @@ import * as T3Code from "@alchemy.run/t3code";
 import { ServerHost } from "alchemy/Runtime/ServerHost";
 import { McpServer, Tool, Toolkit } from "effect/ai";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -55,20 +56,34 @@ export const makeReports = Effect.gen(function* () {
   // snapshot until a successful publication replaces it.
   const uncertain = new WeakSet<Reports>();
   let staging = `${file}.next`;
-  const readSnapshot = Effect.suspend(() => fs.readFileString(file)).pipe(
-    Effect.retry({ times: 1 }),
-    Effect.catchIf(
-      (error) => error.reason?._tag === "NotFound",
-      () => Effect.succeed(undefined),
-    ),
-  );
-  const verify = Effect.gen(function* () {
-    // An interrupted rename may still run. Remove its source before checking
-    // what landed.
-    yield* fs.remove(staging, { force: true });
-    return yield* readSnapshot;
-  }).pipe(Effect.timeout("250 millis"));
-  const failedChecks = new WeakMap<Group, Effect.Error<typeof verify>>();
+  const readSnapshot = Effect.suspend(() => fs.readFileString(file));
+  const readGroup = Effect.gen(function* () {
+    // One stalled check can fail every waiter after a successful rename.
+    // Start the one retry on error or halfway through the read budget,
+    // keeping the first read eligible to succeed until the shared deadline.
+    const retry = yield* Deferred.make<void>();
+    return yield* Effect.race(
+      readSnapshot.pipe(Effect.tapError(() => Deferred.succeed(retry, undefined))),
+      Deferred.await(retry).pipe(Effect.timeoutOption("125 millis"), Effect.andThen(readSnapshot)),
+    );
+  });
+  const verify = (shared: boolean) =>
+    Effect.gen(function* () {
+      // An interrupted rename may still run. Remove its source before checking
+      // what landed.
+      yield* fs.remove(staging, { force: true });
+      return yield* (shared ? readGroup : readSnapshot.pipe(Effect.retry({ times: 1 }))).pipe(
+        Effect.catchCauseIf(
+          (cause) =>
+            cause.reasons.length > 0 &&
+            cause.reasons.every(
+              (reason) => reason._tag === "Fail" && reason.error.reason?._tag === "NotFound",
+            ),
+          () => Effect.succeed(undefined),
+        ),
+      );
+    }).pipe(Effect.timeout("250 millis"));
+  const failedChecks = new WeakMap<Group, Effect.Error<ReturnType<typeof verify>>>();
   const writeGroup = Effect.fnUntraced(function* (current: Reports, group: Group) {
     const size = group.size;
     const next = { ...current, ...Object.fromEntries(group) };
@@ -101,7 +116,7 @@ export const makeReports = Effect.gen(function* () {
         // failed check so the remaining peers don't each wait for a timeout.
         const failed = group && failedChecks.get(group);
         if (failed) return yield* Effect.fail(failed);
-        const saved = yield* verify.pipe(
+        const saved = yield* verify(!!pending).pipe(
           Effect.tapError((error) =>
             Effect.sync(() => {
               if (group) failedChecks.set(group, error);
