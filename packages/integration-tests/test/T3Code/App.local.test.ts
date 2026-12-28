@@ -927,7 +927,17 @@ describe("T3Code.Client", { tags: ["local", "provider:t3code"] }, () => {
             ]),
           ),
         ),
-      ).pipe(Layer.provideMerge(NodeHttpServer.layerTest)),
+      ).pipe(
+        Layer.provideMerge(
+          // On Bun, shutdown can stall as a WebSocket closes. The test has
+          // already consumed its events when this fixture starts draining.
+          NodeHttpServer.layer(http.createServer, {
+            host: "127.0.0.1",
+            port: 0,
+            gracefulShutdownTimeout: "100 millis",
+          }),
+        ),
+      ),
     );
     const { address } = Context.get(server, HttpServer.HttpServer);
     const { port } = address as { readonly port: number };
