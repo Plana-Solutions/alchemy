@@ -1299,12 +1299,13 @@ function makeEngine(
                   () => runtime.cancel(name, id, {}),
                   inbox.clear,
                 );
-                const removed = result.dequeued || result.turn?.report.status === "cancelled";
+                const removed =
+                  result.dequeued ||
+                  (result.turn?.report.request_id === id &&
+                    result.turn.report.status === "cancelled" &&
+                    result.turn.last_seq != null);
                 if (removed) {
-                  yield* afterQueueWrite(
-                    attempt(() => inbox.clear(id)),
-                    id,
-                  );
+                  yield* afterQueueWrite(snapshot.clearWithdrawal(id, inbox.clear), id);
                   const waiter = waiters.get(id);
                   if (waiter)
                     Deferred.doneUnsafe(

@@ -44,6 +44,12 @@ export const queueSnapshot = (name: string, publish: (turns: Contracts.TurnView[
       const index = queue.findLastIndex((q) => (order.get(q) ?? -1) <= change.first_seq);
       return queue.toSpliced(index + 1, 0, row);
     },
+    // Retry only the idempotent inbox delete, while the session lock still
+    // excludes another send with this ID. Keep the first error either way.
+    clearWithdrawal: (id: string, clear: (id: string) => Promise<unknown>) => {
+      const remove = Effect.tryPromise({ try: () => clear(id), catch: failure });
+      return remove.pipe(Effect.tapError(() => Effect.ignore(remove)));
+    },
     // A rejected withdrawal may have committed. Without cleanup a fresh
     // runtime can replay it from the inbox, even if nobody was listening.
     recover: (
@@ -61,7 +67,7 @@ export const queueSnapshot = (name: string, publish: (turns: Contracts.TurnView[
         const cancelled = turn.report.status === "cancelled";
         remember(cancelled ? id : turn);
         if (cancelled && turn.last_seq != null && clearCancelled)
-          yield* Effect.tryPromise({ try: () => clearCancelled(id), catch: failure });
+          yield* snapshot.clearWithdrawal(id, clearCancelled);
         // A lookup or cleanup error must not replace the original write error.
       }).pipe(Effect.ignore),
     flush: (runtime: Reader) => (snapshot.dirty ? snapshot.refresh(runtime) : Effect.void),

@@ -140,7 +140,22 @@ describe("Nanocode queue snapshots", { tags: ["unit", "provider:nanocode"] }, ()
         );
         expect(yield* Effect.flip(failed)).toBe("lost cancellation");
       }
-      expect(cleared).toEqual(["take", "cleanup"]);
+      expect(cleared).toEqual(["take", "cleanup", "cleanup"]);
+    }),
+  );
+  test.effect("a confirmed withdrawal retries just the delete and preserves its first error", () =>
+    Effect.gen(function* () {
+      const snapshot = queueSnapshot("queue", () => {});
+      for (const persistent of [false, true]) {
+        const attempts: string[] = [];
+        const cleanup = snapshot.clearWithdrawal("take", async (id) => {
+          attempts.push(id);
+          if (attempts.length === 1) throw new Error("first cleanup failed");
+          if (persistent) throw new Error("second cleanup failed");
+        });
+        expect((yield* Effect.flip(cleanup)).message).toBe("first cleanup failed");
+        expect(attempts).toEqual(["take", "take"]);
+      }
     }),
   );
 });
