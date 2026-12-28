@@ -48,9 +48,14 @@ WebAssembly.compile = () => {
   return pending.promise;
 };
 try {
+  // A caller interrupted before the first microtask should never start a read.
+  const immediate = await cancelWaiter();
+  assert.equal(reads, 0);
+
   // No owners remain when this read completes. Reopen before its cleanup runs.
   const controller = new AbortController();
   const abandoned = open(controller.signal);
+  await Promise.resolve();
   controller.abort();
   await assert.rejects(abandoned);
   assert.equal(reads, 1);
@@ -65,6 +70,7 @@ try {
     await setImmediate();
     globalThis.gc!();
   }
+  assert.equal(immediate.deref(), undefined);
   assert.equal(cancelled.deref(), undefined);
   assert.equal(reads, 2);
   assert.equal(compiles, 1);

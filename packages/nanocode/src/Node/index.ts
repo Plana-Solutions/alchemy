@@ -27,6 +27,13 @@ const loadModule = async (signal: AbortSignal) => {
   const cached = compiled?.deref();
   if (cached) return cached;
 
+  // Let same-turn cancellations settle before the first live caller starts I/O.
+  // An existing load must be joined immediately, even if it is about to fail.
+  if (!compiling) {
+    await Promise.resolve();
+    signal.throwIfAborted();
+  }
+
   // A reaction on the shared promise would retain a cancelled request until
   // compilation finishes. Give each waiter a detachable promise instead.
   const active = compiling;
