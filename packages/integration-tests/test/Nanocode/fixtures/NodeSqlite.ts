@@ -1,18 +1,53 @@
 import { strict as assert } from "node:assert";
-import { createHook } from "node:async_hooks";
+import { AsyncLocalStorage, createHook } from "node:async_hooks";
 import { registerHooks } from "node:module";
+import { setImmediate } from "node:timers/promises";
 import { SqliteStorage } from "@alchemy.run/nanocode/Node";
 import { Storage } from "@alchemy.run/nanocode/Runtime";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 
-const open = () =>
+const open = (signal?: AbortSignal) =>
   Effect.runPromise(
     Effect.map(Storage, (store) => store.module()).pipe(
       Effect.provide(SqliteStorage(":memory:")),
       Effect.result,
     ),
+    { signal },
   );
+
+// Cancelling a waiter must release its request even while the first load is pending.
+const context = new AsyncLocalStorage<object>();
+async function cancelWaiter() {
+  const request = {};
+  const controller = new AbortController();
+  const waiting = context.run(request, () => open(controller.signal));
+  controller.abort();
+  await assert.rejects(waiting);
+  return new WeakRef(request);
+}
+
+const compile = WebAssembly.compile;
+const started = Promise.withResolvers<void>();
+const pending = Promise.withResolvers<WebAssembly.Module>();
+WebAssembly.compile = () => {
+  started.resolve();
+  return pending.promise;
+};
+try {
+  const loading = open();
+  await started.promise;
+  const cancelled = await cancelWaiter();
+  for (let i = 0; i < 5; i++) {
+    await setImmediate();
+    globalThis.gc!();
+  }
+  assert.equal(cancelled.deref(), undefined);
+  pending.reject(new WebAssembly.CompileError("synthetic compilation failure"));
+  assert.ok(Result.isFailure(await loading));
+} finally {
+  WebAssembly.compile = compile;
+}
 
 // A synchronous loader hook can open another store before the first read starts.
 const failure = new Error("synthetic WASM resolution failure");

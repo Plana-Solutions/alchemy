@@ -9,9 +9,10 @@ const compile = async () =>
     await readFile(new URL(import.meta.resolve("nanocode-ts/nanocode_wasm.wasm"))),
   );
 
+type Waiter = (result: Promise<WebAssembly.Module>) => void;
 let compiled: WeakRef<WebAssembly.Module> | undefined;
-let compiling: Promise<WebAssembly.Module> | undefined;
-const loadModule = async () => {
+let compiling: Set<Waiter> | undefined;
+const loadModule = async (signal: AbortSignal) => {
   // Reusing the compiled module on Bun changes the GateLog key on reopen.
   if (process.versions.bun) return compile();
 
@@ -20,18 +21,28 @@ const loadModule = async () => {
   const cached = compiled?.deref();
   if (cached) return cached;
 
-  // Promise creation can itself run a synchronous Node hook that opens a store.
-  // Check for a competing load after allocation and publish before resolving the file.
-  const pending = Promise.withResolvers<WebAssembly.Module>();
-  if (compiling) return compiling;
-  compiling = pending.promise;
+  // A reaction on the shared promise would retain a cancelled request until
+  // compilation finishes. Give each waiter a detachable promise instead.
+  const active = compiling;
+  if (active) {
+    return new Promise<WebAssembly.Module>((resolve) => {
+      active.add(resolve);
+      signal.addEventListener("abort", () => active.delete(resolve), { once: true });
+    });
+  }
+
+  // Publish before any promise or file hook can reenter.
+  const waiters = new Set<Waiter>();
+  compiling = waiters;
+  const result = compile();
   try {
-    pending.resolve(compile());
-    const module = await compiling;
+    const module = await result;
     compiled = new WeakRef(module);
     return module;
   } finally {
     compiling = undefined;
+    for (const resolve of waiters) resolve(result);
+    waiters.clear();
   }
 };
 

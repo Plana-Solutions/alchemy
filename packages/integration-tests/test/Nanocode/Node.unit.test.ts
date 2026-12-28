@@ -5,10 +5,10 @@ import { describe, test } from "@alchemy.run/test";
 import * as Effect from "effect/Effect";
 
 describe("Nanocode Node SQLite", { tags: ["unit", "provider:nanocode"] }, () => {
-  test.effect("reentrant opens share the same module load and retry", () =>
+  test.effect("reentrant opens share the module load and release cancelled waiters", () =>
     Effect.promise(async () => {
       const script = fileURLToPath(new URL("./fixtures/NodeSqlite.ts", import.meta.url));
-      await promisify(execFile)("node", [script], { timeout: 10000 });
+      await promisify(execFile)("node", ["--expose-gc", script], { timeout: 10000 });
     }),
   );
 });
