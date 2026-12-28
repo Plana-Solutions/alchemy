@@ -122,6 +122,28 @@ export const Write = AI.Write.make(
   ),
 );
 
+// A single code unit cannot straddle a block boundary. Allow a short header,
+// then look once for a dense repeating block of 1,024 to 2,048 code units.
+const repeatedPrefix = (text: string, needle: string, first: number) => {
+  if (needle.length !== 1 || first < 0 || text.length - first < 5120) return;
+  const start = first + 1024;
+  const sample = text.slice(start, start + 4096);
+  const size = sample.indexOf(sample.slice(0, 2048), 1024);
+  if (size < 0) return;
+
+  const block = sample.slice(0, size);
+  const hits = block.split(needle).length - 1;
+  // For sparse blocks indexOf can skip long gaps more cheaply.
+  if (hits < 128) return;
+  let found = text.slice(first, start).split(needle).length - 1;
+  let end = start;
+  do {
+    found += hits;
+    end += size;
+  } while (text.startsWith(block, end));
+  return { found, end };
+};
+
 /** `AI.Edit`: replace exact text in a file in the sandbox. */
 export const Edit = AI.Edit.make(
   {
@@ -139,16 +161,64 @@ export const Edit = AI.Edit.make(
     Effect.fn(function* ({ path, oldText, newText }) {
       const sandbox = yield* Sandbox;
       const before = yield* sandbox.readTextFile(path);
-      const found = before.split(oldText).length - 1;
-      if (oldText.length === 0 || found !== 1) {
+      const width = oldText.length;
+      // Bind once to reduce per-match work when the loop runs in an interpreter.
+      const find = before.indexOf.bind(before, oldText);
+      const index = find();
+      let found = 0;
+      if (width === 0) {
+        // Preserve the diagnostic from split(""), which splits into UTF-16 code units.
+        found = before.length - 1;
+      } else {
+        const prefix = repeatedPrefix(before, oldText, index);
+        found = prefix?.found ?? 0;
+        let at = prefix ? find(prefix.end) : index;
+        // Count consecutive matches in groups, even when the gaps between
+        // runs vary. Try smaller groups once a full group no longer fits.
+        if (width <= 32 && at >= 0 && before.length - at >= 5120) {
+          let tail: string | undefined;
+          for (const size of [32, 8]) {
+            if (at < 0) break;
+            const group = oldText.repeat(size);
+            while (at >= 0 && before.startsWith(group, at)) {
+              const start = at;
+              do {
+                at += group.length;
+              } while (before.startsWith(group, at));
+              if (before.startsWith(oldText, at)) {
+                at += width;
+                tail ??= oldText.repeat(4);
+                while (before.startsWith(tail, at)) at += tail.length;
+                while (before.startsWith(oldText, at)) at += width;
+              }
+              found += (at - start) / width;
+              at = find(at);
+            }
+          }
+        }
+        if (width === 1) {
+          // Count two matches per loop to reduce interpreter overhead.
+          // Each match ends at the next search offset, and a miss gives -1 + 1 = 0.
+          let end = at + 1;
+          while (end) {
+            found++;
+            const next = find(end) + 1;
+            if (!next) break;
+            found++;
+            end = find(next) + 1;
+          }
+        } else {
+          for (; at >= 0; at = find(at + width)) found++;
+        }
+      }
+      if (width === 0 || found !== 1) {
         return yield* Effect.fail(
           found === 0
             ? `oldText was not found in ${path}`
             : `oldText matches ${found} places in ${path}: add surrounding lines so it matches one`,
         );
       }
-      const index = before.indexOf(oldText);
-      const after = `${before.slice(0, index)}${newText}${before.slice(index + oldText.length)}`;
+      const after = `${before.slice(0, index)}${newText}${before.slice(index + width)}`;
       yield* sandbox.writeFile(path, after);
       return { bytes: new TextEncoder().encode(after).length };
     }),
