@@ -245,6 +245,10 @@ const isDirectResponse = (response: HttpClientResponse.HttpClientResponse) =>
   Option.exists(HttpClientRequest.toUrl(response.request), (url) => url.href === response.url) &&
   !Option.exists(HttpClientResponse.toWeb(response), (web) => web.redirected);
 
+// A gateway asking for credentials doesn't establish that the project route is missing.
+const hasAuthChallenge = (response: HttpClientResponse.HttpClientResponse) =>
+  Boolean(response.headers["www-authenticate"] || response.headers["proxy-authenticate"]);
+
 const ProjectSnapshot = Schema.Struct({
   projects: Schema.Array(
     Schema.Struct({
@@ -311,6 +315,9 @@ export const ClientLive = Layer.effect(
         response.status === 200 &&
         /^text\/html(?:\s*;|$)/i.test(response.headers["content-type"] ?? "")
       ) {
+        if (hasAuthChallenge(response)) {
+          return yield* ClientError.make({ message: "Listing projects requires authentication" });
+        }
         if (isDirectResponse(response)) return undefined;
         return yield* ClientError.make({ message: "Project list request redirected to HTML" });
       }
@@ -321,6 +328,7 @@ export const ClientLive = Layer.effect(
         (error) =>
           isHttpClientError(error) &&
           (error.response?.status === 404 || error.response?.status === 405) &&
+          !hasAuthChallenge(error.response) &&
           // A missing redirect target says nothing about the project route.
           isDirectResponse(error.response),
         () => Effect.succeed(undefined),

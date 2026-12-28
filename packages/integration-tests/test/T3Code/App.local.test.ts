@@ -905,6 +905,17 @@ describe("T3Code.Client", { tags: ["local", "provider:t3code"] }, () => {
       }
       reply = new Response(null, { status: 401 });
       expect((yield* Effect.flip(client.projects))._tag).toBe("T3Code.ClientError");
+      for (const status of [404, 405, 200]) {
+        reply = new Response(new ReadableStream(), {
+          status,
+          headers: {
+            "content-type": "text/html",
+            "www-authenticate": 'Bearer error="invalid_token"',
+          },
+        });
+        expect((yield* Effect.flip(client.projects))._tag).toBe("T3Code.ClientError");
+        expect(previous).toHaveProperty("aborted", true);
+      }
       for (const status of [404, 405]) {
         reply = new Response(null, { status });
         Object.defineProperty(reply, "url", { value: "http://localhost/login" });
