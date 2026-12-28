@@ -8,7 +8,6 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
-import * as Predicate from "effect/Predicate";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcGroup from "effect/rpc/RpcGroup";
@@ -67,6 +66,8 @@ const Shell = Schema.Struct({
 
 // Validate each caller's own chat so an unreadable chat doesn't hide other callers' projects.
 const CallerShell = Schema.Struct({ ...Shell.fields, threads: Schema.Array(Schema.Unknown) });
+const threadIdOf = (thread: unknown) =>
+  typeof thread === "object" && thread !== null && "id" in thread ? thread.id : undefined;
 const isShellThread = Schema.is(ShellThread);
 const callerProject = (thread: unknown) =>
   isShellThread(thread) && thread.projectId.trim() ? thread.projectId : undefined;
@@ -231,9 +232,10 @@ export const connect = Effect.fnUntraced(function* <E, R>(
         if (!byId && scanned.size === 16) {
           byId = new Map();
           for (const thread of threads) {
-            if (!Predicate.hasProperty(thread, "id") || typeof thread.id !== "string") continue;
+            const id = threadIdOf(thread);
+            if (typeof id !== "string") continue;
             // Mark duplicate IDs for the full check below.
-            byId.set(thread.id, byId.has(thread.id) ? null : thread);
+            byId.set(id, byId.has(id) ? null : thread);
           }
         }
         if (byId) {
@@ -243,7 +245,7 @@ export const connect = Effect.fnUntraced(function* <E, R>(
         // If two rows disagree, their order mustn't decide which project a tool sees.
         let projectId: string | undefined;
         for (const thread of threads) {
-          if (!Predicate.hasProperty(thread, "id") || thread.id !== threadId) continue;
+          if (threadIdOf(thread) !== threadId) continue;
           const id = callerProject(thread);
           if (id === undefined || (projectId !== undefined && projectId !== id)) {
             projectId = undefined;
