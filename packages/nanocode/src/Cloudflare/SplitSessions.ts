@@ -591,7 +591,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
               let attempt = 0;
               let cursor = log.cursor;
               return Stream.concat(
-                Stream.fromArray(initial),
+                initialReplay(initial),
                 Stream.merge(updates, catchUp).pipe(
                   Stream.filter((update) => update.type !== "item" || update.seq > after),
                   // Reconnect while the log advances between failures, within Retry.retries otherwise.
@@ -668,3 +668,15 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
       return service;
     }),
   );
+
+// Created inside Stream.unwrap for each subscription. The live concat keeps
+// its prefix stream reachable, so hand off the batch once without mutating it.
+function initialReplay(events: SessionEvent[]) {
+  return Stream.fromArrayEffect(
+    Effect.sync(() => {
+      const batch = events;
+      events = [];
+      return batch;
+    }),
+  );
+}
