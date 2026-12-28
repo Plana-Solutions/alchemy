@@ -335,7 +335,9 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
             ).pipe(Effect.mapError(remoteFailure));
             const updates = page.events.flatMap((event) => log.accept(event));
             const childTail = Contracts.isChildSeq(page.next_cursor);
-            if (gap)
+            // A stalled final page tells us nothing about the child suffix.
+            // Keep the smaller limit until a parent advances or a page fills.
+            if (gap && (childTail || page.has_more || log.cursor > after))
               gap.childPageSize = childTail ? Math.max(gap.childPageSize, page.events.length) : 0;
             if (log.cursor >= target - 1 && (!page.has_more || childTail))
               return [updates, Option.none<number>()] as const;

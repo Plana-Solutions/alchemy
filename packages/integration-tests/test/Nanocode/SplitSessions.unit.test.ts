@@ -270,6 +270,7 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       logged(141 + i, "assistant.message", { text: String(i) }),
     );
     const reads: number[][] = [];
+    let stale = true;
     return Effect.gen(function* () {
       const session = (yield* Notes).get("one");
       const events = yield* session.events({ after: 1 }).pipe(
@@ -286,6 +287,7 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
         [142, 3],
         [145, 128],
         [146, 3],
+        [146, 3],
       ]);
     }).pipe(
       Effect.provide(
@@ -298,6 +300,10 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
           const after = Number(params.get("after"));
           const limit = Number(params.get("limit") ?? 128);
           reads.push([after, limit]);
+          if (after === 146 && stale) {
+            stale = false;
+            return Response.json({ events: [], has_more: false, next_cursor: after });
+          }
           const available = after === 140 ? 2 : after < 146 ? 6 : 8;
           const parents = after ? messages.slice(after - 140, available) : running;
           const all = parents.concat(children);
