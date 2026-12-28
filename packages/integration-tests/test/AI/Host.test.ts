@@ -107,6 +107,21 @@ const deskWith = <E, R>(helper: Layer.Layer<Helper, E, R>) => {
 };
 
 describe("AI: a process hosted beside a model", { tags: ["unit", "local"] }, () => {
+  it.effect("evicting a hosted method table keeps the session and existing handles usable", () =>
+    Effect.gen(function* () {
+      const helper = yield* Helper;
+      const session = helper.get("t-held");
+      yield* session.prompt("Held");
+      const history = yield* session.history();
+      expect(history.items.length).toBeGreaterThan(0);
+      for (let i = 0; i < 300; i++) yield* helper.get("miss-" + i).status;
+      expect(yield* session.history()).toEqual(history);
+      expect(yield* helper.get("t-held").history()).toEqual(history);
+      yield* helper.delete("t-held");
+      expect((yield* session.history()).items).toHaveLength(0);
+    }).pipe(Effect.provide(deskWith(HelperPlayed)), Effect.provide(RuntimeContext.phantom)),
+  );
+
   it.live("a model's policy reaches a session, and the session's command reaches the model", () =>
     Effect.gen(function* () {
       const tickets = yield* Ticket;
