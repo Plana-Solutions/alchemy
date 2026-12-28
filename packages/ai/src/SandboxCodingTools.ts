@@ -176,6 +176,7 @@ export const Edit = AI.Edit.make(
         // Count consecutive matches in groups, even when the gaps between
         // runs vary. Try smaller groups once a full group no longer fits.
         if (width <= 32 && at >= 0 && before.length - at >= 5120) {
+          let tail: string | undefined;
           for (const size of [32, 8]) {
             if (at < 0) break;
             const group = oldText.repeat(size);
@@ -184,7 +185,12 @@ export const Edit = AI.Edit.make(
               do {
                 at += group.length;
               } while (before.startsWith(group, at));
-              while (before.startsWith(oldText, at)) at += width;
+              if (before.startsWith(oldText, at)) {
+                at += width;
+                tail ??= oldText.repeat(4);
+                while (before.startsWith(tail, at)) at += tail.length;
+                while (before.startsWith(oldText, at)) at += width;
+              }
               found += (at - start) / width;
               at = find(at);
             }
