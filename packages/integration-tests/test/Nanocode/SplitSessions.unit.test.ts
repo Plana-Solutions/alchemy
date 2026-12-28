@@ -204,6 +204,25 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       ),
     );
   });
+  test.effect("each subscription gets an independent replay after its cursor", () => {
+    const page = {
+      events: [
+        logged(1, "assistant.message", { text: "first" }),
+        logged(2, "assistant.message", { text: "second" }),
+      ],
+      next_cursor: 2,
+      has_more: false,
+    };
+    return Effect.gen(function* () {
+      const events = (yield* Notes).get("one").events({ after: 1 });
+      const read = events.pipe(Stream.take(3), Stream.runCollect);
+      const [left, right] = yield* Effect.all([read, read], { concurrency: 2 });
+      expect(left.map((event) => event.type)).toEqual(["status", "item", "live"]);
+      expect(left[1]).toMatchObject({ seq: 2, item: { text: "second" } });
+      expect(right).toEqual(left);
+      expect(yield* read).toEqual(left);
+    }).pipe(Effect.provide(client(async () => Response.json(page))));
+  });
   test.live(
     "late input cannot revert a running tool and offsets reset across model calls and turns",
     () => {
