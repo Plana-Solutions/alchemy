@@ -5,6 +5,8 @@ import * as Bundle from "alchemy/Bundle/Bundle";
 import { findCwdForBundle } from "alchemy/Bundle/TempRoot";
 import { moduleExtension } from "alchemy/Util/Node";
 import * as Effect from "effect/Effect";
+import * as Path from "effect/Path";
+import { build } from "esbuild";
 import type * as rolldown from "rolldown";
 import { PROGRAM_ENTRY, UI_ENTRY } from "./AppDirectory.ts";
 import { BRIDGE_GLOBAL } from "./Protocol.ts";
@@ -93,20 +95,73 @@ const sharedModules: rolldown.Plugin = {
 };
 
 /** T3 loads one script and no stylesheet, so imported CSS adds itself to the page. */
-const styles: rolldown.Plugin = {
+const styles = (path: Path.Path): rolldown.Plugin => ({
   name: "t3code:styles",
   transform: {
     filter: { id: /\.css$/ },
-    handler: (code) => ({
-      code: `const style = document.createElement("style");
-style.textContent = ${JSON.stringify(code)};
+    handler(code, id) {
+      const watch = (file: string) => this.addWatchFile(file);
+      return Effect.runPromise(
+        Effect.gen(function* () {
+          // The desktop host can serve this module from a different origin than the
+          // page. Inline local assets and nested imports relative to each CSS file.
+          const result = yield* Effect.tryPromise(() =>
+            build({
+              stdin: {
+                contents: code,
+                loader: "css",
+                resolveDir: path.dirname(id),
+                sourcefile: id,
+              },
+              bundle: true,
+              write: false,
+              metafile: true,
+              minify: true,
+              // Match only the original URL. An external glob also matches local
+              // imports after resolution turns their paths into absolute names.
+              plugins: [
+                {
+                  name: "site-root",
+                  setup(plugin) {
+                    plugin.onResolve({ filter: /^\// }, ({ path }) => ({ path, external: true }));
+                  },
+                },
+              ],
+              loader: Object.fromEntries(
+                [
+                  "png",
+                  "jpg",
+                  "jpeg",
+                  "gif",
+                  "webp",
+                  "avif",
+                  "ico",
+                  "svg",
+                  "woff",
+                  "woff2",
+                  "ttf",
+                  "otf",
+                  "eot",
+                ].map((extension) => [`.${extension}`, "dataurl" as const]),
+              ),
+            }),
+          );
+          for (const input of Object.keys(result.metafile.inputs)) {
+            watch(path.resolve(input));
+          }
+          return {
+            code: `const style = document.createElement("style");
+style.textContent = ${JSON.stringify(result.outputFiles[0]!.text)};
 document.head.append(style);`,
-      map: { mappings: "" },
-      moduleType: "js",
-      moduleSideEffects: true,
-    }),
+            map: { mappings: "" },
+            moduleType: "js",
+            moduleSideEffects: true,
+          } as const;
+        }),
+      );
+    },
   },
-};
+});
 
 /** The product's browser module, which T3's patched client imports. */
 export const uiBundle = Effect.fn(function* (entry: string) {
@@ -117,7 +172,7 @@ export const uiBundle = Effect.fn(function* (entry: string) {
       platform: "browser",
       transform: { jsx: { runtime: "automatic", development: false } },
       moduleTypes: { ".svg": "dataurl", ".png": "dataurl", ".css": "js" },
-      plugins: [sharedModules, styles],
+      plugins: [sharedModules, styles(yield* Path.Path)],
     },
     output: {
       format: "esm",

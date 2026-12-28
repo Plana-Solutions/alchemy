@@ -245,7 +245,19 @@ test("stock keeps its chats and sign-in across an upgrade, and becomes a product
       const file = path.join(stock.directory, "alchemy.run.ts");
       const local = (name: string) => fileURLToPath(new URL(name, import.meta.url));
       const ui = path.join(stock.directory, "ui.tsx");
-      yield* fs.copyFile(local("./fixtures/Added.tsx"), ui);
+      yield* fs.writeFileString(
+        ui,
+        'import "./main.css";\n' + (yield* fs.readFileString(local("./fixtures/Added.tsx"))),
+      );
+      yield* fs.makeDirectory(path.join(stock.directory, "styles"));
+      yield* fs.writeFileString(
+        path.join(stock.directory, "main.css"),
+        '@import "./styles/shared.css";',
+      );
+      yield* fs.writeFileString(
+        path.join(stock.directory, "styles/shared.css"),
+        ':root { --test-brand: url("../icon.png") }',
+      );
       yield* fs.copyFile(
         local("../../../../examples/t3code-product/icon.png"),
         path.join(stock.directory, "icon.png"),
@@ -266,6 +278,13 @@ test("stock keeps its chats and sign-in across an upgrade, and becomes a product
           const app = yield* stock.dev;
           yield* play(() => page.goto(`${app.url}/x/added`));
           yield* visible(page, "Added later");
+          expect(
+            yield* play(() =>
+              page.evaluate(() =>
+                getComputedStyle(document.documentElement).getPropertyValue("--test-brand"),
+              ),
+            ),
+          ).toContain("data:image/png");
           expect(yield* play(() => page.title())).toContain("Added");
           yield* visible(page, GREETING);
 
@@ -288,8 +307,12 @@ test("stock keeps its chats and sign-in across an upgrade, and becomes a product
           yield* app.printed(/(Rebuilt the UI)/);
           yield* play(() => page.goto(app.url));
           yield* play(() => notice.waitFor({ timeout: 30_000 }));
-          yield* fs.writeFileString(ui, 'throw new Error("Broken on purpose");\n');
+          yield* fs.writeFileString(ui, "await new Promise(() => {});\n");
           yield* app.printed(/Rebuilt the UI[^]*(Rebuilt the UI)/);
+          yield* play(() => page.goto(app.url));
+          yield* play(() => notice.waitFor({ timeout: 30_000 }));
+          yield* fs.writeFileString(ui, 'throw new Error("Broken on purpose");\n');
+          yield* app.printed(/Rebuilt the UI[^]*Rebuilt the UI[^]*(Rebuilt the UI)/);
           yield* openHome(page, app.url);
           yield* play(() => notice.waitFor());
           yield* play(() => page.goto(chat));

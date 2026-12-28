@@ -13698,6 +13698,9 @@ importers:
 
   packages/t3code:
     dependencies:
+      esbuild:
+        specifier: 'catalog:'
+        version: 0.28.2
       rolldown:
         specifier: 1.2.16
         version: 1.2.16
