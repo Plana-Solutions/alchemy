@@ -145,7 +145,12 @@ describe("Nanocode queue snapshots", { tags: ["unit", "provider:nanocode"] }, ()
   );
   test.effect("a confirmed withdrawal retries just the delete and preserves its first error", () =>
     Effect.gen(function* () {
-      const snapshot = queueSnapshot("queue", () => {});
+      const failed: string[] = [];
+      const snapshot = queueSnapshot(
+        "queue",
+        () => {},
+        (id) => failed.push(id),
+      );
       for (const persistent of [false, true]) {
         const attempts: string[] = [];
         const cleanup = snapshot.clearWithdrawal("take", async (id) => {
@@ -155,7 +160,39 @@ describe("Nanocode queue snapshots", { tags: ["unit", "provider:nanocode"] }, ()
         });
         expect((yield* Effect.flip(cleanup)).message).toBe("first cleanup failed");
         expect(attempts).toEqual(["take", "take"]);
+        expect(failed).toEqual(persistent ? ["take"] : []);
       }
+    }),
+  );
+  test.effect("only still-confirmed withdrawals get a final cleanup before release", () =>
+    Effect.gen(function* () {
+      const snapshot = queueSnapshot("queue", () => {});
+      const cleared: string[] = [];
+      const runtime = {
+        turn: async (_name: string, id: string) => {
+          if (id === "offline") throw new Error("lookup failed");
+          if (id === "missing") return null;
+          return {
+            report: {
+              request_id: id === "mismatch" ? "another" : id,
+              status: id === "reused" ? "queued" : "cancelled",
+            },
+            metadata: { text: id },
+            first_seq: 1,
+            last_seq: id === "reused" || id === "unfinished" ? null : 2,
+            cancel_requested: false,
+          };
+        },
+      };
+      yield* snapshot.retryWithdrawals(
+        runtime,
+        new Set(["offline", "missing", "mismatch", "reused", "unfinished", "fails", "take"]),
+        async (id) => {
+          cleared.push(id);
+          if (id === "fails") throw new Error("cleanup failed");
+        },
+      );
+      expect(cleared).toEqual(["fails", "take"]);
     }),
   );
 });

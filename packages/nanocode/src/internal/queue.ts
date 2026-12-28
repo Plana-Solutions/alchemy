@@ -7,7 +7,11 @@ type Reader = Pick<AgentRuntime.AgentRuntime, "pending">;
 
 // Writes run under the session lock. The last listener may synchronously
 // check dirty to release a provisional queue without waiting for the writer.
-export const queueSnapshot = (name: string, publish: (turns: Contracts.TurnView[]) => void) => {
+export const queueSnapshot = (
+  name: string,
+  publish: (turns: Contracts.TurnView[]) => void,
+  recordWithdrawal?: (id: string) => void,
+) => {
   // Only provisional additions need ordering metadata. Keep it off public
   // messages and do not retain withdrawn or superseded rows.
   let sequence: WeakMap<QueuedMessage, number> | undefined;
@@ -48,8 +52,34 @@ export const queueSnapshot = (name: string, publish: (turns: Contracts.TurnView[
     // excludes another send with this ID. Keep the first error either way.
     clearWithdrawal: (id: string, clear: (id: string) => Promise<unknown>) => {
       const remove = Effect.tryPromise({ try: () => clear(id), catch: failure });
-      return remove.pipe(Effect.tapError(() => Effect.ignore(remove)));
+      return remove.pipe(
+        Effect.tapError(() =>
+          Effect.catch(remove, () => Effect.sync(() => recordWithdrawal?.(id))),
+        ),
+      );
     },
+    retryWithdrawals: (
+      runtime: Pick<AgentRuntime.AgentRuntime, "turn">,
+      ids: ReadonlySet<string>,
+      clear: (id: string) => Promise<unknown>,
+    ) =>
+      Effect.forEach(
+        ids,
+        (id) =>
+          Effect.tryPromise({
+            try: async () => {
+              const turn = await runtime.turn(name, id);
+              if (
+                turn?.report.request_id === id &&
+                turn.report.status === "cancelled" &&
+                turn.last_seq != null
+              )
+                await clear(id);
+            },
+            catch: failure,
+          }).pipe(Effect.ignore),
+        { discard: true },
+      ),
     // A rejected withdrawal may have committed. Without cleanup a fresh
     // runtime can replay it from the inbox, even if nobody was listening.
     recover: (

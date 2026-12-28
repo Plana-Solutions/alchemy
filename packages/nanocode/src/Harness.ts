@@ -120,6 +120,7 @@ interface Session {
   dispose: Effect.Effect<void>;
   entry: Identity;
   inbox: ReturnType<ReturnType<typeof store>["tables"]>["inbox"];
+  failedWithdrawals?: Set<string>;
   reusable: boolean;
   receipts: boolean;
   workspace: Workspace;
@@ -335,9 +336,19 @@ function makeEngine(
         }
       };
       const lock = Semaphore.makeUnsafe(1);
-      const closeIdle = Effect.suspend(() => {
+      const closeIdle: Effect.Effect<void> = Effect.suspend(() => {
         if (driving || !opened) return Effect.void;
         const session = opened;
+        // Buffered cancellations disappear with this runtime. Recheck failed
+        // deletes once under the lock before releasing it, never on a new one.
+        if (session.failedWithdrawals && !session.runtime.closed && !deleted) {
+          const ids = session.failedWithdrawals;
+          session.failedWithdrawals = undefined;
+          return Effect.andThen(
+            snapshot.retryWithdrawals(session.runtime, ids, session.inbox.clear),
+            closeIdle,
+          );
+        }
         opened = undefined;
         if (
           !deleted &&
@@ -716,8 +727,12 @@ function makeEngine(
           }));
       // Only the status snapshot can wait. The drain always reads the SDK queue
       // itself. A pause can leave pending work for the next reader.
-      const snapshot = queueSnapshot(name, (turns) =>
-        update({ ...state, queued: queued(turns) }),
+      const snapshot = queueSnapshot(
+        name,
+        (turns) => update({ ...state, queued: queued(turns) }),
+        (id) => {
+          if (driving && opened) (opened.failedWithdrawals ??= new Set()).add(id);
+        },
       );
       const readQueue = Effect.gen(function* () {
         const entry = current;
