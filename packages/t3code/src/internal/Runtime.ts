@@ -151,7 +151,9 @@ const ensureCustom = Effect.fn(function* (
   const work = yield* fs.makeTempDirectoryScoped({ directory: releases, prefix: ".install-" });
   const archive = path.join(work, ARCHIVE);
   const hash = crypto.createHash("sha256");
-  yield* fs.stream(path.join(app, ARCHIVE)).pipe(
+  // A local runtime can span hundreds of MiB. Keep the copy bounded and
+  // avoid a read and write for every 64 KiB of the archive.
+  yield* fs.stream(path.join(app, ARCHIVE), { chunkSize: 1024 * 1024 }).pipe(
     Stream.tap((chunk) => Effect.sync(() => hash.update(chunk))),
     Stream.run(fs.sink(archive)),
   );
