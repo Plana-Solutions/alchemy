@@ -83,12 +83,26 @@ class Sync:
     def __enter__(self):
         os.makedirs(LOCAL, exist_ok=True)
         self.lock = open(STATE + ".lock", "w")
-        fcntl.flock(self.lock, fcntl.LOCK_EX)
         try:
-            self.state = json.load(open(STATE))
-        except (OSError, ValueError):
-            self.state = {}
+            fcntl.flock(self.lock, fcntl.LOCK_EX)
+            self.state = self.load()
+        except BaseException:
+            self.lock.close()
+            raise
         return self.state
+
+    def load(self):
+        # Treating a read failure as a fresh workspace would overwrite pending
+        # local edits on pull and forget pending deletions on push.
+        try:
+            f = open(STATE)
+        except FileNotFoundError:
+            return {}
+        with f:
+            try:
+                return json.load(f)
+            except ValueError:
+                return {}
 
     def __exit__(self, *_):
         with self.lock:

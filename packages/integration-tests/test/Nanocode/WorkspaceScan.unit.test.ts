@@ -87,6 +87,61 @@ assert (local / "file").read_text() == "replacement"
 `);
     });
 
+    test("a failed state read on restart preserves edits from an interrupted command", () => {
+      check(`
+(remote / "file").write_text("original")
+pull()
+(local / "file").write_text("unsaved edit")
+previous = state.read_bytes()
+load = json.load
+def fail(f):
+    f.read(1)
+    raise OSError(errno.EIO, "state read failed")
+json.load = fail
+try:
+    pull()
+except OSError as error:
+    assert error.errno == errno.EIO
+else:
+    raise AssertionError("pull ignored a state read failure")
+assert state.read_bytes() == previous
+assert (local / "file").read_text() == "unsaved edit"
+json.load = load
+pull()
+push()
+assert (remote / "file").read_text() == "unsaved edit"
+`);
+    });
+
+    test("an unreadable state on push keeps a pending deletion for retry", () => {
+      check(`
+(remote / "file").write_text("original")
+pull()
+(local / "file").unlink()
+previous = state.read_bytes()
+original = open
+def deny(path, *args, **kwargs):
+    if path == STATE:
+        raise PermissionError("state unavailable")
+    return original(path, *args, **kwargs)
+open = deny
+try:
+    push()
+except PermissionError:
+    with original(STATE + ".lock") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+else:
+    raise AssertionError("push ignored a state open failure")
+assert state.read_bytes() == previous
+assert (remote / "file").read_text() == "original"
+open = original
+pull()
+push()
+assert not (remote / "file").exists()
+assert not (local / "file").exists()
+`);
+    });
+
     test("failed state replacement preserves the previous state and releases the lock", () => {
       check(`
 state.write_text("{}")
