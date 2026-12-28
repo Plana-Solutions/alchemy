@@ -910,6 +910,11 @@ describe("T3Code.Client", { tags: ["local", "provider:t3code"] }, () => {
         Object.defineProperty(reply, "url", { value: "http://localhost/login" });
         expect((yield* Effect.flip(client.projects))._tag).toBe("T3Code.ClientError");
       }
+      // A login redirect can lead back to the original project URL.
+      reply = new Response(new ReadableStream(), { headers: { "content-type": "text/html" } });
+      Object.defineProperty(reply, "redirected", { value: true });
+      expect((yield* Effect.flip(client.projects))._tag).toBe("T3Code.ClientError");
+      expect(previous).toHaveProperty("aborted", true);
       reply = Response.json({ projects: [{}] });
       expect((yield* Effect.flip(client.projects))._tag).toBe("T3Code.ClientError");
       expect(shells).toBe(3);

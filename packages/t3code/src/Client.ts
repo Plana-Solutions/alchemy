@@ -240,9 +240,10 @@ const toServerThreads = (threads: ReadonlyArray<ShellThread>): ReadonlyArray<Ser
 const isSame = (a: ServerThread, b: ServerThread) =>
   Equal.equals({ ...a, updatedAt: null }, { ...b, updatedAt: null });
 
-// Fetch normalizes host names and default ports even when there was no redirect.
+// Fetch normalizes host names and ports. A redirect can also end at the original URL.
 const isDirectResponse = (response: HttpClientResponse.HttpClientResponse) =>
-  Option.exists(HttpClientRequest.toUrl(response.request), (url) => url.href === response.url);
+  Option.exists(HttpClientRequest.toUrl(response.request), (url) => url.href === response.url) &&
+  !Option.exists(HttpClientResponse.toWeb(response), (web) => web.redirected);
 
 const ProjectSnapshot = Schema.Struct({
   projects: Schema.Array(
@@ -303,15 +304,18 @@ export const ClientLive = Layer.effect(
         Effect.flatMap(request, connection.request),
       Effect.succeed,
     ).pipe(HttpClient.withScope);
-    const projectSnapshot = projectHttp.get("/api/projects").pipe(
-      Effect.flatMap((response) =>
-        // Some shell-only servers return their index page for unknown routes.
+    const projectSnapshot = Effect.gen(function* () {
+      const response = yield* projectHttp.get("/api/projects");
+      // Some shell-only servers return their index page for unknown routes.
+      if (
         response.status === 200 &&
-        /^text\/html(?:\s*;|$)/i.test(response.headers["content-type"] ?? "") &&
-        isDirectResponse(response)
-          ? Effect.succeed(undefined)
-          : HttpClientResponse.schemaBodyJson(ProjectSnapshot)(response),
-      ),
+        /^text\/html(?:\s*;|$)/i.test(response.headers["content-type"] ?? "")
+      ) {
+        if (isDirectResponse(response)) return undefined;
+        return yield* ClientError.make({ message: "Project list request redirected to HTML" });
+      }
+      return yield* HttpClientResponse.schemaBodyJson(ProjectSnapshot)(response);
+    }).pipe(
       Effect.scoped,
       Effect.catchIf(
         (error) =>
