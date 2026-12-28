@@ -429,7 +429,8 @@ const makeClient = <E extends { readonly message: string; readonly _tag: string 
         connection
           .request(
             HttpClientRequest.get(
-              `/api/orchestration/threads/${encodeURIComponent(threadId)}/bounded`,
+              // Only visible messages are read. Omit duplicate rows and shorten non-message details.
+              `/api/orchestration/threads/${encodeURIComponent(threadId)}/bounded?compactTurnItems=1&compactItemBodies=1`,
             ),
           )
           .pipe(

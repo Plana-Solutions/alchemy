@@ -855,12 +855,13 @@ describe("T3Code.Client", { tags: ["local", "provider:t3code"] }, () => {
   });
 
   /** A client of a server that always answers the same. */
-  const answering = Effect.fn(function* (body: object) {
+  const answering = Effect.fn(function* (body: object, onRequest?: (url: string) => void) {
     const server = yield* Effect.acquireRelease(
       Effect.callback<http.Server>((resume) => {
-        const server = http.createServer((_, response) =>
-          response.setHeader("content-type", "application/json").end(JSON.stringify(body)),
-        );
+        const server = http.createServer((request, response) => {
+          onRequest?.(request.url ?? "");
+          response.setHeader("content-type", "application/json").end(JSON.stringify(body));
+        });
         server.listen(0, "127.0.0.1", () => resume(Effect.succeed(server)));
       }),
       (server) => Effect.sync(() => server.close()),
@@ -875,19 +876,26 @@ describe("T3Code.Client", { tags: ["local", "provider:t3code"] }, () => {
         position: 0,
         item: { id: text, type, messageId: text, text, updatedAt: at, ...more },
       });
-      const client = yield* answering({
-        projection: {
-          visibleTurnItems: [
-            item("user_message", "Do it"),
-            { position: 1, item: { id: "run", type: "command_execution", input: "ls" } },
-            item("assistant_message", "Done", { streaming: false }),
-            item("assistant_message", "Still at it", { streaming: false, delivery: "async" }),
-          ],
+      const requests: string[] = [];
+      const client = yield* answering(
+        {
+          projection: {
+            visibleTurnItems: [
+              item("user_message", "Do it"),
+              { position: 1, item: { id: "run", type: "command_execution", input: "ls" } },
+              item("assistant_message", "Done", { streaming: false }),
+              item("assistant_message", "Still at it", { streaming: false, delivery: "async" }),
+            ],
+          },
         },
-      });
-      expect(yield* client.messages("chat")).toEqual([
+        (url) => requests.push(url),
+      );
+      expect(yield* client.messages("a/b")).toEqual([
         { id: "Do it", role: "user", text: "Do it", streaming: false, updatedAt: at },
         { id: "Done", role: "assistant", text: "Done", streaming: false, updatedAt: at },
+      ]);
+      expect(requests).toEqual([
+        "/api/orchestration/threads/a%2Fb/bounded?compactTurnItems=1&compactItemBodies=1",
       ]);
     }).pipe(Effect.scoped),
     { timeout: 30_000 },
