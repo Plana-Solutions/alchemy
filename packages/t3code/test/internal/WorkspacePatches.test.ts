@@ -8,10 +8,12 @@
 
 import assert from "node:assert/strict";
 import * as cp from "node:child_process";
-import * as fs from "node:fs/promises";
-import * as os from "node:os";
-import * as path from "node:path";
 import { describe, test, before, after } from "node:test";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Config from "effect/Config";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import { patchWorkspaces, serverPatchesFor } from "../../src/internal/WorkspacePatches.ts";
 import { isolated, local, remote, shared } from "../../src/Workspace.ts";
 
@@ -19,32 +21,33 @@ import { isolated, local, remote, shared } from "../../src/Workspace.ts";
 // Helpers
 // ---------------------------------------------------------------------------
 
+const run = <A, E>(effect: Effect.Effect<A, E, NodeServices.NodeServices>) =>
+  Effect.runPromise(effect.pipe(Effect.provide(NodeServices.layer)));
+
 /** Read a file from the T3 0.1.17 git tag without checking it out. */
-function showUpstream(relPath: string): string {
-  return cp
-    .execFileSync(
-      "git",
-      [
-        "-C",
-        process.env.T3_SOURCE ?? path.join(os.homedir(), "t3code"),
-        "show",
-        `v0.1.17:${relPath}`,
-      ],
-      { encoding: "utf8" },
-    )
-    .toString();
-}
+const showUpstream = Effect.fn(function* (relPath: string) {
+  const path = yield* Path.Path;
+  const source = yield* Config.String("T3_SOURCE").pipe(
+    Config.orElse(() =>
+      Config.String("HOME").pipe(Config.map((home) => path.join(home, "t3code"))),
+    ),
+  );
+  return yield* Effect.sync(() =>
+    cp.execFileSync("git", ["-C", source, "show", `v0.1.17:${relPath}`], { encoding: "utf8" }),
+  );
+});
 
 /** Build a minimal fake T3 source tree under `dir` with only the server file. */
-async function makeServerTree(dir: string, overrides: Record<string, string> = {}): Promise<void> {
+const makeServerTree = Effect.fn(function* (dir: string, overrides: Record<string, string> = {}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const serverSrc = path.join(dir, "apps", "server", "src", "orchestration-v2");
-  await fs.mkdir(serverSrc, { recursive: true });
-  const launchPath = path.join(serverSrc, "ThreadLaunchService.ts");
+  yield* fs.makeDirectory(serverSrc, { recursive: true });
   const original =
     overrides["ThreadLaunchService.ts"] ??
-    showUpstream("apps/server/src/orchestration-v2/ThreadLaunchService.ts");
-  await fs.writeFile(launchPath, original, "utf8");
-}
+    (yield* showUpstream("apps/server/src/orchestration-v2/ThreadLaunchService.ts"));
+  yield* fs.writeFileString(path.join(serverSrc, "ThreadLaunchService.ts"), original);
+});
 
 // ---------------------------------------------------------------------------
 // Anchor-existence tests (against real upstream)
@@ -53,8 +56,10 @@ async function makeServerTree(dir: string, overrides: Record<string, string> = {
 describe("server patch anchors exist in T3 0.1.17 upstream", () => {
   let launchServiceText: string;
 
-  before(() => {
-    launchServiceText = showUpstream("apps/server/src/orchestration-v2/ThreadLaunchService.ts");
+  before(async () => {
+    launchServiceText = await run(
+      showUpstream("apps/server/src/orchestration-v2/ThreadLaunchService.ts"),
+    );
   });
 
   test("isolated policy anchor appears exactly once", () => {
@@ -174,105 +179,160 @@ describe("serverPatchesFor", () => {
 describe("patchWorkspaces", () => {
   let tmpDir: string;
 
-  before(async () => {
-    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "t3code-workspace-test-"));
-  });
+  before(() =>
+    run(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        tmpDir = yield* fs.makeTempDirectory({ prefix: "t3code-workspace-test-" });
+      }),
+    ),
+  );
 
-  after(async () => {
-    await fs.rm(tmpDir, { recursive: true, force: true });
-  });
+  after(() =>
+    run(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        yield* fs.remove(tmpDir, { recursive: true, force: true });
+      }),
+    ),
+  );
 
-  function launchPath(root: string): string {
+  function launchPath(path: Path.Path, root: string): string {
     return path.join(root, "apps", "server", "src", "orchestration-v2", "ThreadLaunchService.ts");
   }
 
-  test("isolated: patches ThreadLaunchService to inject worktree strategy", async () => {
-    const root = path.join(tmpDir, "isolated-test");
-    await makeServerTree(root);
+  test("isolated: patches ThreadLaunchService to inject worktree strategy", () =>
+    run(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = path.join(tmpDir, "isolated-test");
+        yield* makeServerTree(root);
 
-    await patchWorkspaces(root, isolated("main"));
+        yield* Effect.promise(() => patchWorkspaces(root, isolated("main")));
 
-    const patched = await fs.readFile(launchPath(root), "utf8");
-    assert.ok(patched.includes('"worktree"'), "should inject worktree type");
-    assert.ok(patched.includes('"main"'), "should embed the baseRef");
-    assert.ok(patched.includes("policyApplied"), "should introduce policyApplied");
-    assert.ok(
-      patched.includes('request.workspaceStrategy.type === "root"'),
-      "should preserve explicit non-root choices",
-    );
-  });
+        const patched = yield* fs.readFileString(launchPath(path, root));
+        assert.ok(patched.includes('"worktree"'), "should inject worktree type");
+        assert.ok(patched.includes('"main"'), "should embed the baseRef");
+        assert.ok(patched.includes("policyApplied"), "should introduce policyApplied");
+        assert.ok(
+          patched.includes('request.workspaceStrategy.type === "root"'),
+          "should preserve explicit non-root choices",
+        );
+      }),
+    ));
 
-  test("isolated with extra opts: branch and startFromOrigin are embedded", async () => {
-    const root = path.join(tmpDir, "isolated-opts-test");
-    await makeServerTree(root);
+  test("isolated with extra opts: branch and startFromOrigin are embedded", () =>
+    run(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = path.join(tmpDir, "isolated-opts-test");
+        yield* makeServerTree(root);
 
-    await patchWorkspaces(root, isolated("main", { branch: "feat/x", startFromOrigin: true }));
+        yield* Effect.promise(() =>
+          patchWorkspaces(root, isolated("main", { branch: "feat/x", startFromOrigin: true })),
+        );
 
-    const patched = await fs.readFile(launchPath(root), "utf8");
-    assert.ok(patched.includes('"feat/x"'), "should embed branch");
-    assert.ok(patched.includes('"startFromOrigin":true'), "should embed startFromOrigin");
-  });
+        const patched = yield* fs.readFileString(launchPath(path, root));
+        assert.ok(patched.includes('"feat/x"'), "should embed branch");
+        assert.ok(patched.includes('"startFromOrigin":true'), "should embed startFromOrigin");
+      }),
+    ));
 
-  test("shared: patches ThreadLaunchService to inject existing_worktree strategy", async () => {
-    const root = path.join(tmpDir, "shared-test");
-    await makeServerTree(root);
+  test("shared: patches ThreadLaunchService to inject existing_worktree strategy", () =>
+    run(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = path.join(tmpDir, "shared-test");
+        yield* makeServerTree(root);
 
-    await patchWorkspaces(root, shared("/some/wt"));
+        yield* Effect.promise(() => patchWorkspaces(root, shared("/some/wt")));
 
-    const patched = await fs.readFile(launchPath(root), "utf8");
-    assert.ok(patched.includes('"existing_worktree"'), "should inject existing_worktree type");
-    assert.ok(patched.includes('"/some/wt"'), "should embed the path");
-    assert.ok(patched.includes("policyApplied"), "should introduce policyApplied");
-  });
+        const patched = yield* fs.readFileString(launchPath(path, root));
+        assert.ok(patched.includes('"existing_worktree"'), "should inject existing_worktree type");
+        assert.ok(patched.includes('"/some/wt"'), "should embed the path");
+        assert.ok(patched.includes("policyApplied"), "should introduce policyApplied");
+      }),
+    ));
 
-  test("local: no-op — file is unchanged", async () => {
-    const root = path.join(tmpDir, "local-test");
-    await makeServerTree(root);
+  test("local: no-op — file is unchanged", () =>
+    run(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = path.join(tmpDir, "local-test");
+        yield* makeServerTree(root);
 
-    const before = await fs.readFile(launchPath(root), "utf8");
-    await patchWorkspaces(root, local());
-    const after = await fs.readFile(launchPath(root), "utf8");
+        const before = yield* fs.readFileString(launchPath(path, root));
+        yield* Effect.promise(() => patchWorkspaces(root, local()));
+        const after = yield* fs.readFileString(launchPath(path, root));
 
-    assert.equal(after, before, "local policy should not modify the file");
-  });
+        assert.equal(after, before, "local policy should not modify the file");
+      }),
+    ));
 
-  test("remote: no-op — file is unchanged", async () => {
-    const root = path.join(tmpDir, "remote-test");
-    await makeServerTree(root);
+  test("remote: no-op — file is unchanged", () =>
+    run(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = path.join(tmpDir, "remote-test");
+        yield* makeServerTree(root);
 
-    const before = await fs.readFile(launchPath(root), "utf8");
-    await patchWorkspaces(root, remote("env-1"));
-    const after = await fs.readFile(launchPath(root), "utf8");
+        const before = yield* fs.readFileString(launchPath(path, root));
+        yield* Effect.promise(() => patchWorkspaces(root, remote("env-1")));
+        const after = yield* fs.readFileString(launchPath(path, root));
 
-    assert.equal(after, before, "remote policy should not modify the file");
-  });
+        assert.equal(after, before, "remote policy should not modify the file");
+      }),
+    ));
 
-  test("throws when anchor is missing (wrong version)", async () => {
-    const root = path.join(tmpDir, "bad-anchor-test");
-    await makeServerTree(root, {
-      "ThreadLaunchService.ts": "// stub — anchor is gone\n",
-    });
+  test("throws when anchor is missing (wrong version)", () =>
+    run(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const root = path.join(tmpDir, "bad-anchor-test");
+        yield* makeServerTree(root, {
+          "ThreadLaunchService.ts": "// stub — anchor is gone\n",
+        });
 
-    await assert.rejects(
-      () => patchWorkspaces(root, isolated("main")),
-      (err: Error) => {
-        assert.ok(err.message.includes("workspace-policy-isolated"), "error names the patch id");
-        assert.ok(err.message.includes("0 times"), "error reports the count");
-        return true;
-      },
-    );
-  });
+        yield* Effect.promise(() =>
+          assert.rejects(
+            () => patchWorkspaces(root, isolated("main")),
+            (err: Error) => {
+              assert.ok(
+                err.message.includes("workspace-policy-isolated"),
+                "error names the patch id",
+              );
+              assert.ok(err.message.includes("0 times"), "error reports the count");
+              return true;
+            },
+          ),
+        );
+      }),
+    ));
 
-  test("throws for shared when anchor is missing", async () => {
-    const root = path.join(tmpDir, "bad-anchor-shared-test");
-    await makeServerTree(root, { "ThreadLaunchService.ts": "// stub\n" });
+  test("throws for shared when anchor is missing", () =>
+    run(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const root = path.join(tmpDir, "bad-anchor-shared-test");
+        yield* makeServerTree(root, { "ThreadLaunchService.ts": "// stub\n" });
 
-    await assert.rejects(
-      () => patchWorkspaces(root, shared("/wt")),
-      (err: Error) => {
-        assert.ok(err.message.includes("workspace-policy-shared"), "error names the patch id");
-        return true;
-      },
-    );
-  });
+        yield* Effect.promise(() =>
+          assert.rejects(
+            () => patchWorkspaces(root, shared("/wt")),
+            (err: Error) => {
+              assert.ok(
+                err.message.includes("workspace-policy-shared"),
+                "error names the patch id",
+              );
+              return true;
+            },
+          ),
+        );
+      }),
+    ));
 });

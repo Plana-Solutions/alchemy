@@ -10,6 +10,11 @@ import * as http from "node:http";
 import * as net from "node:net";
 import type { Duplex } from "node:stream";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
+import * as Scope from "effect/Scope";
 import { API_PATH, GATEWAY_TOKEN_HEADER, SESSION_HEADER } from "./AppDirectory.ts";
 import { IDENTITY_PATH, type Identity } from "./Protocol.ts";
 
@@ -142,15 +147,16 @@ const sessionOf = (body: string): string | null | undefined => {
 
 /**
  * T3's record of the browser's session as JSON, `null` when it has none, or
- * `undefined` when T3 doesn't answer with one.
+ * `undefined` when T3 doesn't answer with one. Interrupting it drops the request to T3.
  */
 const readSession = (request: http.IncomingMessage, t3Port: number) =>
-  new Promise<string | null | undefined>((resolve) => {
+  Effect.callback<string | null | undefined>((resume) => {
+    const answer = (session: string | null | undefined) => resume(Effect.succeed(session));
     // T3 leaves requests without an `Origin` to the cookie's SameSite rule.
     const site = request.headers["sec-fetch-site"];
     const foreign = site !== undefined && site !== "same-origin" && site !== "none";
     // Another site has to bring credentials of its own, and be the desktop app. A cookie never counts.
-    if (foreign && !(isDesktop(request) && request.headers.authorization)) return resolve(null);
+    if (foreign && !(isDesktop(request) && request.headers.authorization)) return answer(null);
     const headers = Object.fromEntries(
       [
         "authorization",
@@ -164,37 +170,51 @@ const readSession = (request: http.IncomingMessage, t3Port: number) =>
         return value === undefined ? [] : [[name, value]];
       }),
     );
-    http
+    const lookup = http
       .get({ host: LOOPBACK, port: t3Port, path: "/api/auth/session", headers }, (response) => {
         let body = "";
         response.setEncoding("utf8");
         response.on("data", (chunk: string) => (body += chunk));
-        response.on("error", () => resolve(undefined));
-        response.on("end", () => {
-          if (response.statusCode !== 200) return resolve(undefined);
-          resolve(sessionOf(body));
-        });
+        response.on("error", () => answer(undefined));
+        response.on("end", () => answer(response.statusCode === 200 ? sessionOf(body) : undefined));
       })
       .setTimeout(10_000, function (this: http.ClientRequest) {
         this.destroy(new Error("T3 Code did not answer"));
       })
-      .on("error", () => resolve(undefined));
+      .on("error", () => answer(undefined));
+    return Effect.sync(() => void lookup.destroy());
   });
 
-const waitForPort = async (port: number): Promise<boolean> => {
-  const deadline = Date.now() + PROGRAM_WAIT_MS;
-  for (;;) {
-    const open = await new Promise<boolean>((resolve) => {
-      const socket = net.connect(port, LOOPBACK, () => {
-        socket.destroy();
-        resolve(true);
-      });
-      socket.on("error", () => resolve(false));
+const isPortOpen = (port: number) =>
+  Effect.callback<boolean>((resume) => {
+    const socket = net.connect(port, LOOPBACK);
+    socket.on("connect", () => {
+      socket.destroy();
+      resume(Effect.succeed(true));
     });
-    if (open || Date.now() > deadline) return open;
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-};
+    socket.on("error", () => resume(Effect.succeed(false)));
+    // With a full accept queue, connecting takes far longer than the client may stay.
+    return Effect.sync(() => void socket.destroy());
+  });
+
+const waitForPort = (port: number) =>
+  isPortOpen(port).pipe(
+    Effect.repeat({ until: (open) => open, schedule: Schedule.spaced("100 millis") }),
+    Effect.timeoutOption(PROGRAM_WAIT_MS),
+    Effect.map(Option.isSome),
+  );
+
+/** Closes a WebSocket whose client has stopped sending, because it needs both directions. */
+const closeOnEnd = (socket: Duplex) =>
+  Effect.callback<false>((resume) => {
+    const close = () => {
+      socket.destroy();
+      resume(Effect.succeed(false));
+    };
+    if (socket.readableEnded) return close();
+    socket.once("end", close);
+    return Effect.sync(() => void socket.off("end", close));
+  });
 
 interface Target {
   readonly port: number;
@@ -206,16 +226,20 @@ interface Refusal {
   readonly message: string;
 }
 
-const route = async (
+const route = Effect.fnUntraced(function* (
   request: http.IncomingMessage,
   options: GatewayOptions,
-): Promise<Target | Refusal> => {
+  upgrade?: Duplex,
+): Effect.fn.Return<Target | Refusal> {
   const url = request.url ?? "/";
   if (!isApi(url)) return { port: options.t3Port, path: url, headers: forwarded(request) };
-  const session = await readSession(request, options.t3Port);
+  const session = yield* readSession(request, options.t3Port);
   if (session === undefined) return { status: 502, message: "T3 Code is not running" };
   if (session === null) return { status: 401, message: "Sign in to T3 Code first" };
-  if (!(await waitForPort(options.programPort))) {
+  const running = waitForPort(options.programPort);
+  // Any other upgrade can still get its answer after the client's half of the connection ends.
+  const webSocket = upgrade !== undefined && request.headers.upgrade?.toLowerCase() === "websocket";
+  if (!(yield* webSocket ? Effect.raceFirst(closeOnEnd(upgrade), running) : running)) {
     return { status: 503, message: "The product's server program is not running" };
   }
   return {
@@ -223,7 +247,7 @@ const route = async (
     path: programUrl(url),
     headers: forProgram(request, session, options.token),
   };
-};
+});
 
 const refuse = (
   response: http.ServerResponse,
@@ -239,9 +263,8 @@ const refuse = (
   response.end(JSON.stringify({ error: message }));
 };
 
-const onRequest =
-  (options: GatewayOptions, agent: http.Agent) =>
-  async (request: http.IncomingMessage, response: http.ServerResponse) => {
+const onRequest = (options: GatewayOptions, agent: http.Agent) =>
+  Effect.fnUntraced(function* (request: http.IncomingMessage, response: http.ServerResponse) {
     const url = request.url ?? "/";
     if (url === IDENTITY_PATH && options.name !== undefined) {
       response.writeHead(200, {
@@ -252,8 +275,9 @@ const onRequest =
     }
     const allowed = isApi(url) ? cors(request) : [];
     if (isApi(url) && isPreflight(request)) return allowRequest(request, response);
-    const target = await route(request, options);
-    if (response.destroyed) return;
+    const target = yield* route(request, options);
+    // The socket is destroyed before it closes, and only closing it interrupts this.
+    if (response.destroyed || request.socket.destroyed) return;
     if ("status" in target) return refuse(response, target, allowed);
     // Without this, Node sends a chunked body of a GET or DELETE unframed, and
     // its bytes become the next request on the connection.
@@ -289,13 +313,12 @@ const onRequest =
     );
     response.on("close", () => upstream.destroy());
     request.pipe(upstream);
-  };
+  });
 
-const onUpgrade =
-  (options: GatewayOptions) =>
-  async (request: http.IncomingMessage, socket: Duplex, head: Buffer) => {
+const onUpgrade = (options: GatewayOptions) =>
+  Effect.fnUntraced(function* (request: http.IncomingMessage, socket: Duplex, head: Buffer) {
     socket.on("error", () => socket.destroy());
-    const target = await route(request, options);
+    const target = yield* route(request, options, socket);
     if (socket.destroyed) return;
     if ("status" in target) {
       socket.end(
@@ -304,6 +327,7 @@ const onUpgrade =
       return;
     }
     const upstream = net.connect(target.port, LOOPBACK, () => {
+      if (socket.destroyed) return void upstream.destroy();
       const headers: Headers = [
         ...target.headers,
         ["Connection", "Upgrade"],
@@ -321,12 +345,12 @@ const onUpgrade =
     upstream.on("error", () => socket.destroy());
     upstream.on("close", () => socket.destroy());
     socket.on("close", () => upstream.destroy());
-  };
+  });
 
 /** Serves until the scope closes. */
 export const serveGateway = (options: GatewayOptions) =>
   Effect.acquireRelease(
-    Effect.callback<() => void, Error>((resume) => {
+    Effect.callback<Effect.Effect<void>, Error>((resume) => {
       const agent = new http.Agent({ keepAlive: true });
       const server = http.createServer({
         // Uploads and streams outlast Node's default five minutes per request.
@@ -335,30 +359,44 @@ export const serveGateway = (options: GatewayOptions) =>
         headersTimeout: 60_000,
         keepAliveTimeout: 95_000,
       });
-      // `closeAllConnections` leaves upgraded sockets open.
-      const sockets = new Set<Duplex>();
+      // A connection's scope holds the work its requests wait on, and closes with it. One listener
+      // serves all of its pipelined requests. `closeAllConnections` would leave upgraded sockets open.
+      const connections = new Map<Duplex, Scope.Closeable>();
       server.on("connection", (socket) => {
-        sockets.add(socket);
-        socket.on("close", () => sockets.delete(socket));
+        const scope = Scope.makeUnsafe("parallel");
+        connections.set(socket, scope);
+        socket.on("close", () => {
+          connections.delete(socket);
+          Effect.runFork(Scope.close(scope, Exit.void));
+        });
       });
+      const run = (socket: Duplex, handler: Effect.Effect<void>) => {
+        const scope = connections.get(socket);
+        if (scope === undefined) return void socket.destroy();
+        // One bad request must not end the process that T3 and its agents run under.
+        const safe = Effect.catchDefect(handler, () => Effect.sync(() => void socket.destroy()));
+        Fiber.runIn(Effect.runFork(safe), scope);
+      };
       const [handle, upgrade] = [onRequest(options, agent), onUpgrade(options)];
-      // One bad request must not end the process that T3 and its agents run under.
-      server.on("request", (request, response) => {
-        handle(request, response).catch(() => response.destroy());
-      });
-      server.on("upgrade", (request, socket, head) => {
-        upgrade(request, socket, head).catch(() => socket.destroy());
-      });
+      server.on("request", (request, response) => run(request.socket, handle(request, response)));
+      server.on("upgrade", (request, socket, head) => run(socket, upgrade(request, socket, head)));
       server.once("error", (error) => resume(Effect.fail(error)));
       server.listen(options.port, options.host, () =>
         resume(
-          Effect.succeed(() => {
-            server.close();
-            agent.destroy();
-            for (const socket of sockets) socket.destroy();
-          }),
+          Effect.succeed(
+            Effect.suspend(() => {
+              server.close();
+              agent.destroy();
+              const open = [...connections];
+              for (const [socket] of open) socket.destroy();
+              return Effect.forEach(open, ([, scope]) => Scope.close(scope, Exit.void), {
+                concurrency: "unbounded",
+                discard: true,
+              });
+            }),
+          ),
         ),
       );
     }),
-    (stop) => Effect.sync(stop),
+    (stop) => stop,
   );
