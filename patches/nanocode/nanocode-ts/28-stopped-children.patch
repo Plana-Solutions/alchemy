@@ -1,0 +1,55 @@
+diff --git a/src/AgentRuntime.ts b/src/AgentRuntime.ts
+index a82ed159e875cc46ff6e197c766e88b7c60e13c4..0e75be10bb87a473709223f2e65d5e5be09349b8 100644
+--- a/src/AgentRuntime.ts
++++ b/src/AgentRuntime.ts
+@@ -1416,6 +1416,8 @@ async function create(
+     driving: string | undefined
+     cancelled: Set<string>
+     shells: Set<{ request: string | undefined; controller: AbortController }>
++    /** Opening the session again resumes the children it had. */
++    resumesChildren: boolean
+     closing: boolean
+     stopped: boolean
+     failure: Error | undefined
+@@ -1515,6 +1517,7 @@ async function create(
+     driving: undefined,
+     cancelled: new Set(),
+     shells: new Set(),
++    resumesChildren: false,
+     closing: false,
+     stopped: false,
+     failure: undefined as unknown as Error | undefined,
+@@ -4118,6 +4121,7 @@ async function create(
+       )
+       state.hands = config.hands ?? false
+       state.remote = config.remote ?? false
++      state.resumesChildren = config.subagent_facts === 'resume' && !config.remote_children
+       state.subscription = config.subscription
+       const provider = config.provider ?? 'claude'
+       const resumable =
+@@ -4499,6 +4503,9 @@ async function create(
+     ): Promise<{ turn: Contracts.TurnView | null; dequeued?: boolean }> {
+       state.counters.cancellations++
+       state.cancelled.add(request_id)
++      // The engine saves a stopped turn's children as still working. Interrupted ones stay stopped.
++      for (const agent_id of await self.workingChildren(scope, request_id).catch(() => []))
++        void internal.command('interrupt', { agent_id }).catch(() => undefined)
+       try {
+         return (await internal.command('cancel', { scope, request_id, fields })) as {
+           turn: Contracts.TurnView | null
+@@ -4509,6 +4516,15 @@ async function create(
+       }
+     },
+ 
++    /** Only a running turn has children at work: it stays open until they settle. */
++    async workingChildren(scope: string, request_id: string): Promise<number[]> {
++      if (!state.resumesChildren) return []
++      if ((await self.turn(scope, request_id))?.report.status !== 'running') return []
++      return (await self.subagents.agents())
++        .filter(({ status }) => status.state === 'pending' || status.state === 'running')
++        .map(({ agent_id }) => agent_id)
++    },
++
+     /** End every shell command a stopped request started. The engine ends its direct calls only. */
+     stopShells(request_id: string): void {
+       state.cancelled.add(request_id)

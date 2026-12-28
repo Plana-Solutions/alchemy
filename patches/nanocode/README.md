@@ -60,8 +60,9 @@ then rebase the remaining patches and run their regression tests.
 | 25 | Add `defaultOrchestration` and `directCodeTools` (`direct_code_tools`) for direct/hybrid native Code Mode |
 | 26 | Stop a turn’s background commands with the turn, and tell the sandbox when a session closed without a Stop, so they can outlive a finished turn |
 | 27 | Give host cells IDs that no other agent, saved cell or earlier process has used |
+| 28 | Interrupt a stopped turn’s children, so opening the session again does not start them |
 
-### Tracked SDK Patch Registry (10, 11, 25, 27)
+### Tracked SDK Patch Registry (10, 11, 25, 27, 28)
 
 | Patch | Upstream deficiency | Consumer workaround eliminated | Regression test | Upstream shedding target |
 | --- | --- | --- | --- | --- |
@@ -69,6 +70,7 @@ then rebase the remaining patches and run their regression tests.
 | [Rust 11](nanocodex/11-wasm-direct-code-tools.patch) | WASM `HostCells` returned `CodeOnly`, ignoring `also_direct`, and Claude `runtime.rs` set `code_only(true)` when `HostServices::direct_code_tools()` was empty | Blocking mixed direct + `AI.CodeMode(...)` tools under `Nanocode.CodeModeNative` | [hybrid-and-blobs.ts](tests/hybrid-and-blobs.ts) | `nanocodexyz/nanocode` |
 | [TS 25](nanocode-ts/25-default-orchestration-and-hybrid.patch) | `App.create` / `Split.create` hardcoded `'code_mode'` default orchestration and did not forward `direct_code_tools` to `wasm.rs` | ~170 lines of HTTP/RPC `/turns` + `/warm` request-body rewriting in `AgentRunner.ts` | [hybrid-and-blobs.ts](tests/hybrid-and-blobs.ts) | `nanocodexyz/nanocode-ts` |
 | [TS 27](nanocode-ts/27-host-cell-ids.patch) | `src/wasm/host_cells.rs` counted cell IDs from 1 in each process, gave a recovered cell its saved ID back, and let `wait` read any agent's cell. After a crash a parent and its resumed child could run each other's code, and `wait` or `terminate` with an old ID could reach another agent's cell | None | [recovery.ts](tests/recovery.ts) | `nanocodexyz/nanocode-ts` |
+| [TS 28](nanocode-ts/28-stopped-children.patch) | On a Stop, `abandon_children` in the Rust `turn_inbox.rs` calls `close_all`, which saves working children the way a session shutdown does, to be resumed. `cancel` now interrupts them first | None | [stopped-turn.ts](tests/stopped-turn.ts) | `nanocodexyz/nanocode` |
 
 ### Dropped patches
 
@@ -88,18 +90,37 @@ Upstream has these at `6c7052a` / `0ab9e0929`. "Checked by" ran on the tree with
 | TS 14 | nanocode-ts #343 | Its crash-loop test, which is upstream |
 | TS 15 | nanocode-ts #338, `7781bc1`, `6c7052a` | Its test, now in patch 13 without the check on how the report is read |
 
-### What the packed tests pin
+### Results by baseline
 
-| Test | Behaviour |
-| --- | --- |
-| [nested-call-ids.ts](tests/nested-call-ids.ts) | Each host tool call in a host cell has its own `call_id`, so a journal that refuses a repeated ID still runs all of them |
-| [recovery.ts](tests/recovery.ts) | What a crash during `wait_agent` does to a child. A child spawned by a direct call is lost. One spawned in a host cell resumes once. `wait` or `terminate` with the ID of a cell from before the crash fails with `exec cell N is not running` |
-| [saved-sessions.ts](tests/saved-sessions.ts) | Sessions written by `nanocode-sdk-425b9ee3290c` open with their history. A cursor read from a newly opened session resumes at the next event, until the session compacts |
+Each row names the SDK it was compared with. The current downstream SDK is
+`nanocode-sdk-425b9ee3290c`. `da3f9c3057f7` is the one before it.
 
-One defect is upstream's and is pinned, not fixed. The runtime that ran a turn numbers its log
-differently from the one that opens it next, and a compaction numbers the log from the start again
-(nanocode #1589). A cursor saved in either case can skip events. `saved-sessions.ts` holds both as
-`todo`. Nanocode `31ed725` fixes them.
+Measured against `425b9ee3290c`, by running the same test files on both archives:
+
+| Test | `425b9ee3290c` | These pins |
+| --- | --- | --- |
+| [nested-call-ids.ts](tests/nested-call-ids.ts): each host tool call in a host cell has its own `call_id`, so a journal that refuses a repeated ID still runs all of them | Fails, 0 of 2 | Passes |
+| [recovery.ts](tests/recovery.ts): a child spawned by a direct call is lost in a crash during `wait_agent` | The same | The same |
+| [recovery.ts](tests/recovery.ts): a child spawned in a host cell resumes once and its parent gets the result | Fails | Passes |
+| [recovery.ts](tests/recovery.ts): `wait` or `terminate` with the ID of a cell from before the crash fails with `exec cell N is not running`, and leaves the agent's new cell and a child's cells alone | Fails beside another cell, 4 of 6 | Passes, with patch 27 |
+| [saved-sessions.ts](tests/saved-sessions.ts): sessions that `425b9ee3290c` wrote open with their history and resume at each cursor read from a newly opened session | Passes | Passes |
+| [saved-sessions.ts](tests/saved-sessions.ts): a rollback, where `425b9ee3290c` opens sessions that these pins wrote | Passes | Not applicable |
+| [saved-sessions.ts](tests/saved-sessions.ts): the two cursors of nanocode #1589, below | Fails | Fails |
+| [background-shell.ts](tests/background-shell.ts): what a Stop and a closed session do to a command | Passes, 16 of 16 | Passes |
+| [stopped-turn.ts](tests/stopped-turn.ts): a Stop ends its turn's commands, cells and children, also after a crash, and no other turn's | Passes | Passes |
+| [stopped-turn.ts](tests/stopped-turn.ts): a stopped child stays stopped once the session is opened again | Passes in Code Mode, which never resumed children. Fails with direct calls | Passes, with patch 28 |
+| [stopped-turn.ts](tests/stopped-turn.ts): the next turn in the same open session can start a child | Fails | Fails |
+
+Measured only against `da3f9c3057f7`, and not repeated: the package's exports and types as a
+consumer sees them.
+
+Two defects are upstream's and are pinned as `todo`, not fixed.
+
+- The runtime that ran a turn numbers its log differently from the one that opens it next, and a
+  compaction numbers the log from the start again (nanocode #1589). A cursor saved in either case
+  can skip events. Nanocode `31ed725` fixes them.
+- After a Stop, `spawn_agent` fails with `subagent scope is closing and cannot spawn children` until
+  the session is opened again.
 
 Alchemy binds Workers and buckets, scopes access to each session, manages
 sandbox lifetimes and supplies the durable journal. The application owns

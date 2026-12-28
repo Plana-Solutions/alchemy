@@ -26,7 +26,7 @@ prepare() (
 prepare nanocodex nanocode \
   0ab9e0929ae710ddd7cbffcd43801d2ecb319955 8ac4c1ec4502393bdb5fc0f986ad29e2587ef6d7
 prepare nanocode-ts nanocode-ts \
-  6c7052afcde6b83c63ca5120838db9a599571964 f6ff016000d08f0a75bc16e71633ae0045cb9c92
+  6c7052afcde6b83c63ca5120838db9a599571964 09da0bb10a68cff0699e88aa29e36986dcc068e1
 
 cd "$work/nanocodex"
 date=$(git show -s --format=%cI HEAD)
@@ -43,7 +43,7 @@ if [[ ${NANOCODE_REUSE_WASM:-0} == 1 ]]; then
   # Rebuilding gives different WASM bytes, so publish that archive or replace the digest.
   curl -fsSL --retry 3 -o ../seed.tgz \
     https://github.com/Plana-Solutions/alchemy/releases/download/nanocode-sdk-TODO/nanocode-ts-TODO.tgz
-  echo '3fe14a8405ce22d422d57457a8fc3ee437f7dd8924038f553cfe9c6caa5733b1  ../seed.tgz' | sha256sum -c -
+  echo 'c77d7fb8e9ea83fec113cedbc8f8653af01777c60ce2a0b431031e7804aa4df9  ../seed.tgz' | sha256sum -c -
   mkdir ../seed
   tar xzf ../seed.tgz -C ../seed --strip-components=1 package/dist
   node --input-type=module <<'JS'
