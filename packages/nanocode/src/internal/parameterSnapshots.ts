@@ -10,6 +10,7 @@ type Entry = { readonly shape: string; readonly json: string } | "bypass" | null
 
 export const makeParameterSnapshots = () => {
   let remaining = generationBudget;
+  let admissionBudget = generationBudget;
   let recent = new WeakMap<Schema.Top, Entry>();
   let previous = new WeakMap<Schema.Top, Entry>();
   const remove = (schema: Schema.Top) => {
@@ -17,9 +18,13 @@ export const makeParameterSnapshots = () => {
     previous.delete(schema);
   };
   return {
-    get(schema: Schema.Top) {
+    get(schema: Schema.Top): Entry | undefined {
       const entry = recent.get(schema);
-      return entry === undefined ? previous.get(schema) : entry;
+      const cached = entry === undefined ? previous.get(schema) : entry;
+      // A repeated pass over a large catalog can evict both generations.
+      // Pause new admissions before validation once a full snapshot might
+      // exceed one generation of text. Keep serving existing snapshots.
+      return cached === null && admissionBudget < maxSnapshotChars ? "bypass" : cached;
     },
     set(schema: Schema.Top, entry: Entry) {
       let chars = entry && entry !== "bypass" ? entry.shape.length + entry.json.length : 0;
@@ -28,6 +33,8 @@ export const makeParameterSnapshots = () => {
         chars = 0;
       }
       if (entry === "bypass") remove(schema);
+      // A successful first binding starts a new run of admissions.
+      admissionBudget = entry === null ? generationBudget : admissionBudget - chars;
       const cost = 128 + chars;
       // Retain the previous generation so crossing the budget mid-catalog
       // doesn't immediately discard its earlier entries.

@@ -23,6 +23,23 @@ describe("Nanocode parameter snapshots", { tags: ["unit", "provider:nanocode"] }
     expect(cache.get(keys[1199])).toBe(entry);
   });
 
+  test("a large second pass pauses admission until a fresh binding", () => {
+    const cache = makeParameterSnapshots();
+    const warm = { shape: "String", json: "{}" };
+    cache.set(Schema.String, warm);
+    const keys = Array.from({ length: 1200 }, (_, i) => Schema.Literal(i));
+    const entry = { shape: "x".repeat(maxSnapshotChars - 2), json: "{}" };
+    for (const key of keys) cache.set(key, null);
+    for (const key of keys) {
+      if (cache.get(key) === null) cache.set(key, entry);
+    }
+    expect(cache.get(Schema.String)).toBe(warm);
+    expect(cache.get(keys[0])).toBe(entry);
+    expect(cache.get(keys[1199])).toBe("bypass");
+    cache.set(Schema.Number, null);
+    expect(cache.get(keys[1199])).toBe(null);
+  });
+
   test("an oversized replacement keeps only a bypass marker until eviction", () => {
     const cache = makeParameterSnapshots();
     cache.set(Schema.String, { shape: "String", json: "{}" });
