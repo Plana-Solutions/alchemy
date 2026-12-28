@@ -52,8 +52,8 @@ export const makeReports = Effect.gen(function* () {
   type Group = Map<string, Reports[string]>;
   let waiting: Group = new Map();
   const publishing = new WeakMap<Group, { json: string; base: Reports; next: Reports }>();
-  // An interrupted rename may outlive every waiter in its group. Mark the
-  // old snapshot until a successful publication replaces it.
+  // Even a single save can be interrupted after rename. Mark the old
+  // snapshot until a successful publication replaces it.
   const uncertain = new WeakSet<Reports>();
   const verify = Effect.suspend(() => fs.readFileString(file)).pipe(
     Effect.retry({ times: 1 }),
@@ -104,13 +104,24 @@ export const makeReports = Effect.gen(function* () {
             }),
           ),
         );
+        if (pending && saved === pending.json) return Option.some(pending.next);
+        const disk =
+          saved === undefined ? undefined : yield* Schema.decodeEffect(ReportsFile)(saved);
         if (group && pending) {
-          if (saved === pending.json) return Option.some(pending.next);
-          // This group may itself have started from a recovered snapshot.
-          current = pending.base;
-          publishing.delete(group);
-        } else if (saved !== undefined) {
-          current = yield* Schema.decodeEffect(ReportsFile)(saved);
+          // A different file can still contain committed rows. Keep previously
+          // acknowledged values unless the file confirms their staged update.
+          const recovered = { ...disk, ...pending.base };
+          for (const id of Object.keys(pending.next)) {
+            const staged = pending.next[id];
+            if (staged === pending.base[id]) continue;
+            const row = disk?.[id];
+            if (row && row.at === staged.at && row.text === staged.text) {
+              recovered[id] = staged;
+            }
+          }
+          current = recovered;
+        } else if (disk) {
+          current = { ...current, ...disk };
         }
       }
       if (group && group.size > 1) {
@@ -128,6 +139,7 @@ export const makeReports = Effect.gen(function* () {
       }
       const next = { ...current, [threadId]: report };
       yield* writeWhole(fs, file, yield* encodeSnapshot(next));
+      if (group && pending) publishing.delete(group);
       return Option.some(next);
     });
 
@@ -147,14 +159,11 @@ export const makeReports = Effect.gen(function* () {
       (group) =>
         SubscriptionRef.updateSomeEffect(reports, (current) => {
           if (group === waiting) waiting = new Map();
-          const update = commit(current, group).pipe(
+          return commit(current, group).pipe(
             Effect.provideService(PreventSchedulerYield, preventYield),
-          );
-          if (!group || group.size < 2) return update;
-          return update.pipe(
             Effect.onInterrupt(() =>
               Effect.sync(() => {
-                if (publishing.has(group)) uncertain.add(current);
+                uncertain.add(current);
               }),
             ),
           );
