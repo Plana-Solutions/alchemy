@@ -1,8 +1,8 @@
 diff --git a/src/cloudflare/App.ts b/src/cloudflare/App.ts
-index e3d5be90ece6912afeda8c4cc0314e3652ab07e4..9e6570a1654e00894f01d32aeb6928516237afc1 100644
+index 125f82dc16c6f610d93c1b80fc4ea408f53d12f4..298ebd18893a9b17309cc930eb9d02e1f09db2ed 100644
 --- a/src/cloudflare/App.ts
 +++ b/src/cloudflare/App.ts
-@@ -262,6 +262,9 @@ const controlTag = 'control'
+@@ -261,6 +261,9 @@ const controlTag = 'control'
  const watchTag = 'watch'
  
  const optionalTables = {
@@ -12,7 +12,7 @@ index e3d5be90ece6912afeda8c4cc0314e3652ab07e4..9e6570a1654e00894f01d32aeb692851
    hand_requests: [
      'CREATE TABLE IF NOT EXISTS hand_requests (hand TEXT NOT NULL, runtime TEXT NOT NULL, id INTEGER NOT NULL, scope TEXT NOT NULL, session_id TEXT NOT NULL, call_id TEXT NOT NULL, deadline INTEGER NOT NULL, max_deadline INTEGER, reply TEXT, replied INTEGER, PRIMARY KEY (hand, runtime, id)) WITHOUT ROWID',
      'CREATE INDEX IF NOT EXISTS hand_request_calls ON hand_requests (session_id, call_id)',
-@@ -511,7 +514,6 @@ export function compose<E extends Env>(
+@@ -504,7 +507,6 @@ export function compose<E extends Env>(
    class AgentSession extends DurableObject<E> implements AppRunner.AgentSessionStub {
      private activeCache = new Map<string, { allowed: boolean; at: number }>()
      private readonly blobs: Blobs.Blobs
@@ -28,7 +28,7 @@ index e3d5be90ece6912afeda8c4cc0314e3652ab07e4..9e6570a1654e00894f01d32aeb692851
            this.ctx.storage.sql.exec(
              'INSERT INTO turn_reports (scope, request_id, report) VALUES (?, ?, ?) ON CONFLICT(scope, request_id) DO UPDATE SET report = excluded.report',
              ownerScope,
-@@ -1154,10 +1157,51 @@ export function compose<E extends Env>(
+@@ -1156,10 +1159,51 @@ export function compose<E extends Env>(
        })
      }
  
@@ -81,7 +81,7 @@ index e3d5be90ece6912afeda8c4cc0314e3652ab07e4..9e6570a1654e00894f01d32aeb692851
        this.pushControl({ cancelled: [request.request_id], t: 'sb' })
        return { cancelled: false, running: true }
      }
-@@ -1195,7 +1239,7 @@ export function compose<E extends Env>(
+@@ -1197,7 +1241,7 @@ export function compose<E extends Env>(
        this.counts.rpcs++
        const epoch = Lease.current(this.metadata)
        if (epoch !== request.epoch) return { epoch, kind: 'stale' }
@@ -90,7 +90,7 @@ index e3d5be90ece6912afeda8c4cc0314e3652ab07e4..9e6570a1654e00894f01d32aeb692851
        // A cancelled turn never runs again, so it leaves the queue too: one cancelled while queued
        // wrote no gate that would clear its row.
        if (this.tables.has('pending_turns'))
-@@ -1305,8 +1349,9 @@ export function compose<E extends Env>(
+@@ -1315,8 +1359,9 @@ export function compose<E extends Env>(
        const epoch = Lease.current(this.metadata)
        if (epoch !== request.epoch) return { epoch, kind: 'stale' }
        this.touchLease(epoch, request.request_id)
@@ -102,18 +102,7 @@ index e3d5be90ece6912afeda8c4cc0314e3652ab07e4..9e6570a1654e00894f01d32aeb692851
          : { hand_version: this.handVersion, kind: 'ok' }
      }
  
-@@ -1687,7 +1732,9 @@ export function compose<E extends Env>(
-         return {
-           ...meta,
-           active_running: true,
--          ...(this.cancelled.has(request.request_id) ? { active_cancelled: true } : {}),
-+          ...(this.cancellations(request.scope).includes(request.request_id)
-+            ? { active_cancelled: true }
-+            : {}),
-         }
-       }
-       if (request.events !== undefined && request.scope === ownerScope) {
-@@ -1751,13 +1798,6 @@ export function compose<E extends Env>(
+@@ -1758,13 +1803,6 @@ export function compose<E extends Env>(
            this.metadata.delete('recovery_failures')
            if (this.metadata.get('active_request_id') === request.request_id)
              this.metadata.delete('active_request_id')
@@ -127,7 +116,7 @@ index e3d5be90ece6912afeda8c4cc0314e3652ab07e4..9e6570a1654e00894f01d32aeb692851
            if (this.leaseRequestId === request.request_id) {
              this.leaseRequestId = null
              if (!this.hasRows('pending_turns')) {
-@@ -1773,6 +1813,7 @@ export function compose<E extends Env>(
+@@ -1780,6 +1818,7 @@ export function compose<E extends Env>(
              request.report,
            )
          }
@@ -135,7 +124,7 @@ index e3d5be90ece6912afeda8c4cc0314e3652ab07e4..9e6570a1654e00894f01d32aeb692851
          return { kind: 'saved' }
        })
      }
-@@ -1978,6 +2019,7 @@ export function compose<E extends Env>(
+@@ -1985,6 +2024,7 @@ export function compose<E extends Env>(
                report.report,
              )
              this.metadata.delete('recovery_failures')
@@ -143,7 +132,7 @@ index e3d5be90ece6912afeda8c4cc0314e3652ab07e4..9e6570a1654e00894f01d32aeb692851
              if (this.metadata.get('active_request_id') === report.request_id)
                this.metadata.delete('active_request_id')
              if (this.leaseRequestId === report.request_id) {
-@@ -1988,16 +2030,11 @@ export function compose<E extends Env>(
+@@ -1995,16 +2035,11 @@ export function compose<E extends Env>(
                }
              }
            }
@@ -165,7 +154,7 @@ index e3d5be90ece6912afeda8c4cc0314e3652ab07e4..9e6570a1654e00894f01d32aeb692851
            if (!this.deleted) {
              if (request.alarm_ms === null) {
                if (!this.hasRows('pending_turns')) await this.releaseAlarm().catch(() => undefined)
-@@ -3364,7 +3401,7 @@ export function compose<E extends Env>(
+@@ -3375,7 +3410,7 @@ export function compose<E extends Env>(
  
      private sideband(scope: string): Lease.Sideband {
        return {

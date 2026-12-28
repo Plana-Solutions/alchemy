@@ -1,8 +1,8 @@
 diff --git a/src/cloudflare/App.ts b/src/cloudflare/App.ts
-index e003252b2ba965b31e52124e88dbbfa55126d3fa..5e3b840838b74464a8ff3baf3c019d7b9de6b1f2 100644
+index b6c8c6dd52271c997ae3f42872169ec8e010f8f7..c578d4087a11cdae6d626acbf1ba87e8a8acb187 100644
 --- a/src/cloudflare/App.ts
 +++ b/src/cloudflare/App.ts
-@@ -784,7 +784,9 @@ export function compose<E extends Env>(
+@@ -777,7 +777,9 @@ export function compose<E extends Env>(
            if (this.deleted) return
            if (state === 'busy') {
              restoreFailures()
@@ -14,10 +14,10 @@ index e003252b2ba965b31e52124e88dbbfa55126d3fa..5e3b840838b74464a8ff3baf3c019d7b
              await this.writeAlarm(Date.now() + effectiveRecoveryDelayMs)
            }
 diff --git a/src/cloudflare/internal/AppRunner.ts b/src/cloudflare/internal/AppRunner.ts
-index 0bb9d97ba42ebee9583750a5cd60ce719ddf84f3..190e732aa938ff9747399ff5a23da8185dec4168 100644
+index 8c5a0a0c1dc475d10ec23da42de53b25b0487f6d..da3fd137ae36859a42b70c704b61cab44eaacde6 100644
 --- a/src/cloudflare/internal/AppRunner.ts
 +++ b/src/cloudflare/internal/AppRunner.ts
-@@ -389,6 +389,8 @@ type RunnerRef<E extends App.Env> = {
+@@ -388,6 +388,8 @@ type RunnerRef<E extends App.Env> = {
    finishingRequestId?: string | undefined
    flushDeferredGate?: ((attach?: DeferredGateAttachment) => Promise<boolean>) | undefined
    hadRecovery?: boolean | undefined
@@ -26,7 +26,7 @@ index 0bb9d97ba42ebee9583750a5cd60ce719ddf84f3..190e732aa938ff9747399ff5a23da818
    notifiedTurns?: Set<string> | undefined
    abort: AbortController
    attachedHands: Lease.AttachedHand[]
-@@ -2273,6 +2275,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+@@ -2371,6 +2373,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
          return {}
        },
        grant: () => ref.descriptor.grant,
@@ -34,7 +34,7 @@ index 0bb9d97ba42ebee9583750a5cd60ce719ddf84f3..190e732aa938ff9747399ff5a23da818
        hand: {
          active() {},
          async allowed(connection: string) {
-@@ -5210,6 +5213,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+@@ -5358,6 +5361,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
      params: SessionParams,
      seedInput: Record<string, unknown> = {},
      resumeOptions: {
@@ -42,7 +42,7 @@ index 0bb9d97ba42ebee9583750a5cd60ce719ddf84f3..190e732aa938ff9747399ff5a23da818
        ifIdle?: boolean | undefined
        maxDurationMs?: number | undefined
        reservation?: IsolateMemory.Reservation | undefined
-@@ -5339,6 +5343,12 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+@@ -5492,6 +5496,12 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
          }
          triggerAbortWait?.()
        }
@@ -55,7 +55,7 @@ index 0bb9d97ba42ebee9583750a5cd60ce719ddf84f3..190e732aa938ff9747399ff5a23da818
        const signal = resumeOptions.signal
        if (signal) {
          if (signal.aborted) onAbort()
-@@ -5393,7 +5403,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+@@ -5546,7 +5556,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
              stopped = !stopKnown && session.ref.abort.signal.reason instanceof TurnCancelled
              await evict(key)
            })
@@ -64,7 +64,7 @@ index 0bb9d97ba42ebee9583750a5cd60ce719ddf84f3..190e732aa938ff9747399ff5a23da818
            const abortBound = new Promise<void>((resolve) => {
              const arm = () => void settledWithin(work).then(resolve)
              if (aborted) arm()
-@@ -5404,6 +5414,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+@@ -5557,6 +5567,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
            await work
          }
        } finally {
@@ -72,7 +72,7 @@ index 0bb9d97ba42ebee9583750a5cd60ce719ddf84f3..190e732aa938ff9747399ff5a23da818
          signal?.removeEventListener('abort', onAbort)
        }
        if (aborted) {
-@@ -6399,6 +6410,7 @@ export declare namespace create {
+@@ -6524,6 +6535,7 @@ export declare namespace create {
        params: SessionParams,
        seedInput?: Record<string, unknown>,
        resumeOptions?: {
@@ -135,14 +135,14 @@ index c822d2dc85c6bb2309265f13351af4b1d7f277ca..8075fd26479ea26821dacd317109d2cc
          host.dispatched()
          const spare =
 diff --git a/test/cloudflare-objects.test.ts b/test/cloudflare-objects.test.ts
-index b841647e3063351fffd403e6f5bae10048568536..e4be11f251328d2e16d83ff9e7a13806e7e63fd8 100644
+index b841647e3063351fffd403e6f5bae10048568536..cb1eada6cf7a2f44a895c82700866fb0aef22f14 100644
 --- a/test/cloudflare-objects.test.ts
 +++ b/test/cloudflare-objects.test.ts
-@@ -369,6 +369,33 @@ describe('Cloudflare session objects in their own script', () => {
+@@ -369,6 +369,50 @@ describe('Cloudflare session objects in their own script', () => {
      Assert.equal(result.body.status, 'completed', JSON.stringify(result.body))
    })
  
-+  test('A split runner hands over between model calls before its hard cap', async () => {
++  test('A long turn moves to a fresh runner between model calls and resumes at once', async () => {
 +    const session = 'split-handoff'
 +    const response = await fetch(running.base + '/sessions/' + session + '/turns', {
 +      method: 'POST',
@@ -151,32 +151,65 @@ index b841647e3063351fffd403e6f5bae10048568536..e4be11f251328d2e16d83ff9e7a13806
 +        model: 'claude-haiku-5-5',
 +        provider: 'claude',
 +        request_id: 'handoff',
-+        prompt: 'USE_EXEC text("step")',
++        prompt: 'USE_EXEC_STEPS 4',
 +      }),
 +    })
 +    Assert.equal(response.status, 202, await response.text())
++    // Reading the turn's report would resume it, so watch the model until the last request.
++    let requests: { at: number; messages: unknown[] }[] = []
++    for (const end = Date.now() + 20_000; Date.now() < end && requests.at(-1)?.messages.length !== 9; ) {
++      await new Promise((resolve) => setTimeout(resolve, 200))
++      const read = await fetch(running.base + '/test/requests?session=' + session, {
++        headers: authHeaders,
++      })
++      requests = ((await read.json()) as { requests: typeof requests }).requests
++    }
 +    let status: unknown
-+    for (const end = Date.now() + 12000; Date.now() < end && status !== 'completed'; ) {
++    for (const end = Date.now() + 5000; Date.now() < end && status !== 'completed'; ) {
 +      await new Promise((resolve) => setTimeout(resolve, 200))
 +      status = (await report(running.base, session, 'handoff')).body.status
 +    }
-+    Assert.equal(status, 'completed', running.log())
-+    const read = await fetch(running.base + '/test/requests?session=' + session, {
-+      headers: authHeaders,
-+    })
-+    const { requests } = (await read.json()) as { requests: { messages: unknown[] }[] }
-+    // A hard cap during the second call would have sent it twice.
-+    Assert.equal(requests.length, 2, running.log())
++    const seen = requests.map(({ at, messages }, index) => ({
++      after: index === 0 ? 0 : at - requests[index - 1]!.at,
++      messages: messages.length,
++    }))
++    const detail = JSON.stringify(seen) + '\n' + running.log()
++    Assert.equal(status, 'completed', detail)
++    // Five calls of 800 ms never fit under one 1200 ms hard cap, which cuts a call off and sends
++    // it again. Moving between calls sends each one once.
++    Assert.deepEqual(
++      seen.map(({ messages }) => messages),
++      [1, 3, 5, 7, 9],
++      detail,
++    )
++    // The next runner starts on the handoff's own alarm (250 ms), not after recoveryDelayMs (1000 ms).
++    for (const { after } of seen.slice(1)) Assert.ok(after < 800 + 900, detail)
 +  })
 +
    test('A turn killed with the Worker resumes on the object alarm through the binding', async () => {
      const killDir = Fs.mkdtempSync(Path.join(Os.tmpdir(), 'nc-cf-objects-kill-'))
      const requests = async (base: string) =>
 diff --git a/test/cloudflare-worker-runner.worker.ts b/test/cloudflare-worker-runner.worker.ts
-index 441f455f413e890b92461da6e54aa35a6a2275b2..b1f2d5cde71afbc46bfea1551e3981b6359eda59 100644
+index 441f455f413e890b92461da6e54aa35a6a2275b2..247b43bc6757158d103fd69e435f96ceec73a610 100644
 --- a/test/cloudflare-worker-runner.worker.ts
 +++ b/test/cloudflare-worker-runner.worker.ts
-@@ -228,7 +228,9 @@ async function fakeModel(
+@@ -25,6 +25,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+ const recordedRequests = new Map<
+   string,
+   {
++    at?: number
+     messages: unknown[]
+     model?: string
+     output_config?: unknown
+@@ -217,6 +218,7 @@ async function fakeModel(
+   }
+   const messages = body.messages ?? []
+   list.push({
++    at: Date.now(),
+     messages,
+     model: body.model,
+     output_config: body.output_config,
+@@ -228,7 +230,9 @@ async function fakeModel(
    const delay =
      sessionName === 'split-deadline' && list.length === 1
        ? 6000
@@ -187,3 +220,20 @@ index 441f455f413e890b92461da6e54aa35a6a2275b2..b1f2d5cde71afbc46bfea1551e3981b6
    if (delay > 0) await sleep(delay)
  
    const last = messages[messages.length - 1]
+@@ -277,7 +281,15 @@ async function fakeModel(
+       .map((message) => (message.role === 'user' ? textOf(message.content) : ''))
+       .find((value) => value.length > 0) ?? ''
+   if (firstUserText.includes('USE_EXEC_TWICE') && toolResult) await sleep(200)
+-  const execCode = !toolResult
++  const steps = Number(/USE_EXEC_STEPS (\d+)/.exec(firstUserText)?.[1] ?? '0')
++  const stepped = messages.filter((message) =>
++    blocks(message).some((block) => block.type === 'tool_result'),
++  ).length
++  const execCode = steps
++    ? stepped < steps
++      ? 'text("step ' + stepped + '")'
++      : undefined
++    : !toolResult
+     ? /USE_EXEC(?:_AFTER_CRASH|_TWICE)? (.+)$/.exec(promptText)?.[1]
+     : firstUserText.includes('USE_EXEC_AFTER_CRASH') &&
+         textOf(toolResult.content).includes('interrupted by a host crash')

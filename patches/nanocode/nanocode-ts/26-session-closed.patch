@@ -1,16 +1,16 @@
 diff --git a/src/AgentRuntime.ts b/src/AgentRuntime.ts
-index db45c2f..b830dff 100644
+index 26d8bbad02f26129dcc93f7924098763ef7c9fca..a82ed159e875cc46ff6e197c766e88b7c60e13c4 100644
 --- a/src/AgentRuntime.ts
 +++ b/src/AgentRuntime.ts
-@@ -5,6 +5,7 @@ import * as Remote from './Remote.ts'
+@@ -6,6 +6,7 @@ import * as Remote from './Remote.ts'
  import * as Published from './internal/Published.ts'
  import * as Recovery from './internal/Recovery.ts'
  import * as Resume from './internal/Resume.ts'
 +import * as SessionClosed from './internal/SessionClosed.ts'
+ import * as Usage from './internal/Usage.ts'
  import * as Utf8 from './internal/Utf8.ts'
  import * as WasmModule from './internal/WasmModule.ts'
- import * as Timing from './Timing.ts'
-@@ -1407,6 +1408,13 @@ async function create(
+@@ -1409,6 +1410,13 @@ async function create(
      nextSocket: number
      nextCommand: number
      depth: number
@@ -24,7 +24,7 @@ index db45c2f..b830dff 100644
      stopped: boolean
      failure: Error | undefined
      disposal: Promise<void> | undefined
-@@ -1501,6 +1509,11 @@ async function create(
+@@ -1503,6 +1511,11 @@ async function create(
      nextSocket: 0,
      nextCommand: 0,
      depth: 0,
@@ -36,7 +36,7 @@ index db45c2f..b830dff 100644
      stopped: false,
      failure: undefined as unknown as Error | undefined,
      disposal: undefined as unknown as Promise<void> | undefined,
-@@ -1544,6 +1557,7 @@ async function create(
+@@ -1546,6 +1559,7 @@ async function create(
        : 0)
    const internal = {
      async shutdown(): Promise<void> {
@@ -44,7 +44,7 @@ index db45c2f..b830dff 100644
        state.counters.disposals++
        let failure: unknown
        if (!state.stopped) internal.releaseSpares()
-@@ -1576,6 +1590,10 @@ async function create(
+@@ -1578,6 +1592,10 @@ async function create(
            state.timings.record('bridge.decode', performance.now() - received)
            state.counters.event_batches++
            state.counters.events += published.events.length
@@ -55,7 +55,7 @@ index db45c2f..b830dff 100644
            state.options.published(published.events, published.bytes)
            internal.notify()
            return
-@@ -2736,16 +2754,34 @@ async function create(
+@@ -2742,16 +2760,34 @@ async function create(
          }
          case 'shell_run': {
            const controller = new AbortController()
@@ -99,7 +99,7 @@ index db45c2f..b830dff 100644
          }
          case 'cell_wasm': {
            const workspace = internal.workspace()
-@@ -4452,15 +4488,28 @@ async function create(
+@@ -4462,15 +4498,28 @@ async function create(
        fields: Record<string, unknown>,
      ): Promise<{ turn: Contracts.TurnView | null; dequeued?: boolean }> {
        state.counters.cancellations++
@@ -132,7 +132,7 @@ index db45c2f..b830dff 100644
        try {
          result = (await internal.command('drive', { next })) as Contracts.Driven
 diff --git a/src/cloudflare/Sandbox.ts b/src/cloudflare/Sandbox.ts
-index 3b48a9c..dc0cd69 100644
+index 3b48a9c881c051857e865a7a70ddb6625c9d411e..dc0cd6979a742d44c33b3a1f015d1fee363aa949 100644
 --- a/src/cloudflare/Sandbox.ts
 +++ b/src/cloudflare/Sandbox.ts
 @@ -7,6 +7,7 @@ import * as Sources from '../bash/Sources.ts'
@@ -161,7 +161,7 @@ index 3b48a9c..dc0cd69 100644
  
      async invalidate(call: Pick<Call, 'object' | 'scope'>): Promise<void> {
 diff --git a/src/cloudflare/internal/AppRunner.ts b/src/cloudflare/internal/AppRunner.ts
-index 8435376..7a05892 100644
+index e5d76e084530cd01d32aab1a5c17e9715b31c9e4..14f110a57a55fb0f8cad1dfc306a993224b7ce3e 100644
 --- a/src/cloudflare/internal/AppRunner.ts
 +++ b/src/cloudflare/internal/AppRunner.ts
 @@ -427,6 +427,7 @@ type RunnerRef<E extends App.Env> = {
@@ -172,7 +172,7 @@ index 8435376..7a05892 100644
    remoteSql?: RemoteSql.Host | undefined
    scope: string
    steerAcks: Map<string, number[]>
-@@ -2199,6 +2200,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+@@ -2297,6 +2298,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
            const active = driving.get(childKey(ref, id))
            if (active && active.requestId === requestId) {
              active.cancelled.add(requestId)
@@ -180,7 +180,7 @@ index 8435376..7a05892 100644
              active.abort.abort(new TurnCancelled())
            }
            Lease.alive(
-@@ -2465,8 +2467,10 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+@@ -2564,8 +2566,10 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
      ref.watched = sideband.watched
      for (const id of sideband.cancelled) {
        ref.cancelled.add(id)
@@ -192,7 +192,7 @@ index 8435376..7a05892 100644
      }
      if (sideband.pending_steers.length > 0) {
        const seen = new Set(ref.pendingSteers.map((steer) => steer.id))
-@@ -2697,6 +2701,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+@@ -2796,6 +2800,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
        rejectStale = reject
      })
      staleMoved.catch(() => undefined)
@@ -200,7 +200,7 @@ index 8435376..7a05892 100644
      ref.onControlPush = (frame) => {
        if (frame.deleted) {
          driveEntry.evicting = true
-@@ -2774,6 +2779,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+@@ -2873,6 +2878,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
        released = true
        if (heartbeat !== undefined) clearInterval(heartbeat)
        ref.onControlPush = undefined
@@ -209,7 +209,7 @@ index 8435376..7a05892 100644
        syncActive(activeKey)
        ref.current = undefined
 diff --git a/src/cloudflare/internal/SandboxClient.ts b/src/cloudflare/internal/SandboxClient.ts
-index 71d4dfa..4d3f584 100644
+index 71d4dfa5b1f627609b11fe7d9fce436ecbec0510..4d3f584bf1a0c885236776abce09440e4b776544 100644
 --- a/src/cloudflare/internal/SandboxClient.ts
 +++ b/src/cloudflare/internal/SandboxClient.ts
 @@ -2,6 +2,7 @@ import type * as Bash from '../../bash/Bash.ts'
@@ -240,7 +240,7 @@ index 71d4dfa..4d3f584 100644
        })
      },
 diff --git a/src/internal/Published.ts b/src/internal/Published.ts
-index f6cb1d9..b57c82c 100644
+index f6cb1d9f755fc0a834e9d64b0c63645688873776..b57c82c165bc59512636be3b9bc6760242bd3d5d 100644
 --- a/src/internal/Published.ts
 +++ b/src/internal/Published.ts
 @@ -135,6 +135,23 @@ export function agentType(event: Contracts.LoggedEvent): string | undefined {
@@ -269,7 +269,7 @@ index f6cb1d9..b57c82c 100644
  }
 diff --git a/src/internal/SessionClosed.ts b/src/internal/SessionClosed.ts
 new file mode 100644
-index 0000000..c7fc24a
+index 0000000000000000000000000000000000000000..c7fc24aaeece3c63bfa1cf46827eb6102d567d0e
 --- /dev/null
 +++ b/src/internal/SessionClosed.ts
 @@ -0,0 +1,13 @@
@@ -287,7 +287,7 @@ index 0000000..c7fc24a
 +export const is = (reason: unknown): boolean =>
 +  reason instanceof Error && reason.name === 'SessionClosed'
 diff --git a/test/dst/hooks.ts b/test/dst/hooks.ts
-index d4cc203..e9f2218 100644
+index d4cc2032760becae4b81893c7ef9d3550ec64c86..e9f221843959200a53118986843bfbb8cd322f77 100644
 --- a/test/dst/hooks.ts
 +++ b/test/dst/hooks.ts
 @@ -498,6 +498,7 @@ export async function instantiate(_wasm, sql, options = {}) {

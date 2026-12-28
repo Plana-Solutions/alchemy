@@ -1,8 +1,8 @@
 diff --git a/crates/backends/claude/src/runtime.rs b/crates/backends/claude/src/runtime.rs
-index 9d8f2df..57bd973 100644
+index e146f00bac5a98f956015f9c88103d7a724c6158..5693774a0925d7effcc14a41a01df3a503802f8d 100644
 --- a/crates/backends/claude/src/runtime.rs
 +++ b/crates/backends/claude/src/runtime.rs
-@@ -210,7 +210,11 @@ impl RuntimeBackend for ClaudeHarness {
+@@ -231,7 +231,11 @@ impl RuntimeBackend for ClaudeHarness {
                  && !matches!(settings.tools, Some(AgentTools::PerAgent(_)));
              #[cfg(not(nanocode_gates_only))]
              let host = services.clone();
@@ -16,7 +16,7 @@ index 9d8f2df..57bd973 100644
              if spec.model.family() != HarnessFamily::Claude {
                  return Err(NanocodeError::InvalidRequest(
 diff --git a/crates/backends/codex/src/model/run/tool_calls.rs b/crates/backends/codex/src/model/run/tool_calls.rs
-index 3b81a5b..4009d18 100644
+index 3b81a5b0fd897c7d332c64f322b2979e43d32fea..4009d183814c95fb408427c19ebd6a61c6c0266f 100644
 --- a/crates/backends/codex/src/model/run/tool_calls.rs
 +++ b/crates/backends/codex/src/model/run/tool_calls.rs
 @@ -1354,7 +1354,7 @@ impl ModelRun {
@@ -29,7 +29,7 @@ index 3b81a5b..4009d18 100644
                      "This tool requires Code Mode; no direct handler was invoked. Reconcile any prior recovered effect before calling it through tools inside exec.",
                  )
 diff --git a/crates/runtime/agent-config/src/configuration.rs b/crates/runtime/agent-config/src/configuration.rs
-index a186f9a..7932502 100644
+index a186f9a8b4e755d793cfad9665cc58cd97e6d040..7932502e5489bd2d2198657a1f45e0929d65f1b6 100644
 --- a/crates/runtime/agent-config/src/configuration.rs
 +++ b/crates/runtime/agent-config/src/configuration.rs
 @@ -30,6 +30,13 @@ impl AgentTools {
@@ -47,10 +47,10 @@ index a186f9a..7932502 100644
          match self {
              Self::Shared(tools) => Ok(tools.clone()),
 diff --git a/crates/runtime/tool-host/src/embedded/runtime.rs b/crates/runtime/tool-host/src/embedded/runtime.rs
-index 8a7a455..9e7dd62 100644
+index f2d838e375b20535bd8850ae0fc41925b7281e57..16cfca9702171a22ef7cf8e4de7f1e1cd2e28f61 100644
 --- a/crates/runtime/tool-host/src/embedded/runtime.rs
 +++ b/crates/runtime/tool-host/src/embedded/runtime.rs
-@@ -343,7 +343,7 @@ impl EmbeddedToolRuntime {
+@@ -360,7 +360,7 @@ impl EmbeddedToolRuntime {
                              .iter()
                              .any(|policy| policy.direct_host_tool(definition.name())))
              });
@@ -59,25 +59,25 @@ index 8a7a455..9e7dd62 100644
              direct_definitions.extend(
                  code_mode_definitions
                      .iter()
-@@ -418,7 +418,7 @@ impl EmbeddedToolRuntime {
-                 &visible_definitions,
-                 &summaries,
-                 has_deferred_tools || !deferred.is_empty(),
--                true,
-+                direct_definitions.is_empty(),
-                 !self.full_exec_description,
-                 &self.layout,
-             );
-@@ -475,7 +475,7 @@ impl EmbeddedToolRuntime {
-                         &summaries,
-                         &deferred,
-                         has_deferred_tools,
--                        mode == EmbeddedToolMode::CodeOnly,
-+                        mode == EmbeddedToolMode::CodeOnly && direct_definitions.is_empty(),
-                         self.full_exec_description,
-                     ),
+@@ -454,7 +454,7 @@ impl EmbeddedToolRuntime {
+                     &visible_definitions,
+                     &summaries,
+                     has_deferred,
+-                    true,
++                    direct_definitions.is_empty(),
+                     compact,
+                     &self.layout,
+                 )
+@@ -509,7 +509,7 @@ impl EmbeddedToolRuntime {
+                     &summaries,
+                     &deferred,
+                     has_deferred_tools,
+-                    mode == EmbeddedToolMode::CodeOnly,
++                    mode == EmbeddedToolMode::CodeOnly && direct_definitions.is_empty(),
+                     self.full_exec_description,
                  );
-@@ -556,14 +556,31 @@ impl EmbeddedToolRuntime {
+                 crate::pins::pin_code_mode(
+@@ -604,14 +604,31 @@ impl EmbeddedToolRuntime {
              .any(|policy| policy.hidden_host_tool(name))
      }
  
@@ -109,7 +109,7 @@ index 8a7a455..9e7dd62 100644
      #[must_use]
      pub fn contains(&self, name: &str) -> bool {
          if self.local.iter().any(|tool| tool.name.as_ref() == name) {
-@@ -631,7 +648,7 @@ impl EmbeddedToolRuntime {
+@@ -679,7 +696,7 @@ impl EmbeddedToolRuntime {
          input: ToolInput,
          context: ToolContext<'_>,
      ) -> Result<ToolOutput, CodeModeHostError> {
@@ -118,7 +118,7 @@ index 8a7a455..9e7dd62 100644
              return Ok(ToolOutput::error(format!(
                  "tool `{name}` requires Code Mode; no direct handler was invoked in this attempt. If this call was recovered, a previous attempt may have run with an unknown outcome; reconcile its effects before repeating through tools inside exec"
              )));
-@@ -653,7 +670,9 @@ impl EmbeddedToolRuntime {
+@@ -701,7 +718,9 @@ impl EmbeddedToolRuntime {
                  "direct embedded tool `{name}` is unavailable"
              )));
          }
@@ -130,7 +130,7 @@ index 8a7a455..9e7dd62 100644
          }
          match hand_input(name, input) {
 diff --git a/crates/runtime/tool-host/src/runtime/execution.rs b/crates/runtime/tool-host/src/runtime/execution.rs
-index d1e2b9e..7e7596b 100644
+index 4f13bf6d2feccf29b46b4932be00c4743a7aa82c..a9d36c76e8eed0bd975356bfb04b1d84767f42b1 100644
 --- a/crates/runtime/tool-host/src/runtime/execution.rs
 +++ b/crates/runtime/tool-host/src/runtime/execution.rs
 @@ -181,6 +181,13 @@ impl ToolRuntime {
@@ -147,8 +147,8 @@ index d1e2b9e..7e7596b 100644
      #[must_use]
      pub fn running_tasks(&self) -> Vec<crate::contract::RunningTask> {
          match &self.inner {
-@@ -940,6 +947,11 @@ impl NativeToolRuntime {
-         self.exposure.unwrap_or_default() == ToolExposure::CodeModeOnly
+@@ -943,6 +950,11 @@ impl NativeToolRuntime {
+         !self.prefer_direct && self.exposure.unwrap_or_default() == ToolExposure::CodeModeOnly
      }
  
 +    #[must_use]
@@ -156,11 +156,11 @@ index d1e2b9e..7e7596b 100644
 +        !self.is_code_only() || self.registry.allows_direct_tool(name)
 +    }
 +
-     #[must_use]
-     pub fn model_specs(&self, _session_id: &str) -> Vec<ToolDefinition> {
-         let catalog = self.registry.catalog();
+     fn code_mode_specs(&self) -> Vec<ToolDefinition> {
+         let exposure = self.exposure.unwrap_or_default();
+         if exposure == ToolExposure::DirectOnly {
 diff --git a/crates/runtime/tool-host/src/runtime/registry.rs b/crates/runtime/tool-host/src/runtime/registry.rs
-index 01d16ce..ccf88c8 100644
+index 01d16cee86304f2aaa089a25a22c9a574b27866e..ccf88c81771f11a24356b695bda0369c602fd603 100644
 --- a/crates/runtime/tool-host/src/runtime/registry.rs
 +++ b/crates/runtime/tool-host/src/runtime/registry.rs
 @@ -739,6 +739,15 @@ impl ToolRegistry {
@@ -180,10 +180,10 @@ index 01d16ce..ccf88c8 100644
          &mut self,
          tools: impl IntoIterator<Item = (Arc<dyn Tool>, ToolExposure)>,
 diff --git a/crates/runtime/tool-host/src/selection.rs b/crates/runtime/tool-host/src/selection.rs
-index c06349f..bab57fc 100644
+index d872b3d1f2fb2db2d57401d95eec83a663f4479f..f2c3b7eea8f19f5bbc4154cfd4288a60624d9838 100644
 --- a/crates/runtime/tool-host/src/selection.rs
 +++ b/crates/runtime/tool-host/src/selection.rs
-@@ -467,6 +467,11 @@ impl Tools {
+@@ -470,6 +470,11 @@ impl Tools {
          self.embedded().is_some()
      }
  

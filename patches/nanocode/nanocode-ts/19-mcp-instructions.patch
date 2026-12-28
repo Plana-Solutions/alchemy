@@ -1,5 +1,5 @@
 diff --git a/src/Mcp.ts b/src/Mcp.ts
-index f251691..4bb9cb6 100644
+index f251691b4a11c9b818cf4f401ad457a6341aea48..4bb9cb6dfd5886074d8652150219479fa2b5f2bf 100644
 --- a/src/Mcp.ts
 +++ b/src/Mcp.ts
 @@ -147,6 +147,87 @@ function reply(id: unknown, result: unknown, source: string) {
@@ -91,10 +91,10 @@ index f251691..4bb9cb6 100644
    for (const server of servers) {
      const headers: [string, string][] = Object.entries(server.headers ?? {}).map(
 diff --git a/src/cloudflare/internal/AppRunner.ts b/src/cloudflare/internal/AppRunner.ts
-index ee5a68e..4388a92 100644
+index 97587739ada09dc60ce4810fb28c99eab4fd0292..cdbc14066a114bda5563ad628618e1bc1d5f369a 100644
 --- a/src/cloudflare/internal/AppRunner.ts
 +++ b/src/cloudflare/internal/AppRunner.ts
-@@ -2040,6 +2040,12 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+@@ -2136,6 +2136,12 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
          else void promise
        },
      }
@@ -107,10 +107,10 @@ index ee5a68e..4388a92 100644
      const cellFetch = buildCellFetch(authority, env)
      const shell = openOptions.readOnly
        ? undefined
-@@ -2415,6 +2421,9 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
-     })
+@@ -2514,6 +2520,9 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
  
      try {
+       await outboundConnecting
 +      const guide = await guiding
 +      if (guide)
 +        rtOptions.instructions = [rtOptions.instructions, guide].filter(Boolean).join('\n\n')
@@ -118,7 +118,7 @@ index ee5a68e..4388a92 100644
        if (!openOptions.readOnly) ref.syncHands = () => syncHands(runtime, ref, scope)
        return runtime
 diff --git a/test/mcp-refresh.test.ts b/test/mcp-refresh.test.ts
-index 037f42d..206671f 100644
+index 037f42d75a3b026119f435d67aad15067821a634..206671f56398104b83d51b9303a8f32d88c7c1de 100644
 --- a/test/mcp-refresh.test.ts
 +++ b/test/mcp-refresh.test.ts
 @@ -84,3 +84,34 @@ test('A failed MCP listing refresh backs off across isolates and runs under wait

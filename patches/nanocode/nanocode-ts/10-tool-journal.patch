@@ -1,16 +1,16 @@
 diff --git a/src/AgentRuntime.ts b/src/AgentRuntime.ts
-index 213035d..db45c2f 100644
+index 55ea97af86f89f1af23432306ec5b25b56a579c1..26d8bbad02f26129dcc93f7924098763ef7c9fca 100644
 --- a/src/AgentRuntime.ts
 +++ b/src/AgentRuntime.ts
-@@ -3,6 +3,7 @@ import * as Mcp from './Mcp.ts'
+@@ -4,6 +4,7 @@ import * as Mcp from './Mcp.ts'
  import * as InstructionsCache from './internal/InstructionsCache.ts'
  import * as Remote from './Remote.ts'
  import * as Published from './internal/Published.ts'
 +import * as Recovery from './internal/Recovery.ts'
  import * as Resume from './internal/Resume.ts'
+ import * as Usage from './internal/Usage.ts'
  import * as Utf8 from './internal/Utf8.ts'
- import * as WasmModule from './internal/WasmModule.ts'
-@@ -4040,9 +4041,25 @@ async function create(
+@@ -4050,9 +4051,25 @@ async function create(
      ): Promise<void> {
        if (state.opened || self.closed) throw new Error('agent runtime cannot be opened again')
        state.opened = true
@@ -38,7 +38,7 @@ index 213035d..db45c2f 100644
          live: state.options.live,
          wake: state.options.wake,
 diff --git a/src/Contracts.ts b/src/Contracts.ts
-index d25a3f7..acb652a 100644
+index ebe368bf40e6ed1a53ef3b64433eab04d040490b..27a539b2e29b4400fc96d7fa50937a7e29d0090a 100644
 --- a/src/Contracts.ts
 +++ b/src/Contracts.ts
 @@ -274,6 +274,36 @@ export type ToolCallContext = {
@@ -78,7 +78,7 @@ index d25a3f7..acb652a 100644
  export type Subagent = {
    id: number
    parent: number | null
-@@ -777,6 +807,8 @@ export type RuntimeOptions = {
+@@ -833,6 +863,8 @@ export type RuntimeOptions = {
        context: ToolCallContext,
      ): Promise<unknown>
      recover?(name: string, signal: AbortSignal, context: ToolCallContext): Promise<unknown>
@@ -88,7 +88,7 @@ index d25a3f7..acb652a 100644
    workspace?: WorkspaceHost
    fetch?(input: string, init: RequestInit, subagent: Subagent | null): Promise<Response>
 diff --git a/src/cloudflare/internal/AppRunner.ts b/src/cloudflare/internal/AppRunner.ts
-index 2e13bd7..6c8ca5a 100644
+index fedd3934e7469b3915c3b10a75961942ea5ed624..32e1e4056164cc0e03d619466a80287aded031e9 100644
 --- a/src/cloudflare/internal/AppRunner.ts
 +++ b/src/cloudflare/internal/AppRunner.ts
 @@ -443,8 +443,6 @@ type WarmSession<E extends App.Env> = {
@@ -100,7 +100,7 @@ index 2e13bd7..6c8ca5a 100644
  const runnerReads = ['model.call.completed', 'run.started']
  
  const runConfigKeys = [
-@@ -5671,14 +5669,21 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+@@ -5777,14 +5775,21 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
      let codexCalls: string | undefined
      let priorModelCalls: Map<string, number> | undefined
      let hasSubagentEvents = false
@@ -125,7 +125,7 @@ index 2e13bd7..6c8ca5a 100644
        page = {
          events: rebased,
          has_more: sub.has_more,
-@@ -5761,7 +5766,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+@@ -5860,7 +5865,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
            )
            const rebased = sub.events.map((event) => ({
              ...event,
@@ -134,7 +134,7 @@ index 2e13bd7..6c8ca5a 100644
            }))
            if (rebased.length > 0) {
              page = {
-@@ -6131,7 +6136,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+@@ -6230,7 +6235,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
        if (hasStoredSubagents && stub.readSubagentEvents) {
          const members = new Set<number>([id])
          const matched: Contracts.LoggedEvent[] = []
@@ -143,7 +143,7 @@ index 2e13bd7..6c8ca5a 100644
          let cursor = after
          let hasMore = false
          for (let scanned = 0; scanned < subagentScanPages; scanned++) {
-@@ -6139,7 +6144,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+@@ -6238,7 +6243,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
              await stub.readSubagentEvents({ after_id: afterId, limit: maxPage, scope }),
            )
            for (const rawEvent of page.events) {
@@ -154,7 +154,7 @@ index 2e13bd7..6c8ca5a 100644
              if (updated && Subagents.belongs(updated, { members, subtree })) {
 diff --git a/src/internal/Recovery.ts b/src/internal/Recovery.ts
 new file mode 100644
-index 0000000..7af976e
+index 0000000000000000000000000000000000000000..7af976e67e53005070703df5e1ea1aa450f8ada5
 --- /dev/null
 +++ b/src/internal/Recovery.ts
 @@ -0,0 +1,242 @@

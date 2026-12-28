@@ -24,9 +24,9 @@ prepare() (
 )
 
 prepare nanocodex nanocode \
-  5bfbc0e87ba0d6c3ff497194c800f8f28afd32bd 233ecaa8fb5ac2b9aa5589b1872f1d368f3b2bdd
+  0ab9e0929ae710ddd7cbffcd43801d2ecb319955 8ac4c1ec4502393bdb5fc0f986ad29e2587ef6d7
 prepare nanocode-ts nanocode-ts \
-  405c3b6aeb13fb8c1dd52e491658afc4cf56a8ad 9ef961a0557be0299c638e541dd849d4fa32c59c
+  6c7052afcde6b83c63ca5120838db9a599571964 fe46647f3fe969329de06fd1ec33a1ca807093e1
 
 cd "$work/nanocodex"
 date=$(git show -s --format=%cI HEAD)
@@ -39,9 +39,11 @@ node scripts/wasm.mjs
 
 npm ci --ignore-scripts --no-audit --no-fund
 if [[ ${NANOCODE_REUSE_WASM:-0} == 1 ]]; then
+  # TODO: put the release commit in this URL once the archive with the digest below is published.
+  # Rebuilding gives different WASM bytes, so publish that archive or replace the digest.
   curl -fsSL --retry 3 -o ../seed.tgz \
-    https://github.com/Plana-Solutions/alchemy/releases/download/nanocode-sdk-7dd66a935e74/nanocode-ts-7dd66a935e74.tgz
-  echo 'd4878e64456ff3c1b3b5600df7ffd7247480eb85ff62c4c046dec3da2825b577  ../seed.tgz' | sha256sum -c -
+    https://github.com/Plana-Solutions/alchemy/releases/download/nanocode-sdk-TODO/nanocode-ts-TODO.tgz
+  echo '9e846a73b7331a4e8c0be6089354a7ccf9be5e8b9fbab26313ad66938c8495eb  ../seed.tgz' | sha256sum -c -
   mkdir ../seed
   tar xzf ../seed.tgz -C ../seed --strip-components=1 package/dist
   node --input-type=module <<'JS'
@@ -57,6 +59,8 @@ fi
 npm run build:ts
 npm run check:types
 node --test test/cloudflare-{mcp-warm,crash-loop-and-deadlocks}.test.ts
+# Patches 16, 18 and 22, in workerd.
+node --test --test-name-pattern 'in their own script' test/cloudflare-objects.test.ts
 archive=$(npm pack --silent --ignore-scripts --pack-destination "$work")
 mkdir "$work/packed"
 tar xzf "$work/$archive" --strip-components=1 -C "$work/packed"

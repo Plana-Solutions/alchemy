@@ -1,9 +1,9 @@
 diff --git a/test/cloudflare-mcp-warm.test.ts b/test/cloudflare-mcp-warm.test.ts
 new file mode 100644
-index 0000000..39c9650
+index 0000000000000000000000000000000000000000..bd9dcf0952267953efa61b13eee62c3daf2928e5
 --- /dev/null
 +++ b/test/cloudflare-mcp-warm.test.ts
-@@ -0,0 +1,240 @@
+@@ -0,0 +1,267 @@
 +import * as assert from 'node:assert/strict'
 +import { describe, it } from 'node:test'
 +import type * as AppTypes from '../src/cloudflare/internal/AppEntry.ts'
@@ -244,8 +244,35 @@ index 0000000..39c9650
 +    }
 +  })
 +})
++
++describe('Cloudflare warm turn reports', () => {
++  it('serves the saved report when the cached runner holds another request’s I/O, without driving the turn again', async () => {
++    runtimeRegistry.reset()
++    const { app, driven, env, turn } = harness()
++    try {
++      assert.equal((await turn('report', 'req-1')).status, 202)
++      const warm = latest()
++      runtimeRegistry.faults.onPage = ({ id }) => {
++        if (id !== warm.id) return
++        throw new Error(staleIo)
++      }
++      const response = await app.fetch(
++        new Request('https://test.local/sessions/report/turns/req-1'),
++        env as unknown as AppTypes.Env,
++      )
++      assert.equal(response.status, 200)
++      const report = (await response.json()) as Contracts.TurnReport
++      assert.equal(report.request_id, 'req-1')
++      assert.equal(report.status, 'completed')
++      assert.deepEqual(driven, ['req-1'])
++    } finally {
++      runtimeRegistry.faults.onPage = undefined
++      runtimeRegistry.faults.onDriveStep = undefined
++    }
++  })
++})
 diff --git a/test/dst/hooks.ts b/test/dst/hooks.ts
-index ab38250..d4cc203 100644
+index ab38250c40aae301a6c71d9e95ad91dd13e88c97..d4cc2032760becae4b81893c7ef9d3550ec64c86 100644
 --- a/test/dst/hooks.ts
 +++ b/test/dst/hooks.ts
 @@ -235,6 +235,9 @@ export async function instantiate(_wasm, sql, options = {}) {

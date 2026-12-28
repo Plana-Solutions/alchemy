@@ -51,7 +51,7 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 type Case = {
   orchestration: "direct" | "code_mode";
-  /** Who runs `sleep 60`. */
+  /** Who runs the command. */
   agent: "root" | "subagent";
   background: boolean;
 };
@@ -69,7 +69,7 @@ const cases = (["direct", "code_mode"] as const).flatMap((orchestration) =>
 );
 
 /**
- * Start `sleep 60`, run `after` once the workspace has it, then close the session. Return whether
+ * Start a long command, run `after` once the workspace has it, then close the session. Return whether
  * the command was still running before that, and why its signal aborted.
  */
 async function aborted(
@@ -88,7 +88,7 @@ async function aborted(
     orchestration === "direct"
       ? { name, input }
       : { name: "exec", input: { code: `await tools.${name}(${JSON.stringify(input)})` } };
-  const bash = call("Bash", { command: "sleep 60", run_in_background: background });
+  const bash = call("Bash", { command: "tail -f build.log", run_in_background: background });
   const answered = new Set<string>();
   let replies = 0;
   await runtime.open(

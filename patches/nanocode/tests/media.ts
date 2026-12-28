@@ -11,13 +11,32 @@ test("a scan stays accessible by path without reading it into the host", async (
     stat: async () => ({ kind: "file", size }),
     read: async () => assert.fail("read oversized document"),
   };
-  assert.deepEqual(await promptMedia(fs, [path], { documentBytes: 2 * 1024 ** 2 }), {
-    images: [],
-    files: [],
-    paths: [path],
-  });
+  // A turn may list the PDF under either field.
+  for (const paths of [{ files: [path] }, { images: [path] }])
+    assert.deepEqual(await promptMedia(fs, paths, { documentBytes: 2 * 1024 ** 2 }), {
+      images: [],
+      files: [],
+      paths: [path],
+    });
   const file = { mediaType: "application/pdf", fileName: "scan.pdf", data: new Uint8Array(size) };
   assert.deepEqual(attachment(file, 0, 0, "claude"), { kind: "path", name: "scan.pdf" });
+});
+
+test("a small PDF goes inline whichever field a turn lists it under", async () => {
+  const path = "/workspace/uploads/plan.pdf";
+  const bytes = new TextEncoder().encode("%PDF-1.7\n");
+  const fs = {
+    stat: async () => ({ kind: "file", size: bytes.length }),
+    read: async () => bytes,
+  };
+  for (const paths of [{ files: [path] }, { images: [path] }]) {
+    const media = await promptMedia(fs, paths, { documentBytes: 2 * 1024 ** 2 });
+    assert.deepEqual(media.images, []);
+    assert.deepEqual(
+      media.files.map(({ filename }: { filename: string }) => filename),
+      ["plan.pdf"],
+    );
+  }
 });
 
 test("inline PDF bytes respect the harness parser and the wire API", () => {

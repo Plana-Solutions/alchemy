@@ -1,5 +1,5 @@
 diff --git a/src/cloudflare/App.ts b/src/cloudflare/App.ts
-index c426741..9e7bd69 100644
+index 336f024abba03412181e2236c992bd8e0e627f8c..1e0c7e576ea64e9024c0c08ed5d73d7dd85c5070 100644
 --- a/src/cloudflare/App.ts
 +++ b/src/cloudflare/App.ts
 @@ -7,6 +7,7 @@ import type * as Python from '../bash/Python.ts'
@@ -10,7 +10,7 @@ index c426741..9e7bd69 100644
  import * as EventHub from '../EventHub.ts'
  import * as Remote from '../Remote.ts'
  import type * as AppRunner from './internal/AppRunner.ts'
-@@ -3706,7 +3707,8 @@ export function compose<E extends Env>(
+@@ -3700,7 +3701,8 @@ export function compose<E extends Env>(
        return json({ error: 'invalid session encoding' }, 400)
      }
      if (!name || name.includes('\0')) return json({ error: 'invalid session name' }, 400)
@@ -20,7 +20,7 @@ index c426741..9e7bd69 100644
        return json({ error: tooLarge }, 413)
  
      const subscription = false
-@@ -3940,6 +3942,12 @@ export declare namespace create {
+@@ -3934,6 +3936,12 @@ export declare namespace create {
      workspace?:
        | false
        | {
@@ -34,10 +34,10 @@ index c426741..9e7bd69 100644
            commands?:
              | Record<string, Command.Handler>
 diff --git a/src/cloudflare/internal/AppRunner.ts b/src/cloudflare/internal/AppRunner.ts
-index 8d89667..edf7b8b 100644
+index 448204f43079be3a7b32f177d2b8804d9b506b93..6ad7fbc1a9d96221fbf2ed087d07e89bf85c56c0 100644
 --- a/src/cloudflare/internal/AppRunner.ts
 +++ b/src/cloudflare/internal/AppRunner.ts
-@@ -1683,12 +1683,27 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+@@ -1774,12 +1774,27 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
      spares.set(key, list)
    }
  
@@ -67,25 +67,25 @@ index 8d89667..edf7b8b 100644
      const workspace = app.workspace === false ? undefined : app.workspace
      const blobs = workspace?.blobs?.(authority, env)
      return SqlFileSystem.create(sql, {
-@@ -1703,7 +1718,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+@@ -1794,7 +1809,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
    async function promptMedia(
      input: Record<string, unknown>,
      descriptor: App.SessionDescriptor,
 -    fs: () => SqlFileSystem.SqlFileSystem,
 +    fs: () => Promise<Files.Storage>,
    ): Promise<{ images?: string[]; files?: Contracts.PromptFile[] }> {
-     const paths = [input.images, input.files].flatMap((list) => (Array.isArray(list) ? list : []))
-     if (
-@@ -1712,7 +1727,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
-       (descriptor.provider === 'codex' && workersAiModel(descriptor.model))
+     const imagesRequested = Array.isArray(input.images) && input.images.length > 0
+     const filesRequested = Array.isArray(input.files) && input.files.length > 0
+@@ -1805,7 +1820,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
      )
        return {}
--    const { images, files } = await Files.promptMedia(fs(), paths, {
-+    const { images, files } = await Files.promptMedia(await fs(), paths, {
-       root: app.workspace?.cwd ?? '/workspace',
-     })
-     return { ...(images.length ? { images } : {}), ...(files.length ? { files } : {}) }
-@@ -1741,7 +1756,9 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+     const { images, files } = await Files.promptMedia(
+-      fs(),
++      await fs(),
+       { images: input.images, files: input.files },
+       { root: app.workspace?.cwd ?? '/workspace' },
+     )
+@@ -1835,7 +1850,9 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
        const baseEnv =
          typeof workspace?.env === 'function' ? await workspace.env(authority, env) : workspace?.env
        const knownReads =
@@ -96,7 +96,7 @@ index 8d89667..edf7b8b 100644
            ? new Map<string, string | null>([
                ['/workspace/AGENTS.override.md', null],
                ['/workspace/AGENTS.md', workspaceInstructions ?? null],
-@@ -1764,7 +1781,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+@@ -1858,7 +1875,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
            ...(sql.value_limit !== undefined ? { valueLimit: sql.value_limit } : {}),
            ...(workspaceEmpty ? { workspaceEmpty: true } : {}),
          },
@@ -105,7 +105,7 @@ index 8d89667..edf7b8b 100644
        )
      }
      if (!options.localWorkspace) {
-@@ -3008,7 +3025,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+@@ -3108,7 +3125,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
          ref.descriptor.thinking = parsed.thinking as Contracts.Thinking
        }
        const media = await promptMedia(parsed, ref.descriptor, () =>
@@ -114,7 +114,7 @@ index 8d89667..edf7b8b 100644
        )
        await runtime.submit(scope, {
          ...(parsed.hand === undefined ? {} : { hand: parsed.hand as string }),
-@@ -4240,7 +4257,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+@@ -4323,7 +4340,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
            }
          }
          const media = await promptMedia(input, descriptor, () =>
@@ -123,7 +123,7 @@ index 8d89667..edf7b8b 100644
          )
          const submitted = await session.runtime.submit(scope, {
            ...(input.hand === undefined ? {} : { hand: input.hand as string }),
-@@ -4443,7 +4460,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+@@ -4547,7 +4564,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
                }
  
              const media = await promptMedia(input, descriptor, () =>
@@ -132,7 +132,7 @@ index 8d89667..edf7b8b 100644
              )
  
              const submitted = await session.runtime.submit(scope, {
-@@ -4672,7 +4689,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+@@ -4774,7 +4791,7 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
                  }
  
                const media = await promptMedia(input, descriptor, () =>
@@ -141,7 +141,7 @@ index 8d89667..edf7b8b 100644
                )
  
                const submitted = await session.runtime.submit(scope, {
-@@ -5887,15 +5904,17 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+@@ -5984,15 +6001,17 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
      const url = new URL(request.url)
      if (request.method === 'GET') {
        const meta = Lease.alive(await stub.readMeta({ scope }))
@@ -164,7 +164,7 @@ index 8d89667..edf7b8b 100644
      }
      if (request.method !== 'POST' || rest) return json({ error: 'method not allowed' }, 405)
      if (descriptor.read_only) return json({ error: 'session access is read-only' }, 403)
-@@ -5910,13 +5929,15 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
+@@ -6007,13 +6026,15 @@ export function create<E extends App.Env>(options: create.Options<E>): create.Re
      )
      if (begun.kind === 'busy') return json({ error: 'session is busy' }, 409)
      const remoteSql = RemoteSql.create(stub, { epoch: begun.epoch, valueLimit: begun.value_limit })
@@ -186,7 +186,7 @@ index 8d89667..edf7b8b 100644
    }
  
 diff --git a/src/cloudflare/internal/SandboxClient.ts b/src/cloudflare/internal/SandboxClient.ts
-index 5600e1d..32bef60 100644
+index 5600e1d972f8a1b3e52df02d7e4356d02033ef2f..32bef606fb21f29aad8ed92f81e2845d2a562793 100644
 --- a/src/cloudflare/internal/SandboxClient.ts
 +++ b/src/cloudflare/internal/SandboxClient.ts
 @@ -57,7 +57,7 @@ function abortable<T>(
@@ -208,10 +208,10 @@ index 5600e1d..32bef60 100644
        if (knownReads && knownReads.size > 0) {
          const resolved = FileSystem.resolvePath(cwd, path)
 diff --git a/src/internal/Files.ts b/src/internal/Files.ts
-index 55a1642..0e8f89a 100644
+index 774a3fde243393bfc7301af7b030d5b22439935c..df1d45cc5f06b9a80f60f8f0a0ebec154607dc28 100644
 --- a/src/internal/Files.ts
 +++ b/src/internal/Files.ts
-@@ -32,6 +32,11 @@ export type Attachment = { name: string; path: string; type: string; size: numbe
+@@ -33,6 +33,11 @@ export type Attachment = { name: string; path: string; type: string; size: numbe
  
  export type Options = { root?: string; maxBytes?: number }
  
@@ -223,7 +223,7 @@ index 55a1642..0e8f89a 100644
  export type UploadOptions = {
    dir?: string
    maxBytes?: number
-@@ -189,6 +194,14 @@ export async function upload(
+@@ -190,6 +195,14 @@ export async function upload(
    const existing = (await fs.stat(dir).catch(() => null))
      ? await fs.list(dir).catch(() => [] as string[])
      : []
@@ -238,7 +238,7 @@ index 55a1642..0e8f89a 100644
    const safe = safeName(name)
    const taken = new Set(existing)
    const replacing = options.replace === true && taken.has(safe)
-@@ -200,8 +213,7 @@ export async function upload(
+@@ -201,8 +214,7 @@ export async function upload(
    let chosen = safe
    if (!replacing) for (let n = 2; taken.has(chosen); n++) chosen = stem + '-' + n + extension
    const path = dir + '/' + chosen
@@ -247,4 +247,4 @@ index 55a1642..0e8f89a 100644
 +  return { name: chosen, path }
  }
  
- function base64(bytes: Uint8Array): string {
+ export function dataUrl(bytes: Uint8Array, type = sniff(bytes)): string {
