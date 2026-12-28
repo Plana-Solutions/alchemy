@@ -1,0 +1,61 @@
+diff --git a/src/wasm/host_cells.rs b/src/wasm/host_cells.rs
+index 52251be1fe36376c59103a90f704eb94b946b5ca..5798728752a0e4b649cd08c0cd401368c8754309 100644
+--- a/src/wasm/host_cells.rs
++++ b/src/wasm/host_cells.rs
+@@ -849,33 +849,28 @@ impl HostCells {
+     ) -> Result<CodeModeExecution, CodeModeHostError> {
+         let toolset = Arc::new(Toolset::new(tools, Option::clone(&self.hands.get())));
+         let metadata = toolset.metadata();
+-        let (cell, replay_calls) = match replay {
+-            Some((cell_id, calls)) => {
+-                NEXT.with(|next| {
+-                    if next.get() < cell_id {
+-                        next.set(cell_id);
+-                    }
+-                });
+-                (cell_id, calls)
+-            }
+-            None => (
+-                NEXT.with(|next| {
+-                    let id = next.get() + 1;
+-                    next.set(id);
+-                    id
+-                }),
+-                Vec::new(),
+-            ),
+-        };
++        // A recovered cell keeps its journal under the saved ID but runs under a new one: a cell
++        // opened first in this process, such as a resumed child's, may already have that ID.
++        // Starting from the clock keeps an ID a model saw before a restart from naming a later cell.
++        let (saved, replay_calls) = replay.unzip();
++        let cell = NEXT.with(|next| {
++            let id = next
++                .get()
++                .max(saved.unwrap_or(0))
++                .max(nanocode_platform::unix_millis())
++                + 1;
++            next.set(id);
++            id
++        });
+         let journal = self.sink.as_ref().map(|sink| {
+             JournalTracker::start(
+                 Arc::clone(sink),
+                 context.session_id.clone(),
+-                cell,
++                saved.unwrap_or(cell),
+                 context.call_id.clone(),
+                 source.clone(),
+                 Arc::from(metadata.clone()),
+-                replay_calls,
++                replay_calls.unwrap_or_default(),
+             )
+         });
+         let subagent = super::subagent(&context.session_id).await;
+@@ -1047,6 +1042,7 @@ impl CodeModeHost for HostCells {
+             let (origin, receiver) = LIVE
+                 .with_borrow_mut(|live| {
+                     live.get_mut(&cell)
++                        .filter(|entry| entry.session == context.session_id())
+                         .map(|entry| (entry.origin.clone(), entry.receiver.take()))
+                 })
+                 .ok_or_else(|| CodeModeHostError::new(format!("exec cell {cell} is not running")))?;

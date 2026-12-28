@@ -59,14 +59,16 @@ then rebase the remaining patches and run their regression tests.
 | 24 | Save every model reply, and hand a drive over when its memory passes the runtime budget |
 | 25 | Add `defaultOrchestration` and `directCodeTools` (`direct_code_tools`) for direct/hybrid native Code Mode |
 | 26 | Stop a turn’s background commands with the turn, and tell the sandbox when a session closed without a Stop, so they can outlive a finished turn |
+| 27 | Give host cells IDs that no other agent, saved cell or earlier process has used |
 
-### Tracked SDK Patch Registry (10, 11, 25)
+### Tracked SDK Patch Registry (10, 11, 25, 27)
 
 | Patch | Upstream deficiency | Consumer workaround eliminated | Regression test | Upstream shedding target |
 | --- | --- | --- | --- | --- |
 | [Rust 10](nanocodex/10-structured-result-blobs.patch) | `Fact::EffectResult.structured_result` & nested Code Mode call records kept raw inline image base64 in SQLite `mws_gate` | Caps on consumer screenshot size (`192 KB` / `1.5 MiB`) to stay under `eventPageDefaultBytes` | [hybrid-and-blobs.ts](tests/hybrid-and-blobs.ts) (`mws_gate < 16 KB`) | `nanocodexyz/nanocode` |
 | [Rust 11](nanocodex/11-wasm-direct-code-tools.patch) | WASM `HostCells` returned `CodeOnly`, ignoring `also_direct`, and Claude `runtime.rs` set `code_only(true)` when `HostServices::direct_code_tools()` was empty | Blocking mixed direct + `AI.CodeMode(...)` tools under `Nanocode.CodeModeNative` | [hybrid-and-blobs.ts](tests/hybrid-and-blobs.ts) | `nanocodexyz/nanocode` |
 | [TS 25](nanocode-ts/25-default-orchestration-and-hybrid.patch) | `App.create` / `Split.create` hardcoded `'code_mode'` default orchestration and did not forward `direct_code_tools` to `wasm.rs` | ~170 lines of HTTP/RPC `/turns` + `/warm` request-body rewriting in `AgentRunner.ts` | [hybrid-and-blobs.ts](tests/hybrid-and-blobs.ts) | `nanocodexyz/nanocode-ts` |
+| [TS 27](nanocode-ts/27-host-cell-ids.patch) | `src/wasm/host_cells.rs` counted cell IDs from 1 in each process, gave a recovered cell its saved ID back, and let `wait` read any agent's cell. After a crash a parent and its resumed child could run each other's code, and `wait` or `terminate` with an old ID could reach another agent's cell | None | [recovery.ts](tests/recovery.ts) | `nanocodexyz/nanocode-ts` |
 
 ### Dropped patches
 
@@ -91,16 +93,13 @@ Upstream has these at `6c7052a` / `0ab9e0929`. "Checked by" ran on the tree with
 | Test | Behaviour |
 | --- | --- |
 | [nested-call-ids.ts](tests/nested-call-ids.ts) | Each host tool call in a host cell has its own `call_id`, so a journal that refuses a repeated ID still runs all of them |
-| [recovery.ts](tests/recovery.ts) | What a crash during `wait_agent` does to a child. A child spawned by a direct call is lost. One spawned in a host cell resumes once |
+| [recovery.ts](tests/recovery.ts) | What a crash during `wait_agent` does to a child. A child spawned by a direct call is lost. One spawned in a host cell resumes once. `wait` or `terminate` with the ID of a cell from before the crash fails with `exec cell N is not running` |
 | [saved-sessions.ts](tests/saved-sessions.ts) | Sessions written by `nanocode-sdk-425b9ee3290c` open with their history. A cursor read from a newly opened session resumes at the next event, until the session compacts |
 
-Two defects are upstream's and are pinned, not fixed:
-
-- A recovered host cell takes its saved ID back while new cells count from 1, so a parent's cell and
-  its resumed child's cell can share an ID and run each other's code. `recovery.ts` names it.
-- The runtime that ran a turn numbers its log differently from the one that opens it next, and a
-  compaction numbers the log from the start again (nanocode #1589). A cursor saved in either case can
-  skip events. `saved-sessions.ts` holds both as `todo`. Nanocode `31ed725` fixes them.
+One defect is upstream's and is pinned, not fixed. The runtime that ran a turn numbers its log
+differently from the one that opens it next, and a compaction numbers the log from the start again
+(nanocode #1589). A cursor saved in either case can skip events. `saved-sessions.ts` holds both as
+`todo`. Nanocode `31ed725` fixes them.
 
 Alchemy binds Workers and buckets, scopes access to each session, manages
 sandbox lifetimes and supplies the durable journal. The application owns

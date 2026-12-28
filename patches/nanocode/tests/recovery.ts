@@ -21,8 +21,13 @@ type Entry = {
 };
 type Block = { tool_use_id?: string; content?: unknown; text?: string };
 
-/** Kills a session while its parent waits on a child that waits on its model, then recovers it. */
-async function crash(mode: Mode) {
+/** The parent waits on a child that waits on its model. */
+const waiting = (entries: Entry[]) =>
+  entries.some(({ called }) => called === "wait_agent") &&
+  entries.some(({ agent }) => agent?.startsWith("child"));
+
+/** Kills a session once `ready` accepts its log, then recovers it. */
+async function crash(mode: Mode, ready = waiting) {
   const directory = mkdtempSync(join(tmpdir(), "nanocode-recovery-"));
   const log = join(directory, "log");
   const read = (): Entry[] =>
@@ -42,8 +47,7 @@ async function crash(mode: Mode) {
   try {
     for (const end = Date.now() + 20_000; ; await sleep(50)) {
       const entries = read();
-      const waiting = entries.some(({ called }) => called === "wait_agent");
-      if (waiting && entries.some(({ agent }) => agent?.startsWith("child"))) break;
+      if (ready(entries)) break;
       assert.ok(Date.now() < end, "the first life never waited: " + JSON.stringify(entries));
     }
     // Leave time for anything the runtime saves on its own while it waits.
@@ -59,13 +63,15 @@ async function crash(mode: Mode) {
     const second = read().filter((entry) => entry.life === "2");
     const { agents, report } = second.at(-1)!;
     assert.equal(report?.status, "completed", JSON.stringify(report));
-    const told: Block[] = JSON.parse(second.findLast(({ agent }) => agent === "parent")!.text!);
+    const told = second.flatMap(({ text }): Block[] => (text ? JSON.parse(text) : []));
     return {
       agents: agents!.map(({ agent_id, status }) => ({ agent_id, status })),
-      children: [...new Set(second.flatMap(({ agent }) => (agent?.startsWith("child") ? agent : [])))],
+      children: [
+        ...new Set(second.flatMap(({ agent }) => (agent?.startsWith("child") ? agent : []))),
+      ],
       called: second.flatMap(({ called }) => called ?? []),
       result: (call: string) =>
-        JSON.stringify(told.find(({ tool_use_id }) => tool_use_id?.endsWith(call))?.content),
+        JSON.stringify(told.findLast(({ tool_use_id }) => tool_use_id?.endsWith(call))?.content),
     };
   } finally {
     clearTimeout(timeout);
@@ -82,24 +88,37 @@ test("a crash during wait_agent loses a child spawned by a direct call", async (
   assert.match(result("wait_agent"), /unknown agent_id 1/);
 });
 
-test("a child spawned in a host cell resumes once and its parent gets the result", async () => {
-  const { agents, children, result } = await crash("second cell");
-  assert.deepEqual(children, ["child 1"]);
-  assert.deepEqual(agents, [
-    { agent_id: 1, status: { state: "completed", output: "CHILD RESULT" } },
-  ]);
-  assert.match(result("spawn_wait"), /SPAWNED .*WAITED .*CHILD RESULT/);
-});
+// "first cell" gives the parent's saved cell the number a resumed child's first cell would get if
+// IDs started over. Without patch 27 the two agents then run each other's code.
+for (const mode of ["first cell", "second cell"] as const)
+  test(`a child spawned in a host cell resumes once and its parent gets the result: ${mode}`, async () => {
+    const { agents, children, result } = await crash(mode);
+    assert.deepEqual(children, ["child 1"]);
+    assert.deepEqual(agents, [
+      { agent_id: 1, status: { state: "completed", output: "CHILD RESULT" } },
+    ]);
+    assert.match(result("spawn_wait"), /SPAWNED .*WAITED .*CHILD RESULT/);
+  });
 
-// KNOWN DEFECT, in upstream's `host_cells.rs`. A recovered cell takes its saved ID back, and new
-// cells count from 1 in each process. Here the parent's saved cell is 1, and the resumed child
-// opens a cell first and gets 1 too. Each agent then runs the other's code: the parent calls
-// `submit_result`, the child spawns a second child. This pins it so that a fix is noticed: when
-// this test fails, expect what the test above expects.
-test("KNOWN DEFECT: a recovered cell and a resumed child's cell swap code", async () => {
-  const { agents, called, children, result } = await crash("first cell");
-  assert.match(result("spawn_wait"), /submit_result is only available to subagents/);
-  assert.deepEqual(children, ["child 1", "child 2"]);
-  assert.equal(agents.length, 2);
-  assert.equal(called.filter((tool) => tool === "spawn_agent").length, 1);
-});
+// A cell that yielded is not recovered once its result is saved. Its ID must then fail and never
+// reach a cell opened after the crash.
+const held = (entries: Entry[]) => entries.some(({ called }) => called === "wait");
+for (const action of ["wait", "terminate"] as const) {
+  test(`${action} with the ID of a cell from before a crash fails`, async () => {
+    const { result } = await crash(`${action} alone`, held);
+    assert.match(result("old_wait"), /exec cell \d+ is not running/);
+  });
+
+  test(`${action} with the ID of a cell from before a crash leaves the agent's new cell alone`, async () => {
+    const { result } = await crash(`${action} beside its new cell`, held);
+    assert.match(result("new_wait"), /Script running with cell ID/);
+    assert.match(result("old_wait"), /exec cell \d+ is not running/);
+  });
+
+  test(`${action} with the ID of a cell from before a crash leaves a child's cells alone`, async () => {
+    const { result } = await crash(`${action} beside a child`, held);
+    assert.match(result("old_wait"), /exec cell \d+ is not running/);
+    for (const cell of ["child_1", "child_2"])
+      assert.match(result(cell + "_wait"), /Script running with cell ID/);
+  });
+}
