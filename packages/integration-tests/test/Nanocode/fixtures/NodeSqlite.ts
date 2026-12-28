@@ -30,10 +30,10 @@ async function cancelWaiter() {
 
 const readFile = fs.readFile;
 const bytes = Promise.withResolvers<Uint8Array>();
-let reads = 0;
+const reads: Array<AbortSignal | undefined> = [];
 Object.assign(fs, {
-  readFile: () => {
-    reads++;
+  readFile: (_url: URL, options?: { signal: AbortSignal }) => {
+    reads.push(options?.signal);
     return bytes.promise;
   },
 });
@@ -50,20 +50,27 @@ WebAssembly.compile = () => {
 try {
   // A caller interrupted before the first microtask should never start a read.
   const immediate = await cancelWaiter();
-  assert.equal(reads, 0);
+  assert.equal(reads.length, 0);
 
-  // No owners remain when this read completes. Reopen before its cleanup runs.
+  // Stop a pending read only after the last caller leaves.
   const controller = new AbortController();
   const abandoned = open(controller.signal);
   await Promise.resolve();
+  const other = new AbortController();
+  const joined = open(other.signal);
   controller.abort();
   await assert.rejects(abandoned);
-  assert.equal(reads, 1);
-  bytes.resolve(new Uint8Array());
-  await Promise.resolve();
-  assert.equal(compiles, 0);
+  assert.ok(!reads[0]?.aborted);
+  other.abort();
+  await assert.rejects(joined);
+  assert.equal(reads[0]?.aborted, true, "last caller should abort the read");
+  assert.equal(reads.length, 1);
 
+  // Even if the old read delivers bytes, only the replacement may compile.
   const loading = open();
+  await Promise.resolve();
+  assert.equal(reads.length, 2);
+  bytes.resolve(new Uint8Array());
   await started.promise;
   const cancelled = await cancelWaiter();
   for (let i = 0; i < 5; i++) {
@@ -72,7 +79,7 @@ try {
   }
   assert.equal(immediate.deref(), undefined);
   assert.equal(cancelled.deref(), undefined);
-  assert.equal(reads, 2);
+  assert.equal(reads.length, 2);
   assert.equal(compiles, 1);
   pending.reject(new WebAssembly.CompileError("synthetic compilation failure"));
   assert.ok(Result.isFailure(await loading));

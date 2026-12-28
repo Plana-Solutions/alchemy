@@ -5,22 +5,43 @@ import { Sql } from "nanocode-ts/node";
 import { Storage, failure } from "../Runtime.ts";
 
 type Waiter = (result: Promise<WebAssembly.Module>) => void;
+interface Load {
+  waiters: Set<Waiter>;
+  onAbort?: () => void;
+}
 let compiled: WeakRef<WebAssembly.Module> | undefined;
-let compiling: Set<Waiter> | undefined;
+let compiling: Load | undefined;
 
-const compile = async (signal?: AbortSignal) => {
-  const bytes = await readFile(new URL(import.meta.resolve("nanocode-ts/nanocode_wasm.wasm")));
-  if (signal?.aborted && compiling?.size === 0) {
-    // Let a new opener retry before the abandoned load's rejection is delivered.
-    compiling = undefined;
-    signal.throwIfAborted();
+const wasm = () => new URL(import.meta.resolve("nanocode-ts/nanocode_wasm.wasm"));
+
+const compile = async (load: Load, signal: AbortSignal) => {
+  // The initiating caller can leave while another store still needs the read.
+  const controller = new AbortController();
+  const cancelIfIdle = () => {
+    if (load.onAbort && compiling === load && signal.aborted && load.waiters.size === 0) {
+      // A replacement must never join a read that is about to reject.
+      compiling = undefined;
+      controller.abort();
+    }
+  };
+  // Let a synchronous replacement join before abandoning the read.
+  load.onAbort = () => queueMicrotask(cancelIfIdle);
+  signal.addEventListener("abort", load.onAbort);
+  try {
+    if (signal.aborted) load.onAbort();
+    const bytes = await readFile(wasm(), { signal: controller.signal });
+    cancelIfIdle();
+    controller.signal.throwIfAborted();
+    return WebAssembly.compile(bytes);
+  } finally {
+    signal.removeEventListener("abort", load.onAbort);
+    load.onAbort = undefined;
   }
-  return WebAssembly.compile(bytes);
 };
 
 const loadModule = async (signal: AbortSignal) => {
   // Reusing the compiled module on Bun changes the GateLog key on reopen.
-  if (process.versions.bun) return compile();
+  if (process.versions.bun) return WebAssembly.compile(await readFile(wasm()));
 
   // Open stores keep the module alive. An expiry timer would also retain the
   // opening request's AsyncLocalStorage context after the store closes.
@@ -39,23 +60,30 @@ const loadModule = async (signal: AbortSignal) => {
   const active = compiling;
   if (active) {
     return new Promise<WebAssembly.Module>((resolve) => {
-      active.add(resolve);
-      signal.addEventListener("abort", () => active.delete(resolve), { once: true });
+      active.waiters.add(resolve);
+      signal.addEventListener(
+        "abort",
+        () => {
+          active.waiters.delete(resolve);
+          active.onAbort?.();
+        },
+        { once: true },
+      );
     });
   }
 
   // Publish before any promise or file hook can reenter.
-  const waiters = new Set<Waiter>();
-  compiling = waiters;
-  const result = compile(signal);
+  const load: Load = { waiters: new Set() };
+  compiling = load;
+  const result = compile(load, signal);
   try {
     const module = await result;
     compiled = new WeakRef(module);
     return module;
   } finally {
-    if (compiling === waiters) compiling = undefined;
-    for (const resolve of waiters) resolve(result);
-    waiters.clear();
+    if (compiling === load) compiling = undefined;
+    for (const resolve of load.waiters) resolve(result);
+    load.waiters.clear();
   }
 };
 
