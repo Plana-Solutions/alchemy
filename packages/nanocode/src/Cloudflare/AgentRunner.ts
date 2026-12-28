@@ -359,7 +359,12 @@ export default {
           if (stream.principal?.account !== principal.account)
             return new Response(null, { status: 403 });
           const page: Contracts.LogPage = await response.json();
-          const more = page.has_more && !Contracts.isChildSeq(page.next_cursor);
+          // The SDK fills a short final page with child events. The parent
+          // index ignores those, so avoid copying them back through object RPC.
+          const childTail = Contracts.isChildSeq(page.next_cursor);
+          if (childTail)
+            page.events = page.events.filter((event) => !Contracts.isChildSeq(event.seq));
+          const more = page.has_more && !childTail;
           const result = await stub.alchemyIndex({
             head,
             events: page.events,
