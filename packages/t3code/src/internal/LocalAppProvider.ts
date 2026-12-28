@@ -168,6 +168,7 @@ export const LocalAppProvider = () =>
           });
           if (product.ui) {
             const published = new Map<string, FileSystem.File.Info>();
+            const inactive = new Map<string, FileSystem.File.Info>();
             const inspect = (directory: string) =>
               fs.lstat(directory).pipe(
                 Effect.catchIf(
@@ -200,7 +201,7 @@ export const LocalAppProvider = () =>
                     const info = !current || parent === to ? current : yield* inspect(parent);
                     active.set(parent, info);
                     if (!current || info) continue;
-                    // Restore deleted subtrees before writeFiles creates new directories.
+                    // Restore deleted subtrees before writing new files.
                     let missing = parent;
                     while (path.dirname(missing) !== to) {
                       const ancestor = path.dirname(missing);
@@ -242,10 +243,12 @@ export const LocalAppProvider = () =>
                   yield* fs.copy(from, next, { overwrite: true });
                   yield* fs.rename(next, to);
                 } else if (!linked) {
-                  // Only list a copied directory when it becomes active or changes between edits.
-                  for (const [parent, info] of active) {
-                    if (info?.type !== "Directory") continue;
-                    const previous = published.get(parent);
+                  const repair = Effect.fnUntraced(function* (
+                    parent: string,
+                    info: FileSystem.File.Info | undefined,
+                    previous: FileSystem.File.Info | undefined,
+                  ) {
+                    if (info?.type !== "Directory") return false;
                     if (
                       previous &&
                       info.dev === previous.dev &&
@@ -253,7 +256,7 @@ export const LocalAppProvider = () =>
                       Equal.equals(info.nlink, previous.nlink) &&
                       Equal.equals(info.mtime, previous.mtime)
                     )
-                      continue;
+                      return false;
                     published.delete(parent);
                     const backup = path.join(from, path.relative(to, parent));
                     const present = new Set(yield* fs.readDirectory(parent));
@@ -263,17 +266,42 @@ export const LocalAppProvider = () =>
                       if (targets.has(target)) continue;
                       const source = path.join(backup, name);
                       if (type === "File") yield* fs.copyFile(source, next);
-                      else if (type === "Directory") yield* fs.copy(source, next);
+                      else if (type === "Directory" && active.has(parent))
+                        yield* fs.copy(source, next);
                       else continue;
                       yield* fs.rename(next, target);
                     }
+                    return true;
+                  });
+                  for (const [parent, info] of active) {
+                    yield* repair(parent, info, published.get(parent));
                   }
                   for (const file of files) {
                     yield* fs.copyFile(path.join(from, file.path), next);
                     yield* fs.rename(next, path.join(to, file.path));
                   }
+                  // Check one retired directory per edit for old tabs. An inaccessible
+                  // backup must not prevent the current bundle from reloading.
+                  for (const parent of active.keys()) inactive.delete(parent);
+                  for (const [parent, info] of published) {
+                    if (active.has(parent)) continue;
+                    // Bound retained metadata even if every build emits a new directory.
+                    if (inactive.size >= 32) inactive.delete(inactive.keys().next().value!);
+                    inactive.set(parent, info);
+                  }
+                  const oldest = inactive.entries().next().value;
+                  if (oldest) {
+                    const [parent, previous] = oldest;
+                    inactive.delete(parent);
+                    inactive.set(parent, previous);
+                    yield* Effect.gen(function* () {
+                      if (yield* repair(parent, yield* inspect(parent), previous)) {
+                        inactive.set(parent, yield* fs.lstat(parent));
+                      }
+                    }).pipe(Effect.ignore);
+                  }
                 }
-                // Keep metadata only for directories in the most recent output.
+                if (!current || linked) inactive.clear();
                 published.clear();
                 for (const parent of active.keys()) published.set(parent, yield* fs.lstat(parent));
                 // T3 Code's desktop app reloads a custom frontend when this file is written.
