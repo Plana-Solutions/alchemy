@@ -50,7 +50,8 @@ export default class Foreman extends T3Code.App<Foreman>()(
 
     const handlers = HttpApiBuilder.group(Api, "foreman", (handlers) =>
       handlers
-        .handle("preferences", () => read)
+        // Wait for an in-progress save before reading, without serializing readers.
+        .handle("preferences", () => Effect.andThen(writing.withPermit(Effect.void), read))
         .handle("changePreferences", ({ payload }) =>
           Effect.gen(function* () {
             const preferences = { ...(yield* read), ...payload };

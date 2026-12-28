@@ -16,6 +16,10 @@ const make = Effect.gen(function* () {
   const preferences = yield* SubscriptionRef.make(defaults);
   // Each PATCH returns all preferences. Apply its reply before sending the next save.
   const saving = yield* Semaphore.make(1);
+  const changes = SubscriptionRef.changes(preferences) as Stream.Stream<Preferences>;
+  // Share an in-flight read across reopening views, but never cache a failed read.
+  const recheck = Effect.cachedWithTTL(api.preferences(), 0);
+  let pending: Effect.Success<typeof recheck> | undefined;
   // Only the initial value is the defaults object. A save can finish before this read.
   yield* api.preferences().pipe(
     Effect.flatMap((saved) =>
@@ -41,14 +45,42 @@ const make = Effect.gen(function* () {
     reports: SubscriptionRef.changes(reports) as Stream.Stream<Reports>,
     // A board can reopen before its stream subscription starts.
     currentPreferences: () => SubscriptionRef.getUnsafe(preferences),
-    preferences: SubscriptionRef.changes(preferences) as Stream.Stream<Preferences>,
+    preferences: Stream.suspend(() => {
+      const read = pending;
+      if (!read) return changes;
+      return Stream.mergeEffect(
+        changes,
+        read.pipe(
+          Effect.flatMap((saved) =>
+            SubscriptionRef.updateSome(preferences, () => {
+              // A newer save may have settled while the read was in flight.
+              if (read !== pending) return Option.none();
+              pending = undefined;
+              return Option.some(saved);
+            }),
+          ),
+          Effect.ignore,
+        ),
+      );
+    }),
     change: (change: PreferencesChange) =>
       saving.withPermit(
         // A canceled PATCH can still commit. Let an active save finish before
         // releasing the permit, but keep waiting edits interruptible.
         api.changePreferences({ payload: change }).pipe(
           Effect.timeout("10 seconds"),
-          Effect.flatMap((saved) => SubscriptionRef.set(preferences, saved)),
+          // A lost response can hide a committed write. Check on the next open.
+          Effect.tapError((error) =>
+            error._tag === "ReadOnly"
+              ? Effect.void
+              : Effect.map(recheck, (read) => {
+                  pending = read;
+                }),
+          ),
+          Effect.flatMap((saved) => {
+            pending = undefined;
+            return SubscriptionRef.set(preferences, saved);
+          }),
           Effect.uninterruptible,
         ),
       ),
