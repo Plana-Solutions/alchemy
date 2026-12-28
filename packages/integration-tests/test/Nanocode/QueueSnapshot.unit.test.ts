@@ -95,4 +95,52 @@ describe("Nanocode queue snapshots", { tags: ["unit", "provider:nanocode"] }, ()
       expect(prior).toEqual([{ id: "a", text: "a", delivery: "queue" }]);
     }),
   );
+  test.effect("only confirmed terminal cancellations clear the inbox after a lost response", () =>
+    Effect.gen(function* () {
+      const cleared: string[] = [];
+      const snapshot = queueSnapshot("queue", () => {});
+      const runtime = {
+        turn: async (_name: string, id: string) => {
+          if (id === "offline") throw new Error("lookup failed");
+          if (id === "missing") return null;
+          return {
+            report: {
+              request_id: id === "mismatch" ? "another" : id,
+              status: id === "queued" || id === "completed" ? id : "cancelled",
+            },
+            metadata: { text: id },
+            first_seq: 1,
+            last_seq: id === "queued" || id === "unfinished" ? null : 2,
+            cancel_requested: id === "queued",
+          };
+        },
+      };
+      for (const id of [
+        "offline",
+        "missing",
+        "mismatch",
+        "queued",
+        "completed",
+        "unfinished",
+        "take",
+        "cleanup",
+      ]) {
+        const failed = Effect.fail("lost cancellation").pipe(
+          Effect.tapError(() =>
+            snapshot.recover(
+              runtime,
+              id,
+              () => {},
+              async (key) => {
+                cleared.push(key);
+                if (key === "cleanup") throw new Error("cleanup failed");
+              },
+            ),
+          ),
+        );
+        expect(yield* Effect.flip(failed)).toBe("lost cancellation");
+      }
+      expect(cleared).toEqual(["take", "cleanup"]);
+    }),
+  );
 });

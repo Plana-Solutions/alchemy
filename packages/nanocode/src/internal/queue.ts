@@ -44,22 +44,26 @@ export const queueSnapshot = (name: string, publish: (turns: Contracts.TurnView[
       const index = queue.findLastIndex((q) => (order.get(q) ?? -1) <= change.first_seq);
       return queue.toSpliced(index + 1, 0, row);
     },
-    // A rejected call may have committed. Check just that turn before the
-    // next write. A failed lookup must not replace the original write error.
+    // A rejected withdrawal may have committed. Without cleanup a fresh
+    // runtime can replay it from the inbox, even if nobody was listening.
     recover: (
       runtime: Pick<AgentRuntime.AgentRuntime, "turn">,
       id: string,
       remember: (change: Contracts.TurnView | string) => void,
+      clearCancelled?: (id: string) => Promise<unknown>,
     ) =>
-      Effect.tryPromise({ try: () => runtime.turn(name, id), catch: failure }).pipe(
-        Effect.match({
-          onFailure: () => undefined,
-          onSuccess: (turn) => {
-            if (turn?.report.request_id === id)
-              remember(turn.report.status === "cancelled" ? id : turn);
-          },
-        }),
-      ),
+      Effect.gen(function* () {
+        const turn = yield* Effect.tryPromise({
+          try: () => runtime.turn(name, id),
+          catch: failure,
+        });
+        if (turn?.report.request_id !== id) return;
+        const cancelled = turn.report.status === "cancelled";
+        remember(cancelled ? id : turn);
+        if (cancelled && turn.last_seq != null && clearCancelled)
+          yield* Effect.tryPromise({ try: () => clearCancelled(id), catch: failure });
+        // A lookup or cleanup error must not replace the original write error.
+      }).pipe(Effect.ignore),
     flush: (runtime: Reader) => (snapshot.dirty ? snapshot.refresh(runtime) : Effect.void),
   };
   return snapshot;

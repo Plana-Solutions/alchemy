@@ -741,13 +741,14 @@ function makeEngine(
         runtime: AgentRuntime.AgentRuntime,
         id: string,
         write: () => Promise<A>,
+        clearCancelled?: Session["inbox"]["clear"],
       ) =>
-        !followers.size || !snapshot.dirty
+        !clearCancelled && (!followers.size || !snapshot.dirty)
           ? attempt(write)
           : attempt(write).pipe(
               Effect.tapError(() =>
-                followers.size && !runtime.closed
-                  ? snapshot.recover(runtime, id, rememberQueueWrite)
+                (clearCancelled || followers.size) && !runtime.closed
+                  ? snapshot.recover(runtime, id, rememberQueueWrite, clearCancelled)
                   : Effect.void,
               ),
             );
@@ -1292,7 +1293,12 @@ function makeEngine(
               if (entry && id !== entry.active) {
                 const { runtime, inbox } = yield* open();
                 if (driving || entry.paused) snapshot.dirty = true;
-                const result = yield* queueWrite(runtime, id, () => runtime.cancel(name, id, {}));
+                const result = yield* queueWrite(
+                  runtime,
+                  id,
+                  () => runtime.cancel(name, id, {}),
+                  inbox.clear,
+                );
                 const removed = result.dequeued || result.turn?.report.status === "cancelled";
                 if (removed) {
                   yield* afterQueueWrite(
