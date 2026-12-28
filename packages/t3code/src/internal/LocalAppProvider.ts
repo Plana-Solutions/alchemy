@@ -184,12 +184,32 @@ export const LocalAppProvider = () =>
                 // After a failed first build, placeUi links to app/ui. Those writes are live too.
                 const linked = current && current.type === "SymbolicLink";
                 if (linked) yield* fs.makeDirectory(from, { recursive: true });
-                else yield* writeFiles(app, inDirectory(UI_DIR, output));
                 const destination = linked ? from : to;
                 const directory = path.dirname(destination);
                 if (!current) yield* fs.makeDirectory(directory, { recursive: true });
                 const work = yield* fs.makeTempDirectoryScoped({ directory, prefix: ".ui-" });
                 const next = path.join(work, "next");
+                if (current && !linked) {
+                  // A deleted subtree can leave the UI root unchanged. Recover it before
+                  // writeFiles creates new directories that have no history to restore.
+                  for (const file of output.files) {
+                    const parent = path.dirname(path.join(to, file.path));
+                    if (parent === to || (yield* fs.exists(parent))) continue;
+                    let missing = parent;
+                    while (path.dirname(missing) !== to) {
+                      const ancestor = path.dirname(missing);
+                      if (ancestor === missing || (yield* fs.exists(ancestor))) break;
+                      missing = ancestor;
+                    }
+                    const source = path.join(from, path.relative(to, missing));
+                    if (yield* fs.exists(source)) {
+                      yield* fs.copy(source, next);
+                      yield* fs.rename(next, missing);
+                    }
+                    yield* fs.makeDirectory(parent, { recursive: true });
+                  }
+                }
+                if (!linked) yield* writeFiles(app, inDirectory(UI_DIR, output));
                 if (!current) {
                   // A failed restore must leave the tree missing so the next edit retries it.
                   yield* fs.copy(from, next, { overwrite: true });
@@ -221,7 +241,7 @@ export const LocalAppProvider = () =>
                   for (const file of output.files.toReversed()) {
                     const target = path.join(destination, file.path);
                     const parent = path.dirname(target);
-                    if (parent !== destination)
+                    if (linked && parent !== destination)
                       yield* fs.makeDirectory(parent, { recursive: true });
                     if (linked) {
                       yield* typeof file.content === "string"
