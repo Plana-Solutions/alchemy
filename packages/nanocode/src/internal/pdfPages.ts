@@ -42,11 +42,19 @@ export const pdfPagesClient =
           message: cause instanceof Error ? cause.message : String(cause),
         });
       const response = yield* Effect.tryPromise({
-        try: () =>
-          bound.fetch("https://pdf-pages/" + (images ? "?images=1" : ""), {
+        try: () => {
+          const bytes = base64ToBytes(data);
+          // The decoder owns the bytes. Reuse its exact range when backed by
+          // an ordinary ArrayBuffer, as required by fetch.
+          const body =
+            bytes.buffer instanceof ArrayBuffer && bytes.buffer.byteLength === bytes.byteLength
+              ? new Uint8Array(bytes.buffer)
+              : new Uint8Array(bytes);
+          return bound.fetch("https://pdf-pages/" + (images ? "?images=1" : ""), {
             method: "POST",
-            body: base64ToBytes(data).slice(),
-          }),
+            body,
+          });
+        },
         catch: failed,
       });
       const body = yield* Effect.tryPromise({ try: () => response.json(), catch: failed });
