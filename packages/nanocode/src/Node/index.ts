@@ -14,32 +14,45 @@ let compiling: Load | undefined;
 
 const wasm = () => new URL(import.meta.resolve("nanocode-ts/nanocode_wasm.wasm"));
 
-const compile = async (load: Load, signal: AbortSignal) => {
-  // The initiating caller can leave while another store still needs the read.
+const compile = async (load: Load) => {
   const controller = new AbortController();
-  const idle = () => signal.aborted && load.waiters.size === 0;
   const cancelIfIdle = () => {
-    if (load.onAbort && compiling === load && idle()) {
+    if (load.onAbort && compiling === load && load.waiters.size === 0) {
       // A replacement must never join a read that is about to reject.
       compiling = undefined;
       controller.abort();
     }
   };
   // Only the last cancellation needs a check. A synchronous replacement can still join.
-  load.onAbort = () => {
-    if (idle()) queueMicrotask(cancelIfIdle);
-  };
-  signal.addEventListener("abort", load.onAbort);
+  load.onAbort = () => queueMicrotask(cancelIfIdle);
   try {
-    if (signal.aborted) load.onAbort();
+    if (load.waiters.size === 0) load.onAbort();
     const bytes = await readFile(wasm(), { signal: controller.signal });
     cancelIfIdle();
     controller.signal.throwIfAborted();
     return WebAssembly.compile(bytes);
   } finally {
-    signal.removeEventListener("abort", load.onAbort);
     load.onAbort = undefined;
   }
+};
+
+// Keep completion callbacks outside the calling request's closure.
+const startLoad = (load: Load) => {
+  // A promise hook may have cancelled the first caller during registration.
+  if (load.waiters.size === 0) {
+    compiling = undefined;
+    return;
+  }
+  const result = compile(load);
+  const settle = () => {
+    if (compiling === load) compiling = undefined;
+    for (const resolve of load.waiters) resolve(result);
+    load.waiters.clear();
+  };
+  void result.then((module) => {
+    compiled = new WeakRef(module);
+    settle();
+  }, settle);
 };
 
 const loadModule = async (signal: AbortSignal) => {
@@ -58,39 +71,25 @@ const loadModule = async (signal: AbortSignal) => {
     signal.throwIfAborted();
   }
 
-  // A reaction on the shared promise would retain a cancelled request until
-  // compilation finishes. Give each waiter a detachable promise instead.
-  const active = compiling;
-  if (active) {
-    return new Promise<WebAssembly.Module>((resolve) => {
-      // Promise creation can reenter before its executor runs.
-      signal.throwIfAborted();
-      const finish: Waiter = (result) => {
-        signal.removeEventListener("abort", cancel);
-        resolve(result);
-      };
-      const cancel = () => {
-        active.waiters.delete(finish);
-        active.onAbort?.();
-      };
-      active.waiters.add(finish);
-      signal.addEventListener("abort", cancel, { once: true });
-    });
-  }
-
-  // Publish before any promise or file hook can reenter.
-  const load: Load = { waiters: new Set() };
-  compiling = load;
-  const result = compile(load, signal);
-  try {
-    const module = await result;
-    compiled = new WeakRef(module);
-    return module;
-  } finally {
-    if (compiling === load) compiling = undefined;
-    for (const resolve of load.waiters) resolve(result);
-    load.waiters.clear();
-  }
+  // Publish before creating any promise that could reenter. Even the first
+  // caller must be able to detach its Effect fiber while compilation continues.
+  const starting = compiling === undefined;
+  const load: Load = (compiling ??= { waiters: new Set<Waiter>() });
+  const pending = new Promise<WebAssembly.Module>((resolve) => {
+    signal.throwIfAborted();
+    const finish: Waiter = (result) => {
+      signal.removeEventListener("abort", cancel);
+      resolve(result);
+    };
+    const cancel = () => {
+      load.waiters.delete(finish);
+      if (load.waiters.size === 0) load.onAbort?.();
+    };
+    load.waiters.add(finish);
+    signal.addEventListener("abort", cancel, { once: true });
+  });
+  if (starting) startLoad(load);
+  return pending;
 };
 
 /**

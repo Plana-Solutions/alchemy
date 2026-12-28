@@ -7,16 +7,15 @@ import { setImmediate } from "node:timers/promises";
 import { SqliteStorage } from "@alchemy.run/nanocode/Node";
 import { Storage } from "@alchemy.run/nanocode/Runtime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Result from "effect/Result";
 
-const open = (signal?: AbortSignal) =>
-  Effect.runPromise(
-    Effect.map(Storage, (store) => store.module()).pipe(
-      Effect.provide(SqliteStorage(":memory:")),
-      Effect.result,
-    ),
-    { signal },
+const acquire = () =>
+  Effect.map(Storage, (store) => store.module()).pipe(
+    Effect.provide(SqliteStorage(":memory:")),
+    Effect.result,
   );
+const open = (signal?: AbortSignal) => Effect.runPromise(acquire(), { signal });
 
 // Cancelling a waiter must release its request even while the first load is pending.
 const context = new AsyncLocalStorage<object>();
@@ -48,6 +47,16 @@ WebAssembly.compile = () => {
   started.resolve();
   return pending.promise;
 };
+async function handoff() {
+  const first = Effect.runFork(acquire());
+  await Promise.resolve();
+  assert.equal(reads.length, 2);
+  bytes.resolve(new Uint8Array());
+  await started.promise;
+  const loading = open();
+  await Effect.runPromise(Fiber.interrupt(first));
+  return { loading, interruptedFiber: new WeakRef(first) };
+}
 try {
   // A caller interrupted before the first microtask should never start a read.
   const immediate = await cancelWaiter();
@@ -68,11 +77,7 @@ try {
   assert.equal(reads.length, 1);
 
   // Even if the old read delivers bytes, only the replacement may compile.
-  const loading = open();
-  await Promise.resolve();
-  assert.equal(reads.length, 2);
-  bytes.resolve(new Uint8Array());
-  await started.promise;
+  const { loading, interruptedFiber } = await handoff();
   const cancelled = await cancelWaiter();
   for (let i = 0; i < 5; i++) {
     await setImmediate();
@@ -80,6 +85,7 @@ try {
   }
   assert.equal(immediate.deref(), undefined);
   assert.equal(cancelled.deref(), undefined);
+  assert.ok(!interruptedFiber.deref(), "compilation retained the interrupted initiator");
   assert.equal(reads.length, 2);
   assert.equal(compiles, 1);
 
