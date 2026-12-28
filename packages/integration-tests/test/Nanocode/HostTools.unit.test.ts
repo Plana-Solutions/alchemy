@@ -83,6 +83,28 @@ describe("Nanocode host tool descriptions", { tags: ["unit", "provider:nanocode"
     expect(Object.is(read()[0].value, -0)).toBe(true);
   });
 
+  test("a bypassed flat schema still observes changing and throwing metadata", () => {
+    const query = Schema.String.annotate({ description: "x".repeat(3000) });
+    const spec = {
+      description: "Search",
+      parameters: Schema.Struct({ query }),
+      success: Schema.String,
+    };
+    const read = () => describeTool("search", spec).parameters;
+    for (let i = 0; i < 3; i++) expect(read()).toEqual(parametersJsonSchema(spec));
+
+    let description = "";
+    Object.defineProperty(query.ast.annotations!, "description", {
+      get() {
+        if (!description) throw new Error("Missing description");
+        return description;
+      },
+    });
+    expect(read).toThrow("Missing description");
+    description = "Updated";
+    expect(read()).toEqual(parametersJsonSchema(spec));
+  });
+
   test("a nested custom schema can fail, recover and change between calls", () => {
     let minimum = 0;
     const value = Schema.String.check(

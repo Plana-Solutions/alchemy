@@ -102,6 +102,7 @@ const isBuiltinInt = (checks: NonNullable<AST["checks"]>): boolean => {
 const parameterShape = (root: AST, schema: Schema.Top): string | undefined => {
   const parts: Array<string | number> = [];
   const seen = new Set<AST>();
+  let descriptionChars = 0;
   const child = (parent: object | undefined, key: PropertyKey): object | undefined =>
     parent && Object.getOwnPropertyDescriptor(parent, key)?.value;
   const visit = (ast: AST, source: object | undefined): boolean => {
@@ -121,6 +122,7 @@ const parameterShape = (root: AST, schema: Schema.Top): string | undefined => {
       ) {
         return false;
       }
+      descriptionChars += description.length;
       parts.push("description", description);
     }
     if (ast.context) {
@@ -212,7 +214,11 @@ const parameterShape = (root: AST, schema: Schema.Top): string | undefined => {
         return false;
     }
   };
-  return visit(root, schema) ? JSON.stringify(parts) : undefined;
+  if (!visit(root, schema)) return undefined;
+  // Flat structs are cheap to convert. Skip snapshots when storing their
+  // descriptions twice would consume over half the per-schema budget.
+  if (seen.size === 1 && descriptionChars * 2 > maxSnapshotChars / 2) return undefined;
+  return JSON.stringify(parts);
 };
 
 // Effect can pass through examples, defaults and custom JSON Schema fragments
@@ -263,17 +269,20 @@ const hostParameters = (spec: ToolSpec): Contracts.HostTool["parameters"] => {
       : independentParameters(spec);
   }
   const cached = parameterSchemas.get(schema);
+  // A bypass only disables reuse. Effect still reads the current schema
+  // on every binding, even if it has changed since the failed admission.
+  if (cached === "bypass") return independentParameters(spec);
   if (cached === undefined) {
     const parameters = independentParameters(spec);
     parameterSchemas.set(schema, null);
     return parameters;
   }
   const shape = parameterShape(ast, schema);
-  if (
-    shape === undefined ||
-    shape.length > maxSnapshotChars ||
-    (cached && cached.shape !== shape)
-  ) {
+  if (shape === undefined || shape.length > maxSnapshotChars) {
+    parameterSchemas.set(schema, "bypass");
+    return independentParameters(spec);
+  }
+  if (cached && cached.shape !== shape) {
     parameterSchemas.delete(schema);
     return independentParameters(spec);
   }

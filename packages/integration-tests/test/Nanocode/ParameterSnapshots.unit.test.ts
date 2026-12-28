@@ -23,10 +23,13 @@ describe("Nanocode parameter snapshots", { tags: ["unit", "provider:nanocode"] }
     expect(cache.get(keys[1199])).toBe(entry);
   });
 
-  test("an oversized replacement also drops the earlier result", () => {
+  test("an oversized replacement keeps only a bypass marker until eviction", () => {
     const cache = makeParameterSnapshots();
     cache.set(Schema.String, { shape: "String", json: "{}" });
     cache.set(Schema.String, { shape: "x".repeat(maxSnapshotChars), json: "{}" });
+    expect(cache.get(Schema.String)).toBe("bypass");
+    const entry = { shape: "x".repeat(maxSnapshotChars - 2), json: "{}" };
+    for (let i = 0; i < 1200; i++) cache.set(Schema.Literal(i), entry);
     expect(cache.get(Schema.String)).toBe(undefined);
   });
 });

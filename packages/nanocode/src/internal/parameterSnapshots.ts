@@ -6,7 +6,7 @@ export const maxSnapshotChars = 8 * 1024;
 // for every entry, including null markers for successful first bindings.
 // Two generations hold at most 8,388,608 UTF-16 code units and 65,536 entries.
 const generationBudget = 4 * 1024 * 1024;
-type Entry = { readonly shape: string; readonly json: string } | null;
+type Entry = { readonly shape: string; readonly json: string } | "bypass" | null;
 
 export const makeParameterSnapshots = () => {
   let remaining = generationBudget;
@@ -22,8 +22,12 @@ export const makeParameterSnapshots = () => {
       return entry === undefined ? previous.get(schema) : entry;
     },
     set(schema: Schema.Top, entry: Entry) {
-      const chars = entry ? entry.shape.length + entry.json.length : 0;
-      if (chars > maxSnapshotChars) return remove(schema);
+      let chars = entry && entry !== "bypass" ? entry.shape.length + entry.json.length : 0;
+      if (chars > maxSnapshotChars) {
+        entry = "bypass";
+        chars = 0;
+      }
+      if (entry === "bypass") remove(schema);
       const cost = 128 + chars;
       // Retain the previous generation so crossing the budget mid-catalog
       // doesn't immediately discard its earlier entries.
