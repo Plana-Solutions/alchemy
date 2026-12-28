@@ -23,7 +23,7 @@ describe("Nanocode parameter snapshots", { tags: ["unit", "provider:nanocode"] }
     expect(cache.get(keys[1199])).toBe(entry);
   });
 
-  test("a large second pass pauses admission until a fresh binding", () => {
+  test("one fresh binding cannot restart an entire paused scan", () => {
     const cache = makeParameterSnapshots();
     const warm = { shape: "String", json: "{}" };
     cache.set(Schema.String, warm);
@@ -35,9 +35,26 @@ describe("Nanocode parameter snapshots", { tags: ["unit", "provider:nanocode"] }
     }
     expect(cache.get(Schema.String)).toBe(warm);
     expect(cache.get(keys[0])).toBe(entry);
-    expect(cache.get(keys[1199])).toBe("bypass");
+    expect(cache.get(keys[600])).toBe("bypass");
     cache.set(Schema.Number, null);
-    expect(cache.get(keys[1199])).toBe(null);
+    expect(cache.get(keys[600])).toBe(null);
+    cache.set(keys[600], entry);
+    expect(cache.get(keys[601])).toBe("bypass");
+  });
+
+  test("a small deferred catalog can warm up without any new schemas", () => {
+    const cache = makeParameterSnapshots();
+    const pending = [Schema.String, Schema.Boolean, Schema.Number];
+    for (const key of pending) cache.set(key, null);
+    const large = { shape: "x".repeat(maxSnapshotChars - 2), json: "{}" };
+    for (let i = 0; i < 512; i++) cache.set(Schema.Literal(i), large);
+    for (const key of pending) expect(cache.get(key)).toBe("bypass");
+    const small = { shape: "String", json: "{}" };
+    for (const key of pending) {
+      expect(cache.get(key)).toBe(null);
+      cache.set(key, small);
+    }
+    for (const key of pending) expect(cache.get(key)).toBe(small);
   });
 
   test("an oversized replacement keeps only a bypass marker until eviction", () => {
