@@ -131,14 +131,12 @@ export const makeReports = Effect.gen(function* () {
       if (answer.at > (saved?.at ?? "")) yield* saveAnswer(answer);
     }
   });
-  const saveAnswers = (answers: readonly Update[]) =>
-    answers.length === 1
-      ? saveAnswer(answers[0])
-      : save(answers, "answer").pipe(
-          // Retry a transient failure as a batch before isolating individual reports.
-          Effect.retry({ times: 1 }),
-          Effect.catch(() => retryAnswers(answers)),
-        );
+  const saveBatch = (answers: readonly Update[]) =>
+    save(answers, "answer").pipe(
+      // Retry a transient failure as a batch before isolating individual reports.
+      Effect.retry({ times: 1 }),
+      Effect.catch(() => retryAnswers(answers)),
+    );
 
   const catchUp = Effect.fnUntraced(function* (threads: T3Code.ServerThread[]) {
     if (threads.length === 1) {
@@ -146,15 +144,25 @@ export const makeReports = Effect.gen(function* () {
       if (answer) yield* saveAnswer(answer);
       return;
     }
+    // A faster chat can reach the writer alone and take a transient failure
+    // ahead of a slower peer. Allow one such retry per group.
+    let retriedSingle = false;
     yield* Stream.fromArray(threads).pipe(
       Stream.mapEffect(readAnswer, { concurrency: 4, unordered: true }),
       Stream.filter((answer): answer is Update & { index: number } => !!answer),
       // Restore input order among ready answers without waiting for a slow chat.
       // Limit how many reports a failed write can send through individual retries.
       Stream.buffer({ capacity: 16 }),
-      Stream.runForEachArray((answers) =>
-        saveAnswers(answers.toSorted((a, b) => a.index - b.index)),
-      ),
+      Stream.runForEachArray((answers) => {
+        if (answers.length > 1) return saveBatch(answers.toSorted((a, b) => a.index - b.index));
+        if (retriedSingle) return saveAnswer(answers[0]);
+        return save(answers, "answer").pipe(
+          Effect.catch(() => {
+            retriedSingle = true;
+            return saveAnswer(answers[0]);
+          }),
+        );
+      }),
     );
   });
 
