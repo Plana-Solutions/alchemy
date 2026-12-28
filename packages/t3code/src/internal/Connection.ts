@@ -223,11 +223,12 @@ export const connect = Effect.fnUntraced(function* <E, R>(
     Effect.flatMap(HttpClientResponse.schemaBodyJson(CallerShell)),
     Effect.scoped,
     Effect.map(({ threads }) => {
-      let lookups = 0;
+      const scanned = new Map<string, string | undefined>();
       let byId: Map<string, unknown> | undefined;
       return (threadId: string) => {
-        // Avoid allocating a snapshot-wide index for bursts of 16 calls or fewer.
-        if (++lookups === 17) {
+        // Reuse completed scans within this snapshot, including missing or conflicting chats.
+        if (scanned.has(threadId)) return scanned.get(threadId);
+        if (!byId && scanned.size === 16) {
           byId = new Map();
           for (const thread of threads) {
             if (!Predicate.hasProperty(thread, "id") || typeof thread.id !== "string") continue;
@@ -244,9 +245,13 @@ export const connect = Effect.fnUntraced(function* <E, R>(
         for (const thread of threads) {
           if (!Predicate.hasProperty(thread, "id") || thread.id !== threadId) continue;
           const id = callerProject(thread);
-          if (id === undefined || (projectId !== undefined && projectId !== id)) return undefined;
+          if (id === undefined || (projectId !== undefined && projectId !== id)) {
+            projectId = undefined;
+            break;
+          }
           projectId = id;
         }
+        if (!byId) scanned.set(threadId, projectId);
         return projectId;
       };
     }),
