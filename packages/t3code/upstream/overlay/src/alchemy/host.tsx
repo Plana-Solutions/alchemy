@@ -18,12 +18,8 @@ import {
  * Adapts one T3 release's web client to the bridge in `protocol.ts`. A product
  * never sees T3's own state modules, which change between releases.
  */
-import {
-  AuthOrchestrationOperateScope,
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { Atom } from "effect/reactivity";
 import { APP_VERSION } from "../branding";
 import { resolveThreadLastVisitedAt } from "../components/Sidebar.logic";

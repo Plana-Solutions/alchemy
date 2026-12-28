@@ -1,6 +1,6 @@
 /**
  * Tests for WorkspacePatches — validates patch anchors against the actual
- * T3 Code 0.1.17 server source and verifies the apply/reject logic.
+ * T3 Code 0.1.18 server source and verifies the apply/reject logic.
  *
  * Tests that touch the filesystem use a copy of the upstream source in a temp
  * directory so they never modify `~/t3code`.
@@ -19,7 +19,7 @@ import { isolated, local, remote, shared } from "../../src/Workspace.ts";
 // Helpers
 // ---------------------------------------------------------------------------
 
-/** Read a file from the T3 0.1.17 git tag without checking it out. */
+/** Read a file from the T3 0.1.18 git tag without checking it out. */
 function showUpstream(relPath: string): string {
   return cp
     .execFileSync(
@@ -28,7 +28,7 @@ function showUpstream(relPath: string): string {
         "-C",
         process.env.T3_SOURCE ?? path.join(os.homedir(), "t3code"),
         "show",
-        `v0.1.17:${relPath}`,
+        `v0.1.18:${relPath}`,
       ],
       { encoding: "utf8" },
     )
@@ -50,7 +50,7 @@ async function makeServerTree(dir: string, overrides: Record<string, string> = {
 // Anchor-existence tests (against real upstream)
 // ---------------------------------------------------------------------------
 
-describe("server patch anchors exist in T3 0.1.17 upstream", () => {
+describe("server patch anchors exist in T3 0.1.18 upstream", () => {
   let launchServiceText: string;
 
   before(() => {

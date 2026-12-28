@@ -1,7 +1,8 @@
 /** The product's places inside a chat: its title bar, and tabs in the panel beside it. */
 
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useClosedViewStore } from "../closedViewStore";
 import {
   rightPanelHostRef,

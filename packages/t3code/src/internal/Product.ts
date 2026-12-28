@@ -141,13 +141,13 @@ export const resolveProduct = Effect.fn(function* (props: AppProps & { isExterna
     runtime && !props.version ? runtime.version : yield* resolveVersion(props);
   if (
     runtime &&
-    (runtime.version !== "0.1.17" ||
+    (runtime.version !== "0.1.18" ||
       runtime.version !== version ||
       runtime.target !== "linux-x64" ||
       !/^[a-f0-9]{64}$/.test(runtime.sha256))
   ) {
     return yield* new AppError({
-      message: "Expected a matching T3 0.1.17 linux-x64 runtime with a SHA-256 digest",
+      message: "Expected a matching T3 0.1.18 linux-x64 runtime with a SHA-256 digest",
     });
   }
   if (runtime && !props.brand) {

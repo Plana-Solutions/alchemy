@@ -64,7 +64,7 @@ test.provider.skipIf(!process.env.T3_RUNTIME_MANIFEST)(
         );
         expect(page).toContain("<title>Runtime Probe</title>");
         const log = (yield* docker.run(["exec", id, "cat", "/data/starts"])).stdout;
-        expect(log.split("\n").filter((line) => line === "start 0.1.17")).toHaveLength(count);
+        expect(log.split("\n").filter((line) => line === "start 0.1.18")).toHaveLength(count);
       });
       const first = yield* deploy("first");
       yield* check(first.id, first.ports["3000/tcp"]!, 1);

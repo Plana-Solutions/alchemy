@@ -215,7 +215,9 @@ export const patches: ReadonlyArray<Patch> = [
       ),
       after(
         "components/settings/settingsSearch.ts",
-        `  "/settings/archived": msg("Archive"),`,
+        `  "/settings/archived": msg({
+    context: "noun, settings page of archived threads",
+  })\`Archive\`,`,
         `\n  ...alchemy.settingsLabels,`,
       ),
       after(

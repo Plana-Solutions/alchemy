@@ -9,8 +9,8 @@ import { prepare } from "../src/internal/Runtime.ts";
 import { readRuntime } from "../src/Runtime.ts";
 
 const sha256 = "a".repeat(64);
-const runtime = { target: "linux-x64", version: "0.1.17", sha256 };
-const archive = `t3-0.1.17-linux-x64-${sha256}.tar.gz`;
+const runtime = { target: "linux-x64", version: "0.1.18", sha256 };
+const archive = `t3-0.1.18-linux-x64-${sha256}.tar.gz`;
 
 test("moving an archive and manifest together preserves the reference", async (t) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "moved-"));

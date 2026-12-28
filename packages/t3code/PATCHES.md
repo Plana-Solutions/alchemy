@@ -6,8 +6,7 @@ Every change this package makes to T3 Code's source. All of them are in its web 
 
 | T3 Code | Built from | Files in the package |
 | --- | --- | --- |
-| 0.1.16 | [`64fe9a63cd`](https://github.com/pingdotgg/t3code/tree/64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff) | 203 |
-| 0.1.17 | [`7d83e0cad9`](https://github.com/pingdotgg/t3code/tree/7d83e0cad934e53da313b1e4e410695d9706669d) | 201 |
+| 0.1.18 | [`54edf6af83`](https://github.com/pingdotgg/t3code/tree/54edf6af83e72fefa86c2977afdd762b9075101c) | 210 |
 
 Most of those files hold the official code. Our edits move shared modules to other chunks, which changes the minified names a file imports and nothing else. One is T3 Code's `third-party-licenses.json`, unchanged: the licences of the code in the others.
 
@@ -179,7 +178,9 @@ T3 builds its settings navigation, breadcrumb, search and command palette from t
 ```
 
 ```diff
-   "/settings/archived": msg("Archive"),
+   "/settings/archived": msg({
+     context: "noun, settings page of archived threads",
+   })`Archive`,
 +  ...alchemy.settingsLabels,
 ```
 

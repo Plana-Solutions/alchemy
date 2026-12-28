@@ -218,11 +218,22 @@ const program = Effect.gen(function* () {
     env,
   );
   yield* run(web, path.join(source, "node_modules", ".bin", "vp"), ["build"], env);
+  // The unmodified 0.1.18 web check has TS2871 on the nullable URL branch and
+  // lacks Map.groupBy declarations. Only adapt the temporary typecheck input
+  // after bundling. Remove both adjustments when upstream typechecks directly.
+  const routes = path.join(source, "packages/client-runtime/src/connection/routes.ts");
+  const original = yield* fs.readFileString(routes);
+  const nullable = "(httpBaseUrl === null ? null : (parseUrl(httpBaseUrl)?.hostname ?? null))";
+  if (original.split(nullable).length !== 2) return yield* fail("Recheck upstream URL typing");
+  yield* fs.writeFileString(
+    routes,
+    original.replace(nullable, "(httpBaseUrl === null ? null : parseUrl(httpBaseUrl)?.hostname)"),
+  );
   // After the build, which writes the route types the overlay's routes need.
   yield* run(
     web,
     path.join(source, "node_modules", ".bin", "effect-tsgo"),
-    ["tsc", "--noEmit"],
+    ["tsc", "--noEmit", "--lib", "ES2024,ESNext.Disposable,DOM,DOM.Iterable"],
     env,
   );
   yield* run(

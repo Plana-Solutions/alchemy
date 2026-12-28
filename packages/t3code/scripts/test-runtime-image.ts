@@ -92,7 +92,7 @@ try {
       await delay(500);
     }
     const log = docker("exec", name, "cat", "/data/probe.log");
-    assert.equal(log.split("\n").filter((line) => line === "start 0.1.17").length, attempt);
+    assert.equal(log.split("\n").filter((line) => line === "start 0.1.18").length, attempt);
     if (attempt === 1) {
       cli("git", "init", "-b", "main", "/data/project");
       cli(

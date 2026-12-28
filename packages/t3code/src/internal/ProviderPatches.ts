@@ -12,7 +12,7 @@ export class ProviderError extends Data.TaggedError("T3Code.ProviderError")<{
   }
 }
 
-// --- Validation, against the T3 Code 0.1.17 contracts ---------------------
+// --- Validation, against the T3 Code 0.1.18 contracts ---------------------
 
 /** `ProviderInstanceId`. (packages/contracts/src/providerInstance.ts) */
 const INSTANCE_ID = /^[a-zA-Z][a-zA-Z0-9_-]*$/;
@@ -114,7 +114,7 @@ import {
   ProviderInstanceId,
   type ProviderInstanceConfig,
   type ProviderInstanceConfigMap,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
 
 const ACP_REGISTRY = ProviderDriverKind.make("acpRegistry");
 
@@ -194,7 +194,7 @@ async function writeAtomic(file: string, content: string): Promise<void> {
  * Registers `providers` as named ACP agents in the T3 Code source at `root`.
  *
  * - `root` is the upstream T3 Code checkout, patched at build time.
- * - Validates every provider against the T3 Code 0.1.17 contracts first, so a
+ * - Validates every provider against the T3 Code 0.1.18 contracts first, so a
  *   bad spec fails before any file is touched.
  * - No-op when `providers` is empty.
  * - Each file is replaced atomically. Applying the same configuration twice is safe.
@@ -224,7 +224,7 @@ export async function patchProviders(
     hydrationText = await fs.readFile(hydrationFile, "utf8");
   } catch {
     throw new ProviderError(
-      `cannot read ${HYDRATION_FILE} under ${root}. Is this a T3 Code 0.1.17 source checkout?`,
+      `cannot read ${HYDRATION_FILE} under ${root}. Is this a T3 Code 0.1.18 source checkout?`,
     );
   }
   let nextHydration = hydrationText;

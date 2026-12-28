@@ -10449,8 +10449,8 @@ importers:
         specifier: 4.2.0
         version: 4.2.0
       t3:
-        specifier: 0.1.17
-        version: 0.1.17
+        specifier: 0.1.18
+        version: 0.1.18
     devDependencies:
       '@playwright/test':
         specifier: 'catalog:'
@@ -10477,8 +10477,8 @@ importers:
         specifier: 'catalog:'
         version: 19.3.1
       t3:
-        specifier: 0.1.17
-        version: 0.1.17
+        specifier: 0.1.18
+        version: 0.1.18
     devDependencies:
       '@types/react':
         specifier: 'catalog:'
@@ -10502,8 +10502,8 @@ importers:
         specifier: 4.2.0
         version: 4.2.0
       t3:
-        specifier: 0.1.17
-        version: 0.1.17
+        specifier: 0.1.18
+        version: 0.1.18
 
   examples/workerd-bindings:
     dependencies:
@@ -13124,12 +13124,12 @@ importers:
       svelte:
         specifier: 'catalog:'
         version: 5.57.3
-      t3-0.1.16:
-        specifier: npm:t3@0.1.16
-        version: t3@0.1.16
       t3-0.1.17:
         specifier: npm:t3@0.1.17
         version: t3@0.1.17
+      t3-0.1.18:
+        specifier: npm:t3@0.1.18
+        version: t3@0.1.18
       tailwindcss:
         specifier: 'catalog:'
         version: 4.3.3
@@ -13730,8 +13730,8 @@ importers:
         specifier: 'catalog:'
         version: 19.3.1(react@19.3.1)
       t3:
-        specifier: 0.1.17
-        version: 0.1.17
+        specifier: 0.1.18
+        version: 0.1.18
       typescript:
         specifier: 'catalog:'
         version: 7.1.0-beta
@@ -32615,13 +32615,13 @@ packages:
     engines: {node: '>=16'}
     hasBin: true
 
-  t3@0.1.16:
-    resolution: {integrity: sha512-OYz0RAdFQosoufYy9wHMN/d2rR3T9KXPDolC/UJd5RwRe5HXElBNgWwXE9B+KSP0keJ6q+eDFi1gDRDxxZ1gSw==}
+  t3@0.1.17:
+    resolution: {integrity: sha512-nGpyzbhKXSThCnyObcOZ20DWXEImUH9oJ2lvw4pMS3xISaGOCdAsUWEKaHdI7/MQwFpUGC2BQnvMVP+tjrL/Mw==}
     engines: {node: '>=20.11'}
     hasBin: true
 
-  t3@0.1.17:
-    resolution: {integrity: sha512-nGpyzbhKXSThCnyObcOZ20DWXEImUH9oJ2lvw4pMS3xISaGOCdAsUWEKaHdI7/MQwFpUGC2BQnvMVP+tjrL/Mw==}
+  t3@0.1.18:
+    resolution: {integrity: sha512-7jGE8L5rCxCWah6BTGIokRDrneA1VL1w4cry8Tvb/kyMCYXuUmW5sURiNn2VYvtj/z3Gz/vSFL53VqtuShbpxg==}
     engines: {node: '>=20.11'}
     hasBin: true
 
@@ -57594,9 +57594,9 @@ snapshots:
       picocolors: 1.1.1
       sax: 1.6.1
 
-  t3@0.1.16: {}
-
   t3@0.1.17: {}
+
+  t3@0.1.18: {}
 
   tabbable@6.5.0: {}
 

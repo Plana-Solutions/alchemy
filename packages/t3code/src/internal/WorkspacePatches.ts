@@ -18,10 +18,10 @@ export interface ServerPatch {
 
 /**
  * Anchor: the Scratch-normalisation block inside
- * `ThreadLaunchService.launch` as it appears in T3 Code 0.1.17.
+ * `ThreadLaunchService.launch` as it appears in T3 Code 0.1.18.
  *
  * Verified against
- * `git -C ~/t3code show v0.1.17:apps/server/src/orchestration-v2/ThreadLaunchService.ts`.
+ * `git -C ~/t3code show v0.1.18:apps/server/src/orchestration-v2/ThreadLaunchService.ts`.
  */
 const LAUNCH_FILE = "orchestration-v2/ThreadLaunchService.ts";
 

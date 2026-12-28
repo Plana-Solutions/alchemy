@@ -1,6 +1,6 @@
 /**
  * Tests for ProviderPatches — validates the patch anchors against the actual
- * T3 Code 0.1.17 server source and verifies the apply/reject/overlay logic.
+ * T3 Code 0.1.18 server source and verifies the apply/reject/overlay logic.
  *
  * Filesystem tests run against a copy of the real upstream hydration file in a
  * temp directory, so they never modify `~/t3code`.
@@ -22,7 +22,7 @@ import {
 } from "../../src/internal/ProviderPatches.ts";
 import { acpLocalAgent, acpRegistryAgent } from "../../src/Provider.ts";
 
-/** Read a file from the T3 0.1.17 git tag without checking it out. */
+/** Read a file from the T3 0.1.18 git tag without checking it out. */
 function showUpstream(relPath: string): string {
   return cp
     .execFileSync(
@@ -31,7 +31,7 @@ function showUpstream(relPath: string): string {
         "-C",
         process.env.T3_SOURCE ?? path.join(os.homedir(), "t3code"),
         "show",
-        `v0.1.17:${relPath}`,
+        `v0.1.18:${relPath}`,
       ],
       { encoding: "utf8" },
     )
@@ -159,7 +159,7 @@ describe("overlaySource", () => {
 // Anchor existence against real upstream
 // ---------------------------------------------------------------------------
 
-describe("hydration patch anchors exist in T3 0.1.17 upstream", () => {
+describe("hydration patch anchors exist in T3 0.1.18 upstream", () => {
   let hydrationText: string;
   before(() => {
     hydrationText = showUpstream(HYDRATION_FILE);

@@ -79,7 +79,7 @@ try {
     const force = setTimeout(() => child.kill("SIGKILL"), 10000);
     await exit.finally(() => clearTimeout(force));
   }
-  assert.equal(await fs.readFile(log, "utf8"), "start 0.1.17\nstop 0.1.17\n");
+  assert.equal(await fs.readFile(log, "utf8"), "start 0.1.18\nstop 0.1.18\n");
   console.log("Runtime extension started and finalized once, branded client served");
 } finally {
   await fs.rm(app, { recursive: true, force: true });

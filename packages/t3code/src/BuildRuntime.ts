@@ -29,7 +29,7 @@ export interface BuildOptions {
   readonly workspaces?: Exclude<WorkspacePolicy, { type: "remote" }>;
 }
 
-const version = "0.1.17";
+const version = "0.1.18";
 const target = "linux-x64";
 const release = releases[version];
 
@@ -41,10 +41,10 @@ async function digest(file: string) {
 
 async function extendServer(root: string, entry: string) {
   const directory = path.join(root, "apps/server/src");
-  const file = path.join(directory, "server.ts");
+  const file = path.join(directory, "serverStartup.ts");
   const source = await fs.readFile(file, "utf8");
   const anchor =
-    "    yield* fixPath({ shellEnvironmentPrepared: config.shellEnvironmentPrepared });";
+    "    return layerApplication.pipe(";
   if (source.split(anchor).length !== 2) throw new Error("T3 server startup anchor changed");
   const extension = await rolldown({ input: path.resolve(entry), platform: "node" });
   try {
@@ -64,7 +64,7 @@ async function extendServer(root: string, entry: string) {
   await fs.writeFile(
     file,
     'import extension from "./alchemy-extension.mjs";\n' +
-      source.replace(anchor, () => anchor + startup),
+      source.replace(anchor, () => startup + "\n" + anchor),
   );
 }
 

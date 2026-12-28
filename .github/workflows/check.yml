@@ -18,6 +18,7 @@ concurrency:
 
 jobs:
   check:
+    if: github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/experiment/t3-sdk-compare-6f42a7e'
     name: Check
     runs-on: blacksmith-8vcpu-ubuntu-2404
     steps:
@@ -98,3 +99,40 @@ jobs:
           github.event.pull_request.head.repo.full_name != github.repository ||
           !contains(github.event.pull_request.labels.*.name, 'deploy-website')
         run: pnpm docs:check
+
+  sdk-trial:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/experiment/t3-sdk-compare-6f42a7e'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      VERSION: 0.1.18
+      GOMAXPROCS: "3"
+      RAYON_NUM_THREADS: "3"
+      T3CODE_TELEMETRY_ENABLED: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: |
+          git submodule update --init --depth=1 --checkout -- submodules/distilled
+          sudo apt-get update -q
+          sudo apt-get install -qy patchelf
+          npm install --prefix "$RUNNER_TEMP/tool" node@26.15.1 pnpm@12.26.0 bun@1.3.13
+          echo "$RUNNER_TEMP/tool/node_modules/.bin" >> "$GITHUB_PATH"
+          echo "T3_SOURCE=$RUNNER_TEMP/t3" >> "$GITHUB_ENV"
+          git clone -q --depth=1 --branch "v$VERSION" https://github.com/pingdotgg/t3code "$RUNNER_TEMP/t3"
+      - run: |
+          node -v
+          pnpm -v
+          pnpm install --frozen-lockfile --ignore-scripts
+          node --version
+          node --test packages/t3code/test/*.test.ts packages/t3code/test/internal/*.test.ts
+          node packages/t3code/scripts/patch-record.ts --check
+          node packages/t3code/scripts/test-runtime.ts "$RUNNER_TEMP/archive"
+          echo "T3_RUNTIME_MANIFEST=$(echo "$RUNNER_TEMP"/archive/*.tar.gz.json)" >> "$GITHUB_ENV"
+          git diff --exit-code -- packages/t3code
+      - name: Validate isolation and wake
+        run: node packages/t3code/scripts/test-runtime-image.ts "$T3_RUNTIME_MANIFEST"
+      - name: Validate deployment and cleanup
+        if: always() && env.T3_RUNTIME_MANIFEST != ''
+        run: pnpm test:integration test/T3Code/RuntimeDeployment.test.ts --retry 0 --sequential

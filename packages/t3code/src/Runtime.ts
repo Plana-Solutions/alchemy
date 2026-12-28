@@ -1,7 +1,7 @@
 /** A trusted, locally built T3 distribution. The digest identifies the entire
  * archive, including the matching web client and native dependencies. */
 export interface Runtime {
-  readonly version: "0.1.17";
+  readonly version: "0.1.18";
   readonly target: "linux-x64";
   readonly archive: string;
   readonly sha256: string;
@@ -12,7 +12,7 @@ export interface Runtime {
 export interface ServerExtension {
   readonly start: (server: {
     readonly home: string;
-    readonly version: "0.1.17";
+    readonly version: "0.1.18";
   }) => Promise<void | (() => Promise<void>)>;
 }
 
@@ -23,11 +23,11 @@ export async function readRuntime(manifest: string): Promise<Runtime> {
   const path = await import("node:path");
   const data = JSON.parse(await fs.readFile(manifest, "utf8"));
   if (
-    data?.version !== "0.1.17" ||
+    data?.version !== "0.1.18" ||
     data.target !== "linux-x64" ||
     typeof data.sha256 !== "string" ||
     !/^[0-9a-f]{64}$/.test(data.sha256) ||
-    data.archive !== `t3-0.1.17-linux-x64-${data.sha256}.tar.gz`
+    data.archive !== `t3-0.1.18-linux-x64-${data.sha256}.tar.gz`
   ) {
     throw new Error("Invalid T3 runtime manifest");
   }
