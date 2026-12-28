@@ -25,7 +25,7 @@ import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import type { AST } from "effect/SchemaAST";
+import type { AST, Objects } from "effect/SchemaAST";
 import type { Contracts } from "nanocode-ts";
 import { failure } from "../Runtime.ts";
 import { makeParameterSnapshots, maxSnapshotChars } from "./parameterSnapshots.ts";
@@ -78,6 +78,8 @@ const isUnset = (source: object, key: PropertyKey): boolean => {
   return !!field && "value" in field && field.value === undefined;
 };
 
+const hasObjectTag = (ast: AST): ast is Objects => ownValue(ast, "_tag") === "Objects";
+
 // Optional Int fields share the built-in check. Its array identity alone
 // doesn't tell us whether the conversion hook or its metadata has changed.
 const intChecks = ownValue(Schema.Int.ast, "checks");
@@ -111,8 +113,12 @@ const parameterShape = (root: AST, schema: Schema.Top): string | undefined => {
   const child = (parent: object | undefined, key: PropertyKey): object | undefined =>
     parent && Object.getOwnPropertyDescriptor(parent, key)?.value;
   const visit = (ast: AST, source: object | undefined): boolean => {
+    // Let Effect alone read dynamic tags, encodings and union options.
+    // An extra read can change the schema or hide a later exception.
+    const tag = ownValue(ast, "_tag");
+    if (!tag || !isUnset(ast, "encoding")) return false;
     const context = Object.getOwnPropertyDescriptor(ast, "context");
-    if (!context || !("value" in context) || ast.encoding) return false;
+    if (!context || !("value" in context)) return false;
     const checks = Object.getOwnPropertyDescriptor(ast, "checks");
     if (!checks || !("value" in checks) || (checks.value && !isBuiltinInt(checks.value)))
       return false;
@@ -150,7 +156,7 @@ const parameterShape = (root: AST, schema: Schema.Top): string | undefined => {
         !original ||
         !isUnset(original, "context") ||
         !Schema.isSchema(source) ||
-        source.ast.encoding ||
+        !isUnset(original, "encoding") ||
         Schema.optionalKey(source).ast !== ast
       ) {
         return false;
@@ -172,9 +178,9 @@ const parameterShape = (root: AST, schema: Schema.Top): string | undefined => {
       parts.push("optional");
     }
     if (checks.value) parts.push("integer");
-    parts.push(ast._tag);
+    parts.push(tag);
     // Avoid expanding shared subtrees repeatedly.
-    if (ast._tag === "Objects" || ast._tag === "Arrays" || ast._tag === "Union") {
+    if (tag === "Objects" || tag === "Arrays" || tag === "Union") {
       if (seen.has(ast)) return false;
       seen.add(ast);
     }
@@ -203,7 +209,7 @@ const parameterShape = (root: AST, schema: Schema.Top): string | undefined => {
       }
       case "Union": {
         const types = ownValue(ast, "types");
-        if (!types || ast.options) return false;
+        if (!types || !isUnset(ast, "options")) return false;
         const members = child(source, "members");
         parts.push(types.length);
         for (let i = 0; i < types.length; i++) {
@@ -272,7 +278,7 @@ const parameterSchemas = makeParameterSnapshots();
 const hostParameters = (spec: ToolSpec): Contracts.HostTool["parameters"] => {
   const schema: Schema.Top | undefined = Object.getOwnPropertyDescriptor(spec, "parameters")?.value;
   const ast: AST | undefined = schema && Object.getOwnPropertyDescriptor(schema, "ast")?.value;
-  if (!schema || ast?._tag !== "Objects") {
+  if (!schema || !ast || !hasObjectTag(ast)) {
     if (schema) parameterSchemas.delete(schema);
     return independentParameters(spec);
   }

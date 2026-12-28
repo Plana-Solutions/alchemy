@@ -185,6 +185,66 @@ describe("Nanocode host tool descriptions", { tags: ["unit", "provider:nanocode"
     expect(reads).toBe(expectedReads);
   });
 
+  test("a warm snapshot cannot hide a nested encoding error", () => {
+    const query = Schema.String.annotate({ description: "Query" });
+    const spec = {
+      description: "Search",
+      parameters: Schema.Struct({ rows: Schema.Array(Schema.Struct({ query })) }),
+      success: Schema.String,
+    };
+    const read = () => describeTool("search", spec).parameters;
+    const initial = read();
+    for (let i = 0; i < 2; i++) expect(read()).toEqual(initial);
+    let reads = 0;
+    Object.defineProperty(query.ast, "encoding", {
+      get() {
+        if (++reads === 2) throw new Error("Missing encoding");
+        return undefined;
+      },
+    });
+    expect(read).toThrow("Missing encoding");
+    expect(read()).toEqual(initial);
+  });
+
+  test("admission leaves changing union options to Effect", () => {
+    const query = Schema.Union([Schema.String, Schema.Boolean]);
+    const spec = {
+      description: "Search",
+      parameters: Schema.Struct({ query }),
+      success: Schema.String,
+    };
+    const read = () => describeTool("search", spec).parameters;
+    const initial = read();
+    let reads = 0;
+    Object.defineProperty(query.ast, "options", {
+      get: () => (++reads === 1 ? undefined : { mode: "oneOf" }),
+    });
+    expect(read()).toEqual(initial);
+    expect(read()).toEqual(parametersJsonSchema(spec));
+    Object.defineProperty(query.ast, "options", { value: undefined });
+    expect(read()).toEqual(initial);
+  });
+
+  test("a changing field tag cannot leave a stale snapshot", () => {
+    const query = Schema.String.annotate({ description: "Query" });
+    const spec = {
+      description: "Search",
+      parameters: Schema.Struct({ query }),
+      success: Schema.String,
+    };
+    const read = () => describeTool("search", spec).parameters;
+    const initial = read();
+    let reads = 0;
+    Object.defineProperty(query.ast, "_tag", {
+      get: () => (++reads === 1 ? "String" : "Boolean"),
+    });
+    const expected = parametersJsonSchema(spec);
+    reads = 0;
+    expect(read()).toEqual(expected);
+    Object.defineProperty(query.ast, "_tag", { value: "String" });
+    expect(read()).toEqual(initial);
+  });
+
   test("inherited field metadata stays live after repeated bindings", () => {
     const query = Schema.String.annotate({ description: "Query" });
     const parameters = Schema.Struct({ query, limit: Schema.optionalKey(Schema.Int) });
