@@ -1,6 +1,7 @@
 import * as UI from "@alchemy.run/t3code/UI";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -14,6 +15,7 @@ const make = Effect.gen(function* () {
   const t3 = yield* UI.Client;
   const api = yield* HttpApiClient.make(Api, { baseUrl: UI.apiUrl });
   const preferences = yield* SubscriptionRef.make(defaults);
+  const scope = yield* Effect.scope;
   // Each PATCH returns all preferences. Apply its reply before sending the next save.
   const saving = yield* Semaphore.make(1);
   const changes = SubscriptionRef.changes(preferences) as Stream.Stream<Preferences>;
@@ -57,7 +59,11 @@ const make = Effect.gen(function* () {
     // A board can reopen before its stream subscription starts.
     currentPreferences: (): Preferences | "checking" =>
       pending ? "checking" : SubscriptionRef.getUnsafe(preferences),
-    checkPreferences,
+    // An explicit retry can still unblock another view after its button unmounts.
+    checkPreferences: checkPreferences.pipe(
+      Effect.forkIn(scope, { startImmediately: true }),
+      Effect.flatMap(Fiber.join),
+    ),
     preferences: Stream.suspend(() => {
       if (!pending) return changes;
       let verified = false;
