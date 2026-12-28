@@ -51,7 +51,19 @@ export const makeReports = Effect.gen(function* () {
   // Each keeps its own turn if the shared write fails or is interrupted.
   type Group = Map<string, Reports[string]>;
   let waiting: Group = new Map();
-  const publishing = new WeakMap<Group, { json: string; next: Reports }>();
+  const publishing = new WeakMap<Group, { json: string; base: Reports; next: Reports }>();
+  // An interrupted rename may outlive every waiter in its group. Mark the
+  // old snapshot until a successful publication replaces it.
+  const uncertain = new WeakSet<Reports>();
+  const verify = Effect.suspend(() => fs.readFileString(file)).pipe(
+    Effect.retry({ times: 1 }),
+    Effect.catchIf(
+      (error) => error.reason?._tag === "NotFound",
+      () => Effect.succeed(undefined),
+    ),
+    Effect.timeout("250 millis"),
+  );
+  const failedChecks = new WeakMap<Group, Effect.Error<typeof verify>>();
   const writeGroup = Effect.fnUntraced(function* (current: Reports, group: Group) {
     const size = group.size;
     const next = { ...current, ...Object.fromEntries(group) };
@@ -60,7 +72,7 @@ export const makeReports = Effect.gen(function* () {
     const json = yield* encodeSnapshot(next);
     yield* fs.writeFileString(`${file}.next`, json);
     if (group.size !== size) return;
-    publishing.set(group, { json, next });
+    publishing.set(group, { json, base: current, next });
     yield* fs.rename(`${file}.next`, file);
     return next;
   });
@@ -80,13 +92,26 @@ export const makeReports = Effect.gen(function* () {
       // The writer can be interrupted after rename but before publication.
       // Let the next waiter confirm the exact snapshot before replaying it.
       const pending = group && publishing.get(group);
-      if (group && pending) {
-        const saved = yield* fs.readFileString(file).pipe(
-          Effect.timeout("250 millis"),
-          Effect.orElseSucceed(() => undefined),
+      if (pending || uncertain.has(current)) {
+        // Never overwrite an unreadable snapshot from stale memory. Share a
+        // failed check so the remaining peers don't each wait for a timeout.
+        const failed = group && failedChecks.get(group);
+        if (failed) return yield* Effect.fail(failed);
+        const saved = yield* verify.pipe(
+          Effect.tapError((error) =>
+            Effect.sync(() => {
+              if (group) failedChecks.set(group, error);
+            }),
+          ),
         );
-        if (saved === pending.json) return Option.some(pending.next);
-        publishing.delete(group);
+        if (group && pending) {
+          if (saved === pending.json) return Option.some(pending.next);
+          // This group may itself have started from a recovered snapshot.
+          current = pending.base;
+          publishing.delete(group);
+        } else if (saved !== undefined) {
+          current = yield* Schema.decodeEffect(ReportsFile)(saved);
+        }
       }
       if (group && group.size > 1) {
         const saved = yield* writeGroup(current, group).pipe(
@@ -122,8 +147,16 @@ export const makeReports = Effect.gen(function* () {
       (group) =>
         SubscriptionRef.updateSomeEffect(reports, (current) => {
           if (group === waiting) waiting = new Map();
-          return commit(current, group).pipe(
+          const update = commit(current, group).pipe(
             Effect.provideService(PreventSchedulerYield, preventYield),
+          );
+          if (!group || group.size < 2) return update;
+          return update.pipe(
+            Effect.onInterrupt(() =>
+              Effect.sync(() => {
+                if (publishing.has(group)) uncertain.add(current);
+              }),
+            ),
           );
         }),
       (group) =>
