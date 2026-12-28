@@ -782,6 +782,7 @@ function makeEngine(
       const drain = Effect.gen(function* () {
         let stopped: SessionState = idle;
         let retries = 0;
+        let refused: unknown;
         while (!deleted) {
           const step = yield* task(
             Effect.gen(function* () {
@@ -840,8 +841,18 @@ function makeEngine(
               interrupted = Deferred.makeUnsafe<void>();
               timing?.start();
               const requestId = entry.active;
-              // A rejected drive pauses the session with the SDK's own error as its text.
-              const drive = Effect.promise(() => runtime.drive(requestId));
+              // A drive that fails, as when the store did not commit, closes its runtime. The turn
+              // is still stored, so open the session again and go on, like a turn the SDK defers.
+              // A runtime that was closed before pauses the session with the SDK's own error.
+              const usable = !runtime.closed;
+              const drive = Effect.promise(
+                (): Promise<Contracts.Driven> =>
+                  runtime.drive(requestId).catch((error) => {
+                    if (!usable) throw error;
+                    refused = error;
+                    return { retry: true };
+                  }),
+              );
               // The drive starts under the lock and is awaited after the lock is released.
               const driven = yield* Effect.forkDetach(
                 telemetry ? Effect.withSpan(drive, "nanocode.drive") : drive,
@@ -876,7 +887,8 @@ function makeEngine(
               if (++retries > Retry.retries)
                 return yield* pause(
                   new Error(
-                    `Nanocode paused after ${Retry.retries} retries. Retry the request or interrupt it.`,
+                    `Nanocode paused after ${Retry.retries} retries. Retry the request or interrupt it.` +
+                      (refused === undefined ? "" : ` The last error: ${failure(refused).message}`),
                   ),
                 );
               yield* interrupted.pipe(Deferred.await, Effect.timeoutOption(Retry.backoff(retries)));
