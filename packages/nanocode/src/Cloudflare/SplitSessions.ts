@@ -100,6 +100,7 @@ interface GapReplay {
   frame: Contracts.LoggedEvent | undefined;
   retryTail: boolean;
   childPageSize: number;
+  childOnlyAfter?: number;
 }
 
 const LoggedEvent = Schema.Struct({
@@ -329,16 +330,24 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
             // Allow every parent through the frame plus one slot for the child tail.
             const target = gap?.frame?.seq ?? 0;
             const size = Math.ceil(target - after) + 1;
-            const limit = gap && target > after + 1 && size < gap.childPageSize ? size : undefined;
+            const gapLimit =
+              gap && target > after + 1 && size < gap.childPageSize ? size : undefined;
+            // On repeated reconnects at a child-only tail, leave room for one
+            // new parent and a child. A full parent page resumes normal paging.
+            const limit = gap && !gap.frame && gap.childOnlyAfter === after ? 2 : gapLimit;
             const page = yield* remote(
               Remote.listEvents({ session: nameOf(key), after, limit }),
             ).pipe(Effect.mapError(remoteFailure));
             const updates = page.events.flatMap((event) => log.accept(event));
             const childTail = Contracts.isChildSeq(page.next_cursor);
-            // A stalled final page tells us nothing about the child suffix.
-            // Keep the smaller limit until a parent advances or a page fills.
-            if (gap && (childTail || page.has_more || log.cursor > after))
+            if (gap && !gap.frame) {
+              gap.childOnlyAfter =
+                childTail && page.has_more && log.cursor === after ? after : undefined;
+            } else if (gap && (childTail || page.has_more || log.cursor > after)) {
+              // A stalled final page tells us nothing about the child suffix.
+              // Keep the smaller limit until a parent advances or a page fills.
               gap.childPageSize = childTail ? Math.max(gap.childPageSize, page.events.length) : 0;
+            }
             if (log.cursor >= target - 1 && (!page.has_more || childTail))
               return [updates, Option.none<number>()] as const;
             // A frame may briefly lead the log. Recheck the same cursor once
@@ -622,7 +631,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
               // across retries until no unseen parent can precede it.
               const gap: GapReplay = { frame: undefined, retryTail: false, childPageSize: 0 };
               const catchUp = (event = gap.frame) => {
-                if (!event) return replay(key, log);
+                if (!event) return replay(key, log, gap);
                 gap.retryTail = !gap.frame;
                 gap.frame = event;
                 return Stream.concat(

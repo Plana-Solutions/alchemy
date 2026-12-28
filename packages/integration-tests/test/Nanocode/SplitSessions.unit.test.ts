@@ -317,6 +317,57 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       ),
     );
   });
+  test.live("limits a child-only tail on repeated reconnects and pages new parents", () => {
+    const children = Array.from({ length: 150 }, (_, i) =>
+      logged(Contracts.childSeqBase + 1 + i, "assistant.message", { text: "child" }),
+    );
+    const parents = [150, 170, 190].map((seq) =>
+      logged(seq, "assistant.message", { text: String(seq) }),
+    );
+    const live: number[] = [];
+    const reads: number[][] = [];
+    return Effect.gen(function* () {
+      const session = (yield* Notes).get("one");
+      const events = yield* session.events({ after: 1 }).pipe(
+        Stream.takeUntil((event) => event.type === "status" && event.status === "idle"),
+        Stream.runCollect,
+        Effect.timeout("10 seconds"),
+      );
+      expect(events.filter((event) => event.type === "item")).toMatchObject(
+        parents.map((event, i) => ({ seq: i + 2, item: { text: String(event.seq) } })),
+      );
+      expect(live).toEqual([140, 140, 140, 190]);
+      expect(reads).toEqual([
+        [140, 128],
+        [140, 2],
+        [140, 2],
+        [170, 128],
+      ]);
+    }).pipe(
+      Effect.provide(
+        client(async (request) => {
+          const params = new URL(request.url).searchParams;
+          const after = Number(params.get("after"));
+          if (params.has("live")) {
+            live.push(after);
+            const event = live.length < 4 ? running[1] : logged(191, "run.completed");
+            return sse("data: " + JSON.stringify(event) + "\n\n");
+          }
+          if (!after) return Response.json({ events: running, has_more: false, next_cursor: 140 });
+          const limit = Number(params.get("limit") ?? 128);
+          reads.push([after, limit]);
+          const available = live.length < 3 ? [] : parents.filter((event) => event.seq > after);
+          const all = available.concat(children);
+          const events = all.slice(0, limit);
+          return Response.json({
+            events,
+            has_more: all.length > limit,
+            next_cursor: events.at(-1)!.seq,
+          });
+        }),
+      ),
+    );
+  });
   test.effect("rechecks an empty or repeated tail once per gap without reconnecting", () => {
     const messages = Array.from({ length: 6 }, (_, i) =>
       logged(141 + i, "assistant.message", { text: String(i) }),
