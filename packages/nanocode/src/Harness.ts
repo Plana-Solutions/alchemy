@@ -707,19 +707,8 @@ function makeEngine(
       // the snapshot clean. A string identifies a confirmed withdrawal.
       const rememberQueueWrite = (change: Contracts.TurnView | string) => {
         if (!followers.size || !snapshot.dirty) return;
-        if (typeof change === "string") {
-          state = { ...state, queued: state.queued.filter((q) => q.id !== change) };
-          return;
-        }
-        const id = change.report.request_id;
-        const text = (change.metadata as { text?: unknown } | null)?.text;
-        if (
-          change.report.status === "queued" &&
-          typeof text === "string" &&
-          id !== current?.active &&
-          !state.queued.some((q) => q.id === id)
-        )
-          state = { ...state, queued: [...state.queued, { id, text, delivery: "queue" }] };
+        const next = snapshot.reconcile(state.queued, change, current?.active);
+        if (next !== state.queued) state = { ...state, queued: next };
       };
       const queueWrite = <A>(
         runtime: AgentRuntime.AgentRuntime,
@@ -1013,6 +1002,10 @@ function makeEngine(
             const session = yield* open(sent.model);
             const { runtime, entry, inbox } = session;
             const existing = yield* attempt(() => runtime.turn(name, id));
+            // Terminal replays and paused retries skip the refresh below.
+            // Their lookup may confirm a previously unacknowledged write.
+            if (existing && (existing.last_seq != null || entry.paused))
+              rememberQueueWrite(existing);
             if (existing?.last_seq != null) {
               if (entry.active === id && !driving)
                 yield* continueQueue(session, yield* finish(session, existing.report));

@@ -68,4 +68,31 @@ describe("Nanocode queue snapshots", { tags: ["unit", "provider:nanocode"] }, ()
       expect(snapshot.dirty).toBe(false);
     }),
   );
+  test.effect("replayed turns reconcile a provisional queue in SDK order", () =>
+    Effect.gen(function* () {
+      const snapshot = queueSnapshot("queue", () => {});
+      const queued = (id: string, first: number) => ({
+        report: { request_id: id, status: "queued" },
+        metadata: { text: id },
+        first_seq: first,
+        last_seq: null,
+        cancel_requested: false,
+      });
+      const prior = [{ id: "a", text: "a", delivery: "queue" as const }];
+      const later = snapshot.reconcile(prior, queued("d", 4));
+      const replay = snapshot.reconcile(later, queued("c", 3));
+      const ordered = snapshot.reconcile(replay, queued("b", 2));
+      expect(snapshot.reconcile(ordered, queued("b", 2))).toBe(ordered);
+      expect(snapshot.reconcile(ordered, queued("active", 1), "active")).toBe(ordered);
+      const remaining = snapshot.reconcile(ordered, {
+        ...queued("c", 3),
+        report: { request_id: "c", status: "cancelled" },
+        last_seq: 5,
+      });
+      expect(remaining.map((q) => q.id)).toEqual(["a", "b", "d"]);
+      expect(ordered.map((q) => q.id)).toEqual(["a", "b", "c", "d"]);
+      expect(later.map((q) => q.id)).toEqual(["a", "d"]);
+      expect(prior).toEqual([{ id: "a", text: "a", delivery: "queue" }]);
+    }),
+  );
 });
