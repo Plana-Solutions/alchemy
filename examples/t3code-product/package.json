@@ -12,7 +12,8 @@
   "scripts": {
     "deploy": "alchemy deploy",
     "destroy": "alchemy destroy",
-    "dev": "alchemy dev"
+    "dev": "alchemy dev",
+    "test": "bun test"
   },
   "dependencies": {
     "@alchemy.run/t3code": "workspace:*",

@@ -1,15 +1,44 @@
 import * as UI from "@alchemy.run/t3code/UI";
 import * as Effect from "effect/Effect";
 import { useState } from "react";
-import { defaults, type PreferencesChange } from "./Api.ts";
+import type { PreferencesChange } from "./Api.ts";
 import { Desk } from "./Desk.ts";
+
+export function RetryPreferences({ desk, board }: { desk: typeof Desk.Service; board?: boolean }) {
+  const check = UI.useAction(() => desk.checkPreferences);
+  return (
+    <>
+      {check.pending ? (
+        <p role="status">Checking saved settings…</p>
+      ) : (
+        <p role="alert" className="foreman-alert">
+          Couldn't verify saved settings.{board && " Finished work is hidden."}
+        </p>
+      )}
+      <UI.Button type="button" size="sm" disabled={check.pending} onClick={() => check.run()}>
+        Try again
+      </UI.Button>
+    </>
+  );
+}
 
 export const TaskSettings = Effect.gen(function* () {
   const desk = yield* Desk;
   return function TaskSettings() {
-    const saved = UI.useStream(desk.preferences) ?? defaults;
+    const saved = UI.useStream(desk.preferences) ?? desk.currentPreferences();
     const [draft, setDraft] = useState<string>();
     const save = UI.useAction((change: PreferencesChange) => desk.change(change));
+    if (typeof saved === "string") {
+      return (
+        <UI.SettingsSection title="Tasks">
+          {saved === "checking" ? (
+            <p role="status">Checking saved settings…</p>
+          ) : (
+            <RetryPreferences desk={desk} />
+          )}
+        </UI.SettingsSection>
+      );
+    }
     const instructions = draft ?? saved.instructions;
     return (
       <UI.SettingsSection title="Tasks">

@@ -10,7 +10,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { Api, defaults, Preferences, ReadOnly, TaskRefused } from "./Api.ts";
-import { makeReports } from "./Reports.ts";
+import { makeReports, toFrames } from "./Reports.ts";
 import { writeWhole } from "./writeWhole.ts";
 
 const PreferencesFile = Schema.fromJsonString(Preferences);
@@ -50,7 +50,8 @@ export default class Foreman extends T3Code.App<Foreman>()(
 
     const handlers = HttpApiBuilder.group(Api, "foreman", (handlers) =>
       handlers
-        .handle("preferences", () => read)
+        // Wait for an in-progress save before reading, without serializing readers.
+        .handle("preferences", () => Effect.andThen(writing.withPermit(Effect.void), read))
         .handle("changePreferences", ({ payload }) =>
           Effect.gen(function* () {
             const preferences = { ...(yield* read), ...payload };
@@ -60,7 +61,9 @@ export default class Foreman extends T3Code.App<Foreman>()(
             Effect.andThen(mayOperate, change),
           ),
         )
-        .handle("reports", () => Effect.succeed(reports))
+        .handle("reports", ({ query }) =>
+          Effect.succeed(query.sequenced ? toFrames(reports) : reports),
+        )
         .handle("startTask", ({ payload: { projectId, task } }) =>
           Effect.gen(function* () {
             const { instructions } = yield* read;

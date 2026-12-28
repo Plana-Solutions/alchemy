@@ -29,6 +29,8 @@ pnpm dev
 
 Open the "Sign in within an hour" link from the log, add a project, and open its board in the sidebar. Edit a file under `src/`: the UI is rebuilt for the next reload, and the server program restarts by itself.
 
+`pnpm test` checks the reports, the shared state and the board without T3 Code.
+
 ## Upgrade T3 Code
 
 Change the version of `t3` in `package.json` and install. Nothing in `src/` changes.

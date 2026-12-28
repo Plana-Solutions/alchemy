@@ -1,40 +1,145 @@
 import * as UI from "@alchemy.run/t3code/UI";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { Api, defaults, type Preferences, type PreferencesChange, type Reports } from "./Api.ts";
+import {
+  Api,
+  defaults,
+  isReportDelta,
+  isReportFrame,
+  type Preferences,
+  type PreferencesChange,
+  type Reports,
+} from "./Api.ts";
 
 const make = Effect.gen(function* () {
   const t3 = yield* UI.Client;
   const api = yield* HttpApiClient.make(Api, { baseUrl: UI.apiUrl });
   const preferences = yield* SubscriptionRef.make(defaults);
-  // The board works on the defaults until the program answers.
+  const scope = yield* Effect.scope;
+  // Each PATCH returns all preferences. Apply its reply before sending the next save.
+  const saving = yield* Semaphore.make(1);
+  const changes = SubscriptionRef.changes(preferences) as Stream.Stream<Preferences>;
+  // Share an in-flight read across reopening views, but never cache a failed read.
+  const readPreferences = api.preferences().pipe(Effect.timeout("10 seconds"));
+  const recheck = Effect.cachedWithTTL(readPreferences, 0);
+  let pending: Effect.Success<typeof recheck> | undefined;
+  const checkPreferences = Effect.gen(function* () {
+    const read = pending;
+    if (!read) return;
+    const saved = yield* read;
+    yield* SubscriptionRef.updateSome(preferences, () => {
+      // A newer save may have settled while the read was in flight.
+      if (read !== pending) return Option.none();
+      pending = undefined;
+      return Option.some(saved);
+    });
+  });
+  // Only the initial value is the defaults object. A save can finish before this read.
   yield* api.preferences().pipe(
-    Effect.flatMap((saved) => SubscriptionRef.set(preferences, saved)),
+    Effect.flatMap((saved) =>
+      SubscriptionRef.updateSome(preferences, (current) =>
+        current === defaults ? Option.some(saved) : Option.none(),
+      ),
+    ),
     Effect.ignore,
     Effect.forkScoped,
   );
   const reports = yield* SubscriptionRef.make<Reports>({});
+  const gap = Symbol("Report sequence gap");
   // Opened again when the program restarts or the connection drops.
-  yield* api
-    .reports()
-    .pipe(
-      Effect.flatMap(Stream.runForEach((latest) => SubscriptionRef.set(reports, latest))),
-      Effect.ignore,
-      Effect.repeat(Schedule.spaced("2 seconds")),
-      Effect.forkScoped,
-    );
+  yield* api.reports({ query: { sequenced: "1" } }).pipe(
+    Effect.flatMap((events) =>
+      Stream.runForEach(Stream.zipWithIndex(events), ([frame, expected]) => {
+        // Older servers ignore the new query and send only full snapshots.
+        if (!isReportFrame(frame)) return SubscriptionRef.set(reports, frame);
+        const [event, sequence] = frame;
+        const missingSnapshot = expected === 0 && (event === null || isReportDelta(event));
+        if (sequence !== expected || missingSnapshot) return Effect.fail(gap);
+        if (event === null) return Effect.void;
+        if (!isReportDelta(event)) return SubscriptionRef.set(reports, event);
+        const [changed, removed] = event;
+        return SubscriptionRef.update(reports, (current) => {
+          const next = { ...current, ...changed };
+          for (const id of removed) delete next[id];
+          return next;
+        });
+      }),
+    ),
+    // Discard the rest of a broken stream and request a fresh snapshot immediately.
+    Effect.retry({ times: 1, while: (error) => error === gap }),
+    Effect.ignore,
+    Effect.repeat(Schedule.spaced("2 seconds")),
+    Effect.forkScoped,
+  );
   return {
     /** What each agent last said about its work, as it says it. */
     reports: SubscriptionRef.changes(reports) as Stream.Stream<Reports>,
-    preferences: SubscriptionRef.changes(preferences) as Stream.Stream<Preferences>,
+    // A board can reopen before its stream subscription starts.
+    currentPreferences: (): Preferences | "checking" =>
+      pending ? "checking" : SubscriptionRef.getUnsafe(preferences),
+    // An explicit retry can still unblock another view after its button unmounts.
+    checkPreferences: checkPreferences.pipe(
+      Effect.forkIn(scope, { startImmediately: true }),
+      Effect.flatMap(Fiber.join),
+    ),
+    preferences: Stream.suspend(() => {
+      if (!pending) return changes;
+      let verified = false;
+      return Stream.merge(
+        changes,
+        checkPreferences.pipe(Effect.ignore, Effect.as("unavailable" as const), Stream.fromEffect),
+      ).pipe(
+        // Suppress the cached replay on reopen. A confirmed save can unblock
+        // the view before the read finishes, even if the read later fails.
+        Stream.filter((value) => {
+          if (verified) return value !== "unavailable";
+          if (value === "unavailable") return pending !== undefined;
+          if (pending || value !== SubscriptionRef.getUnsafe(preferences)) return false;
+          verified = true;
+          return true;
+        }),
+      );
+    }),
     change: (change: PreferencesChange) =>
-      Effect.flatMap(api.changePreferences({ payload: change }), (saved) =>
-        SubscriptionRef.set(preferences, saved),
+      saving.withPermit(
+        // A canceled PATCH can still commit. Let an active save finish before
+        // releasing the permit, but keep waiting edits interruptible.
+        api.changePreferences({ payload: change }).pipe(
+          Effect.timeout("10 seconds"),
+          // A lost response can hide a committed write. Check on the next open.
+          Effect.tapError((error) =>
+            error._tag === "ReadOnly"
+              ? Effect.void
+              : Effect.flatMap(recheck, (read) => {
+                  pending = read;
+                  // Refresh mounted views without consuming the reopen check.
+                  // This read can start before the server commits the write.
+                  return readPreferences.pipe(
+                    Effect.flatMap((saved) =>
+                      SubscriptionRef.updateSome(preferences, () =>
+                        pending === read ? Option.some(saved) : Option.none(),
+                      ),
+                    ),
+                    Effect.ignore,
+                    Effect.forkIn(scope, { startImmediately: true }),
+                    Effect.asVoid,
+                  );
+                }),
+          ),
+          Effect.flatMap((saved) => {
+            pending = undefined;
+            return SubscriptionRef.set(preferences, saved);
+          }),
+          Effect.uninterruptible,
+        ),
       ),
     /** Starts a chat with the standing instructions and opens it. */
     startTask: ({ environmentId, projectId }: UI.ProjectRef, task: string) =>
