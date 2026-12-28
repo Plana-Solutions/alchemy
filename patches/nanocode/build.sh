@@ -40,8 +40,8 @@ node scripts/wasm.mjs
 npm ci --ignore-scripts --no-audit --no-fund
 if [[ ${NANOCODE_REUSE_WASM:-0} == 1 ]]; then
   curl -fsSL --retry 3 -o ../seed.tgz \
-    https://github.com/Plana-Solutions/alchemy/releases/download/nanocode-sdk-9303b6feb5f9/nanocode-ts-9303b6feb5f9.tgz
-  echo 'c77d7fb8e9ea83fec113cedbc8f8653af01777c60ce2a0b431031e7804aa4df9  ../seed.tgz' | sha256sum -c -
+    https://github.com/Plana-Solutions/alchemy/releases/download/nanocode-sdk-41f17a5a2677/nanocode-ts-41f17a5a2677.tgz
+  echo '17463919150dccaae0edaec143f2b7784ebc42933a3c119ac0bdde3b4c263330  ../seed.tgz' | sha256sum -c -
   mkdir ../seed
   tar xzf ../seed.tgz -C ../seed --strip-components=1 package/dist
   node --input-type=module <<'JS'
