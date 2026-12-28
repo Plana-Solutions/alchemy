@@ -96,6 +96,13 @@ export interface SplitSessionsOptions<R> {
   readonly deleteSessions?: boolean;
 }
 
+interface GapReplay {
+  frame: Contracts.LoggedEvent | undefined;
+  retryTail: boolean;
+  childPageSize: number;
+  childOnlyAfter?: number;
+}
+
 const LoggedEvent = Schema.Struct({
   seq: Schema.Number,
   request_id: Schema.NullOr(Schema.String),
@@ -282,7 +289,11 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           return chosen;
         });
 
-      const follow = (key: string, log: SplitLog) =>
+      const follow = (
+        key: string,
+        log: SplitLog,
+        catchUp: (event: Contracts.LoggedEvent) => ReturnType<typeof replay>,
+      ) =>
         stream(
           Remote.streamEvents({
             session: nameOf(key),
@@ -293,23 +304,63 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
         ).pipe(
           Stream.mapEffect((frame) =>
             Schema.decodeEffect(frame.event === "live" ? LiveEvent : LoggedEvent)(frame.data).pipe(
-              Effect.map((event) => log.accept(event, frame.event === "live")),
+              Effect.map((event) => ({ event, transient: frame.event === "live" })),
             ),
           ),
           Stream.mapError(remoteFailure),
-          Stream.flatMap(Stream.fromIterable),
+          // Merge the timer before applying frames so a pending read and the
+          // live stream cannot advance the same cursor out of order.
+          Stream.merge(Stream.fromEffect(Effect.sleep("2 seconds")), { haltStrategy: "left" }),
+          Stream.flatMap((frame) => {
+            if (!frame) return replay(key, log);
+            const { event, transient } = frame;
+            // A contiguous first frame doesn't rule out later gaps. Replay
+            // before advancing past one, then accept the frame only if unseen.
+            if (!transient && event.seq > log.cursor + 1 && !Contracts.isChildSeq(event.seq))
+              return catchUp(event);
+            return Stream.fromArray(log.accept(event, transient));
+          }),
           Stream.concat(Stream.fail(new HarnessError({ message: "Nanocode event stream ended" }))),
         );
 
-      const replay = (key: string, log: SplitLog) =>
+      const replay = (key: string, log: SplitLog, gap?: GapReplay) =>
         Stream.paginate(log.cursor, (after) =>
           Effect.gen(function* () {
-            const page = yield* remote(Remote.listEvents({ session: nameOf(key), after })).pipe(
-              Effect.mapError(remoteFailure),
-            );
+            // The runner fills spare slots with the same child rows on each read.
+            // Allow every parent through the frame plus one slot for the child tail.
+            const target = gap?.frame?.seq ?? 0;
+            const size = Math.ceil(target - after) + 1;
+            const gapLimit =
+              gap && target > after + 1 && size < gap.childPageSize ? size : undefined;
+            // On repeated reconnects at a child-only tail, leave room for one
+            // new parent and a child. A full parent page resumes normal paging.
+            const limit = gap && !gap.frame && gap.childOnlyAfter === after ? 2 : gapLimit;
+            const page = yield* remote(
+              Remote.listEvents({ session: nameOf(key), after, limit }),
+            ).pipe(Effect.mapError(remoteFailure));
             const updates = page.events.flatMap((event) => log.accept(event));
-            if (!page.has_more || Contracts.isChildSeq(page.next_cursor))
+            const childTail = Contracts.isChildSeq(page.next_cursor);
+            if (gap && !gap.frame) {
+              gap.childOnlyAfter =
+                childTail && page.has_more && log.cursor === after ? after : undefined;
+            } else if (gap && (childTail || page.has_more || log.cursor > after)) {
+              // A stalled final page tells us nothing about the child suffix.
+              // Keep the smaller limit until a parent advances or a page fills.
+              gap.childPageSize = childTail ? Math.max(gap.childPageSize, page.events.length) : 0;
+            }
+            if (log.cursor >= target - 1 && (!page.has_more || childTail))
               return [updates, Option.none<number>()] as const;
+            // A frame may briefly lead the log. Recheck the same cursor once
+            // if the tail is empty or contains only previously accepted rows.
+            if (
+              gap?.retryTail &&
+              !page.has_more &&
+              page.next_cursor === after &&
+              page.events.every((event) => event.seq <= after)
+            ) {
+              gap.retryTail = false;
+              return [updates, Option.some(after)] as const;
+            }
             if (log.cursor <= after)
               return yield* new HarnessError({ message: "Nanocode log cursor did not advance" });
             return [updates, Option.some(log.cursor)] as const;
@@ -563,10 +614,12 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
         events: ({ after = 0 } = {}) =>
           Stream.unwrap(
             Effect.gen(function* () {
-              let page = yield* snapshot(key, { after, take: 500 });
+              // Without an index, each snapshot replays the entire remote log before slicing.
+              const take = options.models ? 500 : Number.MAX_SAFE_INTEGER;
+              let page = yield* snapshot(key, { after, take });
               const entries = page.entries;
               while (page.next !== undefined) {
-                page = yield* snapshot(key, { after: page.next, take: 500 });
+                page = yield* snapshot(key, { after: page.next, take });
                 entries.push(...page.entries);
               }
               const log = page.log;
@@ -574,25 +627,35 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
               for (const entry of entries)
                 if (entry.seq > after) initial.push({ type: "item", ...entry });
               initial.push(log.draft());
+              // A final page can lag behind a persisted frame. Keep the frame
+              // across retries until no unseen parent can precede it.
+              const gap: GapReplay = { frame: undefined, retryTail: false, childPageSize: 0 };
+              const catchUp = (event = gap.frame) => {
+                if (!event) return replay(key, log, gap);
+                gap.retryTail = !gap.frame;
+                gap.frame = event;
+                return Stream.concat(
+                  replay(key, log, gap),
+                  Stream.suspend(() => {
+                    gap.frame = undefined;
+                    return Stream.fromArray(log.accept(event));
+                  }),
+                );
+              };
               // After eviction the live hub may have lost its recent events.
               // Catch up from the persisted log before reopening the stream.
               let first = true;
               const updates = Stream.suspend(() => {
-                const live = Stream.suspend(() => follow(key, log));
-                if (!first) return Stream.concat(replay(key, log), live);
+                const live = Stream.suspend(() => follow(key, log, catchUp));
+                if (!first) return Stream.concat(catchUp(), live);
                 first = false;
                 return live;
               });
-              // A turn admitted before the runner observes the subscription can
-              // finish without publishing to the live hub. Read only new log rows.
-              const catchUp = Stream.fromEffect(Effect.sleep("2 seconds")).pipe(
-                Stream.flatMap(() => replay(key, log)),
-              );
               let attempt = 0;
               let cursor = log.cursor;
               return Stream.concat(
                 Stream.fromArray(initial),
-                Stream.merge(updates, catchUp).pipe(
+                updates.pipe(
                   Stream.filter((update) => update.type !== "item" || update.seq > after),
                   // Reconnect while the log advances between failures, within Retry.retries otherwise.
                   Stream.retry(
