@@ -480,7 +480,7 @@ const serve = Effect.fn(function* (app: string, releases: string) {
         yield* fs.watch(state).pipe(
           Stream.filter((event) => path.basename(event.path) === path.basename(toolsFile)),
           Stream.runForEach(() => Queue.offer(published, undefined)),
-          Effect.catchCause(() => Effect.void),
+          Effect.ignoreCause,
           Effect.forkScoped,
         );
         for (;;) {

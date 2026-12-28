@@ -399,4 +399,4 @@ export const serveGateway = (options: GatewayOptions) =>
       );
     }),
     (stop) => stop,
-  );
+  ).pipe(Effect.asVoid);

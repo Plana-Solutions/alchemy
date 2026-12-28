@@ -42,7 +42,8 @@ const readKey = Effect.fnUntraced(function* (file: string) {
         .toString("base64url");
       return { key, publicKey };
     },
-    catch: (cause) => new RuntimeError({ message: `Can't use the key in ${file}: ${cause}` }),
+    catch: (cause) =>
+      new RuntimeError({ message: `Can't use the key in ${file}: ${String(cause)}` }),
   });
 });
 
