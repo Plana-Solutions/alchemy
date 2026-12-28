@@ -4,24 +4,23 @@ import { bytesToBase64 } from "alchemy/Util/base64";
 import * as Effect from "effect/Effect";
 import { limits, PdfConversionError, type PdfPages } from "../internal/pdfPages.ts";
 
-const crcTable = Array.from({ length: 256 }, (_, n) => {
+const crcTable = Uint32Array.from({ length: 256 }, (_, n) => {
   let c = n;
   for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
   return c >>> 0;
 });
 const crc32 = (bytes: Uint8Array) => {
   let c = 0xffffffff;
-  for (const byte of bytes) c = crcTable[(c ^ byte) & 0xff]! ^ (c >>> 8);
+  for (let i = 0; i < bytes.length; i++) c = crcTable[(c ^ bytes[i]!) & 0xff]! ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
 };
-const chunk = (type: string, data: Uint8Array) => {
-  const out = new Uint8Array(12 + data.length);
-  const view = new DataView(out.buffer);
+const chunk = (out: Uint8Array, offset: number, type: string, data: Uint8Array) => {
+  const view = new DataView(out.buffer, out.byteOffset + offset);
   view.setUint32(0, data.length);
-  out.set(new TextEncoder().encode(type), 4);
-  out.set(data, 8);
-  view.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)));
-  return out;
+  out.set(new TextEncoder().encode(type), offset + 4);
+  out.set(data, offset + 8);
+  view.setUint32(8 + data.length, crc32(out.subarray(offset + 4, offset + 8 + data.length)));
+  return offset + 12 + data.length;
 };
 
 /** An 8-bit RGB PNG of an RGBA bitmap, deflated by the runtime's CompressionStream. */
@@ -42,12 +41,14 @@ const png = (width: number, height: number, rgba: Uint8Array) =>
     view.setUint32(0, width);
     view.setUint32(4, height);
     header.set([8, 2], 8);
-    return new Blob([
-      new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
-      chunk("IHDR", header),
-      chunk("IDAT", deflated),
-      chunk("IEND", new Uint8Array()),
-    ]);
+    // Write all three chunks directly into the bytes passed to the encoder.
+    // Each chunk has a four-byte length, type and CRC.
+    const out = new Uint8Array(8 + 3 * 12 + header.length + deflated.length);
+    out.set([137, 80, 78, 71, 13, 10, 26, 10]);
+    const data = chunk(out, 8, "IHDR", header);
+    const end = chunk(out, data, "IDAT", deflated);
+    chunk(out, end, "IEND", new Uint8Array());
+    return out;
   });
 
 const unreadable = (cause: unknown) =>
@@ -88,7 +89,7 @@ const convert = (bytes: Uint8Array, images: boolean) =>
           catch: unreadable,
         });
         const image = yield* png(bitmap.width, bitmap.height, bitmap.data);
-        pages.push({ text, image: bytesToBase64(yield* Effect.promise(() => image.bytes())) });
+        pages.push({ text, image: bytesToBase64(image) });
       } else pages.push({ text });
       page.close();
     }
