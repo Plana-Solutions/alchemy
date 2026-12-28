@@ -88,10 +88,11 @@ const board = (
 const panel = (current: Reports | undefined) => {
   const desk = { reports: undefined, currentReports: () => current } as unknown as Desk["Service"];
   const Panel = Effect.runSync(Effect.provideService(Report, Desk, desk));
-  const props = {
+  const props: UI.ChatProps = {
     thread: { environmentId: "here", threadId: "works" },
+    project: null,
     draft: false,
-  } as unknown as UI.ChatProps;
+  };
   return renderToStaticMarkup(<Panel {...props} />);
 };
 /** The chats in each column, in order. */
