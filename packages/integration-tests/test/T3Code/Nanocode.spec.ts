@@ -32,9 +32,26 @@ test("the source-built server runs a Nanocode HarnessLive process over ACP", ({ 
       const directory = path.join(machine.root, "agent");
       yield* fs.makeDirectory(directory);
       const agent = path.join(directory, "agent.mjs");
-      yield* fs.copyFile(
-        fileURLToPath(new URL("./fixtures/nanocode-probe.mjs", import.meta.url)),
-        agent,
+      const model = yield* Config.String("T3_QWEN_DIR").pipe(Config.withDefault(""));
+      for (const name of ["nanocode-probe.mjs", "nanocode-checks.mjs", "qwen.mjs"]) {
+        yield* fs.copyFile(
+          fileURLToPath(new URL("./fixtures/" + name, import.meta.url)),
+          name === "nanocode-probe.mjs" ? agent : path.join(directory, name),
+        );
+      }
+      const crash = yield* fs.readFileString(
+        path.join(sdk, "packages/integration-tests/test/Nanocode/fixtures/Crash.ts"),
+      );
+      const anchor = "    const { id } = yield* currentSession;";
+      expect(crash.split(anchor)).toHaveLength(2);
+      // Count attempts before the upstream fixture's exclusive receipt write.
+      yield* fs.writeFileString(
+        path.join(directory, "Crash.ts"),
+        crash.replace(
+          anchor,
+          '    yield* fs.writeFileString(path + ".attempts", callId + "\\n", { flag: "a" });\n' +
+            anchor,
+        ),
       );
       for (const entry of ["node_modules", "test"]) {
         yield* fs.symlink(
@@ -52,9 +69,16 @@ test("the source-built server runs a Nanocode HarnessLive process over ACP", ({ 
         driver: "acpRegistry",
         displayName: "Nanocode",
         enabled: true,
-        config: { source: "local", commandPath: "bun", commandArgs: [agent, directory] },
+        config: {
+          source: "local",
+          commandPath: "bun",
+          commandArgs: [agent, directory, ...(model ? [path.resolve(model)] : [])],
+        },
       };
-      settings.textGenerationModelSelection = { instanceId: "nanocode", model: "canned" };
+      settings.textGenerationModelSelection = {
+        instanceId: "nanocode",
+        model: model ? "qwen" : "canned",
+      };
       yield* fs.writeFileString(file, JSON.stringify(settings));
       const context = yield* openBrowser(browser);
       yield* during(
@@ -62,10 +86,25 @@ test("the source-built server runs a Nanocode HarnessLive process over ACP", ({ 
         Effect.gen(function* () {
           const page = yield* signIn(context, app.signIn);
           yield* openHome(page, app.url);
-          yield* sendMessage(page, "Remember first-marker please");
-          yield* answered(page, "first-marker");
-          yield* sendMessage(page, "Remember second-marker please");
-          yield* answered(page, "second-marker");
+          if (model) {
+            yield* sendMessage(
+              page,
+              "What is the capital city of France? Give only the city name.",
+            );
+            yield* answered(page, "Paris");
+          } else {
+            yield* sendMessage(page, "Remember first-marker please");
+            yield* answered(page, "first-marker");
+            yield* sendMessage(page, "Remember second-marker please");
+            yield* answered(page, "second-marker");
+          }
+          yield* sendMessage(page, "[probe:interrupt-write]");
+          yield* answered(page, "toolu_once");
+          const attempts = (yield* fs.readDirectory(directory)).filter((name) =>
+            name.endsWith(".attempts"),
+          );
+          expect(attempts).toHaveLength(1);
+          expect(yield* fs.readFileString(path.join(directory, attempts[0]!))).toBe("toolu_once\n");
           expect(
             (yield* fs.readDirectory(directory)).some((name) => name.endsWith(".sqlite")),
           ).toBe(true);

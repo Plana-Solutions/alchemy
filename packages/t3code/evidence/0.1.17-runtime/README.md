@@ -1,6 +1,6 @@
 # Linux x64 custom runtime probe
 
-The [reproduction steps](../../CONTRIBUTING.md#source-built-runtime-checks) use a clean T3 v0.1.17 source checkout. The SDK built the executable and web client. The official archive supplied the native dependencies, monitor and license notices. The [manifest](manifest.json) identifies the tested bytes. It describes a probe build, separate from the published reference.
+The [reproduction steps](../../CONTRIBUTING.md#source-built-runtime-checks) use a clean T3 v0.1.17 source checkout. The SDK built the executable and web client. The official archive supplied the native dependencies, monitor and license notices. The [manifest](manifest.json) identifies the tested bytes. This is the probe used for reference B. The original reference A remains unchanged.
 
 | Check | Observation |
 | --- | --- |
@@ -26,4 +26,15 @@ The first archive loaded the builder's libatomic. The build now sets the same RU
 
 Chromium sent two distinct messages through Foreman on the source-built server. T3 ran the Bun ACP fixture with Nanocode HarnessLive, WASM, SQLite and the deterministic Notes model. Each turn reopened the harness and replayed its request before sending the answer back. Both replays preserved the reply and transcript length with one model invocation per original request. The browser saw one matching assistant message per turn.
 
-The first test sent a bare marker. The model's word-boundary matcher on serialized prompts returned its fallback response. Including the marker inside a sentence made the test exercise the expected match. That first run also showed a worktree branch naming warning. The fixture does not produce structured branch names. Automatic naming remains unverified. These results cover a test process, with no live model inference or interrupted tool execution.
+The first test sent a bare marker. The model's word-boundary matcher on serialized prompts returned its fallback response. Including the marker inside a sentence made the test exercise the expected match. That first run also showed a worktree branch naming warning. The fixture does not produce structured branch names. Automatic naming remains unverified. The following checks extend the original marker test.
+
+## Reference B verification on 2026-12-28
+
+[Selected test output](verification.txt) omits service URLs, session state, and machine identifiers.
+
+- **Inference.** The browser asked for the capital of France. The custom T3 server launched a local ACP process with Nanocode HarnessLive. Its Effect language model ran Qwen2.5-0.5B-Instruct on CPU using ONNX and returned Paris. The model revision was `22942cb7d7ba4cc81bb4673549ca4d4614469b5e`. The q4 weights matched SHA-256 `09235a3b1c135cd04ef570e5053b5c079e028078a2cc5f76ba6a251e91bf3296`. The replay returned the same answer with no additional inference. This checks one prompt through a test adapter, not general coding performance.
+- **Interrupted tool.** Both the Qwen and marker runs sent a separate ACP test command. The pinned SDK's Cashier process used its deterministic model and recorded a simulated external charge, then exited with code 23 before returning the result. A new process opened the same SQLite file with the same request ID and recovered the original receipt. Instrumentation before the exclusive write counted exactly one attempt. The test required one receipt file and one matching browser response. This covers a worker crash with a recoverable receipt. The T3 server and ACP parent remained alive. It does not guarantee exactly-once behavior for arbitrary external tools.
+- **Deployment.** On a disposable AWS Linux x64 host in eu-north-1, Alchemy deployed the custom app through its Docker image, volume and container providers. The branded service was reachable on a random loopback port. A changed hostname yielded a distinct container and the same volume with two extension startup records. Teardown removed the replacement container and volume. This was an isolated deployment on EC2. There was no public ingress, production change or Cloudflare deployment.
+- **Standalone consumers.** On the fresh host, both snapshot lockfiles installed with npm ci. Both projects passed npm run typecheck and served the expected title and version. The custom extension logged startup only for the Foreman check.
+
+The first deployment assertion read the server's migration response before startup finished. The check now waits for HTML. The first combined model runs delivered the natural-language recovery instruction to the model after a model switch. The fixture now recognizes an explicit test marker within the wrapped prompt. This is a test-only command. No private ACP implementation, credentials, or model weights are distributed.

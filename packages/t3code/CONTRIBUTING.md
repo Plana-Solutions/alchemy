@@ -251,4 +251,31 @@ cd packages/integration-tests/test/T3Code
 pnpm exec playwright test Nanocode.spec.ts
 ```
 
-The test sends two messages through Foreman. Before returning each answer, the fixture closes the harness, reopens SQLite and repeats the request with its original ID. It checks that the transcript length and answer are unchanged and counts one model call across both attempts. The fixture accepts text only. It does not implement tool dispatch, live model authentication or recovery of an interrupted tool.
+The default test sends two marker messages through Foreman. Before returning each answer, the fixture closes the harness, reopens SQLite and repeats the request with its original ID. It checks that the transcript length and answer are unchanged and counts one model call across both attempts. The fixture accepts text only.
+
+To run real inference on CPU, start from the repository root with the same two variables exported. The setup downloads the pinned Qwen2.5-0.5B-Instruct ONNX model and verifies its weights. Set the directory outside the checkout. The ACP process runs the model on the same host, with remote model loading disabled.
+
+```sh
+export T3_QWEN_DIR="$(mktemp -d)/qwen"
+bash packages/t3code/scripts/prepare-qwen.sh "$T3_QWEN_DIR"
+(cd packages/integration-tests/test/T3Code && pnpm exec playwright test Nanocode.spec.ts)
+```
+
+Both modes also send a test command through T3. The ACP fixture starts the pinned Nanocode SDK's Crash process with a simulated charge, waits for it to exit after writing a receipt, then starts a new process on the same database. The test instruments a disposable copy of the tool to count attempts before its exclusive write. It requires one attempt, one receipt and the recovered result in the chat. The tool uses a deterministic model in both modes. Keep these fixtures out of deployed products.
+
+### Isolated deployment
+
+On a disposable Linux x64 host with Docker, use the same absolute manifest path. This exercises the Alchemy App, Image, Volume and Container providers. The app binds to a random loopback port. The test replaces the container using a second hostname, checks the startup records on the shared volume and verifies teardown.
+
+```sh
+pnpm test:integration test/T3Code/RuntimeDeployment.test.ts --retry 0 --sequential
+```
+
+### Assemble reference B
+
+Run this from a clean source checkout with the original snapshot tag fetched. The script reuses the two locked consumer projects, updates their SDK integrity fields and selects the custom runtime in Foreman. Keep the archive beside the resulting `runtime.json` when running the product. The archived reference keeps the large runtime as a separately downloadable, SHA-256 verified asset.
+
+```sh
+git fetch origin tag t3code-reference-0.1.17
+bash packages/t3code/scripts/prepare-runtime-reference.sh "$output/sdk.tgz" "$T3_RUNTIME_MANIFEST" "$output/reference"
+```
