@@ -48,6 +48,11 @@ def stat(root, rel):
         return None
 
 
+def unchanged(now, seen):
+    # The bucket's mount drops a file's milliseconds once its listing has expired.
+    return now is not None and now[0] == seen[0] and now[1] in (seen[1], seen[1] // 10**9 * 10**9)
+
+
 def copy(rel, source, target, expected):
     src = os.path.join(source, rel)
     out = os.path.join(target, rel)
@@ -144,7 +149,7 @@ def push():
         failed = [f for f in each(send, [r for r in local if state.get(r, {}).get("local") != local[r][:2]]) if f]
         for rel in [r for r in state if r not in local]:
             now = stat(REMOTE, rel)
-            if now and now[:2] == state[rel]["remote"]:
+            if unchanged(now, state[rel]["remote"]):
                 remove(REMOTE, rel, now)
             del state[rel]
     for line in failed:
