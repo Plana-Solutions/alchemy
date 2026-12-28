@@ -1,6 +1,6 @@
 import * as UI from "@alchemy.run/t3code/UI";
 import * as Effect from "effect/Effect";
-import { memo, useMemo, useState } from "react";
+import { Component, memo, useMemo, useState } from "react";
 import { defaults } from "./Api.ts";
 import { askForUpdate } from "./Chat.tsx";
 import { Desk } from "./Desk.ts";
@@ -13,8 +13,9 @@ const columns = [
 ] as const satisfies ReadonlyArray<{ title: string; statuses: ReadonlyArray<UI.ThreadStatus> }>;
 
 const boardPath = (project?: UI.Project) => UI.pagePath("board", project?.projectId);
-const inColumn = (statuses: ReadonlyArray<UI.ThreadStatus>) => (thread: UI.Thread) =>
-  statuses.includes(thread.status);
+const inColumn =
+  (statuses: ReadonlyArray<UI.ThreadStatus>) => (thread: Pick<UI.Thread, "status">) =>
+    statuses.includes(thread.status);
 const needsYou = inColumn(columns[0].statuses);
 
 const useNavigate = () =>
@@ -55,8 +56,8 @@ function Card({
   project,
   report,
 }: {
-  thread: UI.Thread;
-  project: UI.Project | undefined;
+  thread: UI.ThreadRef & Pick<UI.Thread, "title" | "status">;
+  project: Pick<UI.Project, "title"> | undefined;
   report: string | undefined;
 }) {
   const open = UI.useAction(() => Effect.flatMap(UI.Client, (t3) => t3.openThread(thread)));
@@ -89,6 +90,21 @@ interface CardListProps {
   texts: ReadonlyArray<string | undefined>;
 }
 
+// The host rebuilds both arrays even when only unread flags or timestamps changed.
+const sameRow = (a: UI.Thread | undefined, b: UI.Thread) =>
+  a === b ||
+  (a !== undefined &&
+    a.key === b.key &&
+    a.threadId === b.threadId &&
+    a.environmentId === b.environmentId &&
+    a.title === b.title &&
+    a.status === b.status &&
+    a.projectKey === b.projectKey);
+
+const sameProjects = (a: ReadonlyArray<UI.Project>, b: ReadonlyArray<UI.Project>) =>
+  a === b ||
+  (a.length === b.length && a.every((p, i) => p.key === b[i].key && p.title === b[i].title));
+
 // Keep the flat keyed list so moving a chat within a column preserves its actions.
 function renderCards(
   props: CardListProps,
@@ -96,11 +112,15 @@ function renderCards(
 ) {
   const { threads, projects, texts } = props;
   const reusable =
-    previous?.props.threads === threads && previous.props.projects === projects
-      ? previous
-      : undefined;
+    previous && sameProjects(previous.props.projects, projects) ? previous : undefined;
   const cards = threads.map((thread, index) => {
-    if (reusable && reusable.props.texts[index] === texts[index]) return reusable.cards[index];
+    if (
+      reusable &&
+      reusable.props.texts[index] === texts[index] &&
+      sameRow(reusable.props.threads[index], thread)
+    ) {
+      return reusable.cards[index];
+    }
     return (
       <Card
         key={thread.key}
@@ -114,14 +134,18 @@ function renderCards(
 }
 
 // A report snapshot can change only timestamps or chats outside this column.
-const CardList = memo(
-  function CardList(props: CardListProps) {
-    const [list, setList] = useState(() => renderCards(props));
-    // React retries this render with the new list before committing its children.
-    if (list.props !== props) {
-      setList(renderCards(props, list));
+const CardList = memo<new (props: CardListProps) => Component<CardListProps>>(
+  class CardList extends Component<CardListProps, ReturnType<typeof renderCards>> {
+    state = renderCards(this.props);
+
+    // Derive the next list before render so a changed column needs only one pass.
+    static getDerivedStateFromProps(props: CardListProps, list: ReturnType<typeof renderCards>) {
+      return list.props === props ? null : renderCards(props, list);
     }
-    return <ul>{list.cards}</ul>;
+
+    render() {
+      return <ul>{this.state.cards}</ul>;
+    }
   },
   (prev, next) =>
     prev.threads === next.threads &&
