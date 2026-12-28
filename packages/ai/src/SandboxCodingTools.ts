@@ -16,6 +16,17 @@ const inSandbox = <Input, Output>(
     handler(input).pipe(Effect.mapError(sandboxErrorMessage)),
   );
 
+// Avoid allocating another file-sized buffer to report a completed write.
+const writtenBytes = (text: string) => {
+  try {
+    const bytes = globalThis.Buffer?.byteLength?.(text, "utf8");
+    if (typeof bytes === "number") return bytes;
+  } catch {
+    // Partial Buffer shims may not support UTF-8 byte counts.
+  }
+  return new TextEncoder().encode(text).length;
+};
+
 /** The most of a command's output or a file the model is given. */
 const MAX_CHARS = 30_000;
 
@@ -117,7 +128,7 @@ export const Write = AI.Write.make(
       const sandbox = yield* Sandbox;
       yield* sandbox.exec(["sh", "-c", 'mkdir -p "$(dirname "$1")"', "mkdir", path]);
       yield* sandbox.writeFile(path, content);
-      return { bytes: new TextEncoder().encode(content).length };
+      return { bytes: writtenBytes(content) };
     }),
   ),
 );
@@ -150,7 +161,7 @@ export const Edit = AI.Edit.make(
       const index = before.indexOf(oldText);
       const after = `${before.slice(0, index)}${newText}${before.slice(index + oldText.length)}`;
       yield* sandbox.writeFile(path, after);
-      return { bytes: new TextEncoder().encode(after).length };
+      return { bytes: writtenBytes(after) };
     }),
   ),
 );
