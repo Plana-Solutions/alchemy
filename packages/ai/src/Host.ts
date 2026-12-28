@@ -124,13 +124,19 @@ const instanceOf =
       const built = apart ? yield* own : local();
       const service = Context.getUnsafe(built, process as Context.Key<unknown, unknown>);
 
+      // MemorySessions shares one instance across every key, including misses.
+      // Only cache recent method tables. Session state belongs to the service.
       const methods = new Map<string, ReturnType<Hosted["serve"]>>();
       return {
         session: (key) => hosted.session(service, key),
         call: (key, method, args) =>
           Effect.suspend(() => {
             let served = methods.get(key);
-            if (served === undefined) methods.set(key, (served = hosted.serve(service, key)));
+            if (served === undefined) {
+              served = hosted.serve(service, key);
+              if (methods.size >= 256) methods.delete(methods.keys().next().value!);
+              methods.set(key, served);
+            }
             const run = served[method];
             return run === undefined
               ? Effect.die(new Error(`${process.processName} has no method ${method}`))
