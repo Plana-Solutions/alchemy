@@ -221,8 +221,15 @@ export const connect = Effect.fnUntraced(function* <E, R>(
     Effect.flatMap(HttpClientResponse.schemaBodyJson(CallerShell)),
     Effect.scoped,
     Effect.map(({ threads }) => (threadId: string) => {
-      const thread = threads.find((t) => Predicate.hasProperty(t, "id") && t.id === threadId);
-      return isShellThread(thread) ? thread.projectId : undefined;
+      // If two rows disagree, their order mustn't decide which project a tool sees.
+      let projectId: string | undefined;
+      for (const thread of threads) {
+        if (!Predicate.hasProperty(thread, "id") || thread.id !== threadId) continue;
+        if (!isShellThread(thread) || !thread.projectId.trim()) return undefined;
+        if (projectId !== undefined && projectId !== thread.projectId) return undefined;
+        projectId = thread.projectId;
+      }
+      return projectId;
     }),
   );
 
