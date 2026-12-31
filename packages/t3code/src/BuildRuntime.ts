@@ -4,14 +4,9 @@ import { createReadStream } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as Effect from "effect/Effect";
-import { rolldown } from "rolldown";
-import { configureDrivers, type BuiltIn } from "./internal/BuiltIns.ts";
-import { patchClient } from "./internal/PatchClient.ts";
-import { patchProviders } from "./internal/ProviderPatches.ts";
+import { applyAllPatches } from "./internal/ApplyPatches.ts";
+import type { BuiltIn } from "./internal/BuiltIns.ts";
 import { archiveUrl, releases } from "./internal/Releases.ts";
-import { patchWorkspaces } from "./internal/WorkspacePatches.ts";
 import type { ProviderSpec } from "./Provider.ts";
 import type { Runtime } from "./Runtime.ts";
 import type { WorkspacePolicy } from "./Workspace.ts";
@@ -37,35 +32,6 @@ async function digest(file: string) {
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(file)) hash.update(chunk);
   return hash.digest("hex");
-}
-
-async function extendServer(root: string, entry: string) {
-  const directory = path.join(root, "apps/server/src");
-  const file = path.join(directory, "server.ts");
-  const source = await fs.readFile(file, "utf8");
-  const anchor =
-    "    yield* fixPath({ shellEnvironmentPrepared: config.shellEnvironmentPrepared });";
-  if (source.split(anchor).length !== 2) throw new Error("T3 server startup anchor changed");
-  const extension = await rolldown({ input: path.resolve(entry), platform: "node" });
-  try {
-    await extension.write({
-      file: path.join(directory, "alchemy-extension.mjs"),
-      format: "esm",
-      codeSplitting: false,
-    });
-  } finally {
-    await extension.close();
-  }
-  const startup = `
-    yield* Effect.acquireRelease(
-      Effect.promise(() => extension.start({ home: config.baseDir, version: packageJson.version })),
-      (stop) => typeof stop === "function" ? Effect.promise(stop) : Effect.void,
-    );`;
-  await fs.writeFile(
-    file,
-    'import extension from "./alchemy-extension.mjs";\n' +
-      source.replace(anchor, () => anchor + startup),
-  );
 }
 
 /**
@@ -119,14 +85,7 @@ export async function buildRuntime(options: BuildOptions): Promise<Runtime> {
     }
     const web = path.join(root, "apps/web");
     const server = path.join(root, "apps/server");
-    await Effect.runPromise(patchClient(web).pipe(Effect.provide(NodeServices.layer)));
-    if (options.providers?.length && options.exclude?.includes("acpRegistry")) {
-      throw new Error("ACP providers require the acpRegistry driver");
-    }
-    await configureDrivers(root, options.exclude ?? [], options.providers ?? []);
-    await patchProviders(root, options.providers ?? []);
-    if (options.workspaces) await patchWorkspaces(root, options.workspaces);
-    if (options.server) await extendServer(root, options.server);
+    await applyAllPatches(root, options);
     await run(
       root,
       "pnpm",

@@ -54,13 +54,22 @@ For the separate [0.1.17 development comparison](evidence/0.1.17-dev/README.md),
 
 ## See a release coming
 
-T3 Code's main branch is far ahead of its latest release. This tells in a few seconds whether the edits still fit it, or any other branch, tag or commit, without building anything:
+T3 Code's main branch is far ahead of its latest release. This tells in under a minute whether our changes still fit it, or any other branch, tag or full commit hash, without building anything:
 
 ```sh
 node packages/t3code/scripts/check-upstream.ts main
 ```
 
-It names each edit whose anchor is gone or ambiguous there. It says nothing about the T3 Code API the package uses, which step 4 below covers.
+It applies every patch, for the client and for source-built runtimes, and names each one that no longer fits. It also names the imports of our added files that nothing answers, and the files we patch that no graft watches. It says nothing about the T3 Code API the package uses, which step 4 below covers.
+
+What changed upstream around the patches is recorded with [Graft](https://github.com/brandonroberts/graft). `.grafts/<id>/graft.md` says which files of T3 Code we depend on, why, and what has to keep working:
+
+```sh
+pnpm -C packages/t3code graft outdated
+pnpm -C packages/t3code graft sync --version 0.1.18 --dry-run
+```
+
+`sync` exits with 1 when a watched file changed, which most releases do. It writes the commits and the diffs to `.grafts/.report/`. The first run downloads T3 Code's history and takes a minute or two.
 
 ## Run T3 Code's own tests
 
@@ -116,7 +125,13 @@ These scenarios create Git repositories and invoke the T3 CLI against a local ho
 
    The build also type-checks T3 Code's client with the overlay in it. An edit whose anchor is gone or ambiguous stops the build and names the edit. Change its anchor to text that is unique in every supported release, then build the others again.
 
-4. Read what changed upstream in the API the package uses:
+4. Read what `graft sync` reports for the release and port what applies. Then record the review for each graft:
+
+   ```sh
+   pnpm -C packages/t3code graft mark t3-client --verified 0.1.18 --history "What changed, and how you checked it"
+   ```
+
+   Also read what changed in the API the package uses:
 
    ```sh
    git diff v0.1.17 v0.1.18 -- packages/contracts/src apps/server/src/auth apps/server/src/cli
