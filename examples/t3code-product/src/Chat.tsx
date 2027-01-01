@@ -11,11 +11,15 @@ export const askForUpdate = (thread: UI.ThreadRef) =>
 export const Report = Effect.gen(function* () {
   const desk = yield* Desk;
   return function Report({ thread, draft }: UI.ChatProps) {
-    const reports = UI.useStream(desk.reports);
+    const reports = UI.useStream(desk.reports) ?? desk.currentReports();
     const ask = UI.useAction(() => askForUpdate(thread));
     return (
       <div className="foreman-report">
-        <p>{reports?.[thread.threadId]?.text ?? "The agent hasn't reported anything yet."}</p>
+        {reports ? (
+          <p>{reports[thread.threadId]?.text ?? "The agent hasn't reported anything yet."}</p>
+        ) : (
+          <p role="status">Loading reports…</p>
+        )}
         <UI.Button
           size="sm"
           variant="outline"
