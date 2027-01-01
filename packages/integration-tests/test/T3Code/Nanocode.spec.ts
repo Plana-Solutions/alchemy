@@ -4,6 +4,7 @@ import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import { RELEASE } from "./fixtures/Probe.ts";
 import {
   answered,
   during,
@@ -59,9 +60,9 @@ test("the source-built server runs a Nanocode HarnessLive process over ACP", ({ 
           path.join(directory, entry),
         );
       }
-      const product = yield* install(machine, "t3code-product", "0.1.17");
+      const product = yield* install(machine, "t3code-product", RELEASE);
       const app = yield* product.dev;
-      yield* seed(machine, app.home, "0.1.17");
+      yield* seed(machine, app.home, RELEASE);
       const file = path.join(app.home, "userdata/settings.json");
       const settings = JSON.parse(yield* fs.readFileString(file));
       settings.providerInstances.echo.enabled = false;

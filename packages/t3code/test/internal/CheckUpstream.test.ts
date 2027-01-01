@@ -15,6 +15,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { patches } from "../../src/internal/ClientPatches.ts";
 import { HYDRATION_FILE, hydrationEdits } from "../../src/internal/ProviderPatches.ts";
+import { RUNTIME_VERSION } from "../../src/internal/Releases.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, NodeServices.NodeServices>) =>
   Effect.runPromise(effect.pipe(Effect.provide(NodeServices.layer)));
@@ -159,7 +160,13 @@ describe("check-upstream", { concurrency: 4 }, () => {
           git("config", key!, value!);
         }
         git("sparse-checkout", "set", "apps/web/src", "apps/server/src", "packages");
-        git("fetch", "--quiet", "--depth=1", upstream, "refs/tags/v0.1.17:refs/tags/base");
+        git(
+          "fetch",
+          "--quiet",
+          "--depth=1",
+          upstream,
+          `refs/tags/v${RUNTIME_VERSION}:refs/tags/base`,
+        );
 
         for (const [index, { file, edit, renameTo }] of cases.entries()) {
           git("checkout", "--quiet", "-B", `case-${index}`, "base");

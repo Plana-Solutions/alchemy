@@ -458,10 +458,17 @@ test("a product keeps its UI, chats and sign-in across a T3 Code upgrade, and le
           const page = yield* signIn(context, app.signIn);
           yield* useProduct(page, app.url, OLD);
 
-          // The menu of this release leaves the page out.
+          // 0.1.16 hides Remove in a "More for foreman" menu; 0.1.17+ renders a direct button.
           yield* play(() => page.goto(`${app.url}/settings/tools`));
-          yield* play(() => page.getByRole("button", { name: "More for foreman" }).click());
-          yield* play(() => page.getByRole("menuitem", { name: "Remove" }).click());
+          const removeButton = page.getByRole("button", { name: "Remove foreman from T3 Code" });
+          const moreButton = page.getByRole("button", { name: "More for foreman" });
+          yield* play(() => removeButton.or(moreButton).first().waitFor({ state: "visible" }));
+          if (yield* play(() => removeButton.isVisible())) {
+            yield* play(() => removeButton.click());
+          } else {
+            yield* play(() => moreButton.click());
+            yield* play(() => page.getByRole("menuitem", { name: "Remove" }).click());
+          }
           const sure = page.getByRole("alertdialog");
           yield* play(() => sure.getByRole("button", { name: "Remove" }).click());
           yield* play(() => sure.waitFor({ state: "detached" }));

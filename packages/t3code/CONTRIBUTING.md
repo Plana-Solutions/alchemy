@@ -223,7 +223,7 @@ pnpm --filter @alchemy.run/t3code publish --access public --no-git-checks
 
 ## Source-built runtime checks
 
-Use a Linux x64 builder with Node 26.14.0, pnpm 12.26.0, GNU tar, Git, curl, patchelf and Docker. Set `T3_SOURCE` to a T3 Git checkout containing the v0.1.17 tag. The source checks read the tag directly. The runtime build uses a fresh clone and verifies its commit.
+Use a Linux x64 builder with the Node.js version required by the pinned T3 Code release's `engines.node` (for example `26.14.0` on `0.1.17`), pnpm, GNU tar, Git, curl, patchelf and Docker. Set `T3_SOURCE` to a T3 Git checkout containing the v0.1.17 tag. The source checks read the tag directly. The runtime build uses a fresh clone and verifies its commit.
 
 ```sh
 node --test packages/t3code/test/*.test.ts packages/t3code/test/internal/*.test.ts

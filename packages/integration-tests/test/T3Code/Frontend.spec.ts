@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import { RELEASE } from "./fixtures/Probe.ts";
 import { eventually, install, makeMachine, play, run } from "./harness.ts";
 
 const INSTANCE = "x-t3code-desktop-frontend";
@@ -42,7 +43,7 @@ test("the client is a custom frontend for T3 Code's desktop app", () =>
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const machine = yield* makeMachine;
-      const project = yield* install(machine, "t3code-product", "0.1.17");
+      const project = yield* install(machine, "t3code-product", RELEASE);
       const app = yield* project.dev;
       const origin = yield* app.printed(/desktop app: (http\S+)/);
       const folder = yield* app.printed(/desktop app: .* or (\S+)/);

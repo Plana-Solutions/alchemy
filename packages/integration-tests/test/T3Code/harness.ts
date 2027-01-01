@@ -17,6 +17,7 @@ import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import { RELEASE } from "./fixtures/Probe.ts";
 import { useRuntimeProbe } from "./fixtures/runtimeProbe.ts";
 import { echoSettings } from "./fixtures/settings.ts";
 
@@ -169,7 +170,7 @@ export const install = Effect.fn(function* (
   }
   const probe = yield* Config.String("T3_RUNTIME_MANIFEST").pipe(Config.withDefault(""));
   const log =
-    probe && example === "t3code-product" && version === "0.1.17"
+    probe && example === "t3code-product" && version === RELEASE
       ? yield* useRuntimeProbe(directory, probe)
       : undefined;
   for (const entry of yield* fs.readDirectory(path.join(source, "node_modules"))) {

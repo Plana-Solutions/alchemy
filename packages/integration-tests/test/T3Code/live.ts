@@ -9,6 +9,7 @@ import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
+import { RELEASE } from "./fixtures/Probe.ts";
 import {
   answered,
   openBrowser,
@@ -68,7 +69,7 @@ for (const [kind, cwd] of [
             ),
           ),
         );
-        expect(info.serverVersion).toBe("0.1.17");
+        expect(info.serverVersion).toBe(RELEASE);
         return { link, home: home.trim(), url, environmentId: info.environmentId };
       });
       const browser = yield* Effect.acquireRelease(
@@ -84,7 +85,7 @@ for (const [kind, cwd] of [
             env.ALCHEMY_HOME,
             "t3code",
             "releases",
-            `0.1.17-${process.platform}-${process.arch}`,
+            `${RELEASE}-${process.platform}-${process.arch}`,
             "t3",
           );
           yield* command(t3, [
@@ -147,7 +148,7 @@ for (const [kind, cwd] of [
           chat.page.locator("[data-alchemy-chat-panel]").getByText(second).waitFor(),
         );
       }
-      yield* screenshot(chat.page, `0.1.17/live-${kind}`);
+      yield* screenshot(chat.page, `${RELEASE}/live-${kind}`);
       yield* Effect.log(`${kind} passed real agent, browser sign-in and restart`);
     }),
   );

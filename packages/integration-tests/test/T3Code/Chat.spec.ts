@@ -235,10 +235,20 @@ for (const version of ["0.1.16", "0.1.17"] as const satisfies ReadonlyArray<Vers
                const twice = UI.page("twice", () => null);
                export default UI.make({ pages: [twice, twice] });`,
             );
-            yield* printed(/(Rebuilt the UI)/);
-            yield* play(() => page.goto(chat));
-            yield* visible(page, "Desk's own screens failed to load");
-            expect(logged.join("\n")).toContain('two of the kind "page" with the id "twice"');
+            // A partial write can trigger an earlier rebuild, so wait until the rebuilt file logs this error.
+            yield* eventually(
+              "the duplicate-id UI error",
+              Effect.gen(function* () {
+                logged.length = 0;
+                yield* play(() => page.goto(chat));
+                yield* play(() =>
+                  page.getByText("Desk's own screens failed to load").waitFor({ timeout: 5000 }),
+                );
+                return logged.join("\n").includes('two of the kind "page" with the id "twice"')
+                  ? true
+                  : undefined;
+              }),
+            );
 
             yield* fs.copyFile(local("./fixtures/Chat.tsx"), ui);
             // Another change can print a rebuild too, so their number doesn't say which file is served.

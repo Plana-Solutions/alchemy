@@ -55,7 +55,7 @@ Remove an option, and T3 Code's own behavior is back.
 
 ## Build your own server
 
-For Linux x64 products, build a custom T3 0.1.17 executable and its matching web client in a separate build step. Use Node 26.14.0, pnpm 12.26.0, Git, curl, GNU tar and patchelf. The build downloads the pinned T3 source and reuses the verified release's native dependencies, resource monitor and license notices.
+For Linux x64 products, build a custom T3 0.1.17 executable and its matching web client in a separate build step. Use the Node.js version required by the pinned T3 Code release's `engines.node` (for example `26.14.0` on `0.1.17`), along with pnpm, Git, curl, GNU tar and patchelf. The build downloads the pinned T3 source and reuses the verified release's native dependencies, resource monitor and license notices.
 
 ```typescript
 // server.ts
