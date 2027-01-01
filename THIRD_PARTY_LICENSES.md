@@ -151,6 +151,7 @@ sponsor `@alchemy.run/t3code`.
 - SQLite: <https://github.com/sqlite/sqlite>
 - T3 Code v0.1.16: [`64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff`](https://github.com/pingdotgg/t3code/tree/64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff)
 - T3 Code v0.1.17: [`7d83e0cad934e53da313b1e4e410695d9706669d`](https://github.com/pingdotgg/t3code/tree/7d83e0cad934e53da313b1e4e410695d9706669d)
+- T3 Code v0.1.18: [`54edf6af83e72fefa86c2977afdd762b9075101c`](https://github.com/pingdotgg/t3code/tree/54edf6af83e72fefa86c2977afdd762b9075101c)
 
 The first-class `submodules/` checkouts (distilled, floci) are separate works
 governed by the license files in their respective repositories. This notice covers code copied

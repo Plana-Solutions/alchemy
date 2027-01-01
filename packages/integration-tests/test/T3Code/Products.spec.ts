@@ -26,7 +26,7 @@ import {
 } from "./harness.ts";
 
 /** Both change files that the product's UI extends. */
-const [OLD, NEW] = ["0.1.16", "0.1.17"] as const satisfies ReadonlyArray<Version>;
+const [OLD, NEW] = ["0.1.17", "0.1.18"] as const satisfies ReadonlyArray<Version>;
 
 /** Every file under `directory` that T3 Code serves: it answers a path without an extension with its app page. */
 const filesIn = Effect.fn(function* (directory: string) {

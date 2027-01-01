@@ -22,7 +22,7 @@
     "alchemy": "workspace:*",
     "effect": "catalog:",
     "react": "catalog:",
-    "t3": "0.1.17"
+    "t3": "0.1.18"
   },
   "devDependencies": {
     "@types/react": "catalog:"

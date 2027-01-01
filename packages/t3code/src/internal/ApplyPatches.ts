@@ -34,10 +34,13 @@ export const extendServer = Effect.fn("T3Code.extendServer")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const directory = path.join(root, "apps/server/src");
-  const file = path.join(directory, "server.ts");
+  const startupFile = path.join(directory, "serverStartup.ts");
+  const hasStartupFile = yield* fs.exists(startupFile);
+  const file = hasStartupFile ? startupFile : path.join(directory, "server.ts");
   const source = yield* fs.readFileString(file);
-  const anchor =
-    "    yield* fixPath({ shellEnvironmentPrepared: config.shellEnvironmentPrepared });";
+  const anchor = hasStartupFile
+    ? "    return layerApplication.pipe("
+    : "    yield* fixPath({ shellEnvironmentPrepared: config.shellEnvironmentPrepared });";
   if (source.split(anchor).length !== 2) {
     return yield* new RuntimeError({ message: "T3 server startup anchor changed" });
   }
@@ -67,10 +70,11 @@ export const extendServer = Effect.fn("T3Code.extendServer")(function* (
       Effect.promise(() => Promise.resolve(extension.start({ home: config.baseDir, version: packageJson.version }))),
       (stop) => typeof stop === "function" ? Effect.promise(() => Promise.resolve(stop())) : Effect.void,
     );`;
+  const replacement = hasStartupFile ? `${startup.trimStart()}\n${anchor}` : anchor + startup;
   yield* fs.writeFileString(
     file,
     'import extension from "./alchemy-extension.mjs";\n' +
-      source.replace(anchor, () => anchor + startup),
+      source.replace(anchor, () => replacement),
   );
 });
 

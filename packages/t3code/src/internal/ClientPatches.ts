@@ -25,7 +25,9 @@ export interface Patch {
 export const officialMessages = [
   // Who collects usage data.
   "3f03f3e80b3c8c28",
+  "501567d807c92c56",
   "b089e0792d542bed",
+  "eaedd21a082e28dd",
   // The phone app.
   "0070a15f6b693068",
   "3260726e13a6882b",
@@ -215,7 +217,7 @@ export const patches: ReadonlyArray<Patch> = [
       ),
       after(
         "components/settings/settingsSearch.ts",
-        `  "/settings/archived": msg("Archive"),`,
+        `  "/settings/voice": msg("Voice"),`,
         `\n  ...alchemy.settingsLabels,`,
       ),
       after(

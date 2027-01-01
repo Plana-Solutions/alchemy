@@ -101,7 +101,10 @@ const McpServer = Schema.Struct({
   }),
 });
 export type McpServer = typeof McpServer.Type;
-const Settings = Schema.Struct({ mcpServers: Schema.Record(Schema.String, McpServer) });
+const Settings = Schema.Struct({
+  mcpServers: Schema.Record(Schema.String, McpServer),
+  eagerMcpServers: Schema.String.pipe(Schema.Array, Schema.optional),
+});
 
 const Refused = Schema.Struct({ _tag: Schema.String, message: Schema.String });
 const Methods = RpcGroup.make(
@@ -136,7 +139,8 @@ const Methods = RpcGroup.make(
     payload: Schema.Struct({
       patch: Schema.Struct({
         // Each entry replaces one server, and `null` removes it.
-        mcpServers: Schema.Record(Schema.String, Schema.NullOr(McpServer)),
+        mcpServers: Schema.optional(Schema.Record(Schema.String, Schema.NullOr(McpServer))),
+        eagerMcpServers: Schema.String.pipe(Schema.Array, Schema.optional),
       }),
     }),
     success: Settings,

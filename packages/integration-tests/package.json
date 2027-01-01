@@ -167,6 +167,7 @@
     "svelte": "catalog:",
     "t3-0.1.16": "npm:t3@0.1.16",
     "t3-0.1.17": "npm:t3@0.1.17",
+    "t3-0.1.18": "npm:t3@0.1.18",
     "tailwindcss": "catalog:",
     "tsrs": "catalog:",
     "typescript": "catalog:",

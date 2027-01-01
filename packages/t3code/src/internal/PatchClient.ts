@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { patches } from "./ClientPatches.ts";
+import { adaptContractsImportsInDir } from "./ContractsCompat.ts";
 
 export class ClientPatchError extends Data.TaggedError("T3Code.ClientPatchError")<{
   readonly message: string;
@@ -34,4 +35,5 @@ export const patchClient = Effect.fn(function* (web: string) {
     path.join(root, "src", "internal", "Protocol.ts"),
     path.join(web, "src", "alchemy", "protocol.ts"),
   );
+  yield* adaptContractsImportsInDir(path.resolve(web, "../.."), path.join(web, "src", "alchemy"));
 });

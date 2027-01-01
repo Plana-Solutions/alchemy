@@ -107,7 +107,7 @@ const themeOf = Effect.fn(function* (directory: string) {
   return { light: lookOf(colors), dark: lookOf(variants.dark) };
 });
 
-for (const version of ["0.1.16", "0.1.17"] as const satisfies ReadonlyArray<Version>) {
+for (const version of ["0.1.17", "0.1.18"] as const satisfies ReadonlyArray<Version>) {
   test(`a product on ${version} has its colors from the first frame until people choose others`, ({
     browser,
   }) =>

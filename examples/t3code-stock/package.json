@@ -20,6 +20,6 @@
     "@effect/platform-node": "catalog:",
     "alchemy": "workspace:*",
     "effect": "catalog:",
-    "t3": "0.1.17"
+    "t3": "0.1.18"
   }
 }

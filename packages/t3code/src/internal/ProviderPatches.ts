@@ -3,6 +3,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import { adaptContractsImports } from "./ContractsCompat.ts";
 
 /** A patch could not be applied to the T3 Code source, or a spec was invalid. */
 export class ProviderError extends Data.TaggedError("T3Code.ProviderError")<{
@@ -117,7 +118,7 @@ import {
   ProviderInstanceId,
   type ProviderInstanceConfig,
   type ProviderInstanceConfigMap,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
 
 const ACP_REGISTRY = ProviderDriverKind.make("acpRegistry");
 
@@ -247,6 +248,7 @@ export const patchProviders = Effect.fn("T3Code.patchProviders")(function* (
     nextHydration = yield* applyEdit(HYDRATION_FILE, nextHydration, edit);
   }
 
-  yield* writeAtomic(path.resolve(root, OVERLAY_FILE), overlaySource(providers));
+  const overlay = yield* adaptContractsImports(root, overlaySource(providers));
+  yield* writeAtomic(path.resolve(root, OVERLAY_FILE), overlay);
   if (nextHydration !== hydrationText) yield* writeAtomic(hydrationFile, nextHydration);
 });

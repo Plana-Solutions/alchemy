@@ -9,6 +9,7 @@ const drivers = [
   "cursor",
   "fx",
   "opencode",
+  "githubCopilot",
   "antigravity",
   "kiro",
   "pi",

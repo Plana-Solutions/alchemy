@@ -14,7 +14,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 /** The T3 Code these tests run. They have no `t3` dependency of their own. */
-export const RELEASE = "0.1.17";
+export const RELEASE = "0.1.18";
 
 /** Relative to the package, so every run of a checkout uses and clears the same one. */
 export const HOME = ".alchemy/t3code-probe";

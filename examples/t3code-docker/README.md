@@ -1,6 +1,6 @@
 # T3 Code on Docker
 
-Build a local T3 Code 0.1.17 image with Claude Code and Codex. [The stack](./alchemy.run.ts) builds [the agent image](./agents/Dockerfile), gives it to `T3Code.App` and builds the resulting Docker context. Change the agent versions or add tools in the Dockerfile and deploy again.
+Build a local T3 Code 0.1.18 image with Claude Code and Codex. [The stack](./alchemy.run.ts) builds [the agent image](./agents/Dockerfile), gives it to `T3Code.App` and builds the resulting Docker context. Change the agent versions or add tools in the Dockerfile and deploy again.
 
 ## Deploy
 

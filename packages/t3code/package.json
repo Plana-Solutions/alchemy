@@ -73,7 +73,7 @@
     "effect": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
-    "t3": "0.1.17",
+    "t3": "0.1.18",
     "typescript": "catalog:"
   },
   "peerDependencies": {
@@ -81,7 +81,7 @@
     "@types/react": "catalog:",
     "alchemy": "workspace:*",
     "effect": "catalog:",
-    "t3": "0.1.16 || 0.1.17"
+    "t3": "0.1.16 || 0.1.17 || 0.1.18"
   },
   "peerDependenciesMeta": {
     "@types/react": {

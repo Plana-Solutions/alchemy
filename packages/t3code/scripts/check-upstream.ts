@@ -26,6 +26,10 @@ import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 import * as esbuild from "esbuild";
 import { applyAllPatches, type PatchOptions } from "../src/internal/ApplyPatches.ts";
 import {
+  adaptContractsImports,
+  adaptContractsImportsInDir,
+} from "../src/internal/ContractsCompat.ts";
+import {
   HYDRATION_FILE,
   OVERLAY_FILE,
   hydrationEdits,
@@ -305,7 +309,11 @@ const program = Effect.gen(function* () {
     path.join(root, "src", "internal", "Protocol.ts"),
     path.join(source, "apps/web/src/alchemy/protocol.ts"),
   );
-  yield* fs.writeFileString(path.join(source, OVERLAY_FILE), overlaySource(providers));
+  yield* adaptContractsImportsInDir(source, path.join(source, "apps/web/src/alchemy"));
+  yield* fs.writeFileString(
+    path.join(source, OVERLAY_FILE),
+    yield* adaptContractsImports(source, overlaySource(providers)),
+  );
   problems.push(...(yield* unresolvedImports(source, added)));
   yield* reset(source);
 

@@ -84,8 +84,8 @@ const cases: ReadonlyArray<Case> = [
   },
   {
     name: "a changed server startup",
-    file: "apps/server/src/server.ts",
-    edit: ["yield* fixPath(", "yield* repairPath("],
+    file: "apps/server/src/serverStartup.ts",
+    edit: ["return layerApplication.pipe(", "return layerApplication.broken("],
     reports: [/server extension: T3 server startup anchor changed/],
   },
   {

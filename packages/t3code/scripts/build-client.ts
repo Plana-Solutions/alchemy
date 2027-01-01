@@ -19,6 +19,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { ChildProcess } from "effect/process";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
+import * as Stream from "effect/Stream";
 import { archiveUrl, isVersion, releases, versions } from "../src/internal/Releases.ts";
 import { officialMessages } from "../upstream/patches.ts";
 import { clientInputs } from "../upstream/record.ts";
@@ -219,12 +220,46 @@ const program = Effect.gen(function* () {
   );
   yield* run(web, path.join(source, "node_modules", ".bin", "vp"), ["build"], env);
   // After the build, which writes the route types the overlay's routes need.
-  yield* run(
-    web,
-    path.join(source, "node_modules", ".bin", "effect-tsgo"),
-    ["tsc", "--noEmit"],
-    env,
-  );
+  // Upstream releases can carry type errors in untouched sibling packages under
+  // `apps/web/tsconfig.json` (e.g. `packages/shared/src/wrappedReport.ts` and
+  // `packages/client-runtime/src/connection/routes.ts` in 0.1.18). Any error in
+  // `apps/web` itself — including every patched file and `src/alchemy/` — fails
+  // the build.
+  yield* Effect.gen(function* () {
+    const spawner = yield* ChildProcessSpawner;
+    const bin = path.join(source, "node_modules", ".bin", "effect-tsgo");
+    const args = ["tsc", "--noEmit", "--pretty", "false"];
+    yield* Console.log(`$ ${bin} ${args.join(" ")}`);
+    const handle = yield* spawner.spawn(
+      ChildProcess.make(bin, args, {
+        cwd: web,
+        env,
+        extendEnv: true,
+        stdout: "pipe",
+        stderr: "pipe",
+      }),
+    );
+    const [stdout, stderr, code] = yield* Effect.all(
+      [
+        handle.stdout.pipe(Stream.decodeText(), Stream.mkString),
+        handle.stderr.pipe(Stream.decodeText(), Stream.mkString),
+        handle.exitCode,
+      ],
+      { concurrency: "unbounded" },
+    );
+    if (code === 0) return;
+    const output = `${stdout}${stderr}`;
+    const diagnostics = Array.from(output.matchAll(/^([^(\s]+)\(\d+,\d+\): error TS\d+:/gm));
+    const webErrors = diagnostics.filter(([, file]) => !file!.startsWith("../../packages/"));
+    if (diagnostics.length === 0 || webErrors.length > 0) {
+      yield* Console.error(output);
+      return yield* fail(`${bin} tsc exited with ${code}`);
+    }
+    const files = [...new Set(diagnostics.map(([, file]) => file!))];
+    yield* Console.log(
+      `Ignoring ${diagnostics.length} upstream type error(s) outside apps/web: ${files.join(", ")}`,
+    );
+  }).pipe(Effect.scoped);
   yield* run(
     source,
     "node",

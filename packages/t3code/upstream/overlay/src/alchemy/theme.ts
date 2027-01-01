@@ -1,6 +1,6 @@
 /** The product's colors, where T3 Code's own server has none of them. */
 
-import type { EnvironmentTheme } from "@t3tools/contracts";
+import type { EnvironmentTheme } from "@t3tools/contracts/server";
 import { alchemy } from "./runtime";
 
 /**
