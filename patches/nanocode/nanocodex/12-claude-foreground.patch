@@ -1,0 +1,90 @@
+--- a/crates/backends/claude/src/host_tools.rs
++++ b/crates/backends/claude/src/host_tools.rs
+@@ -45,8 +45,9 @@
+ ) -> Result<Tools, ToolsBuildError> {
+     let workspace: Arc<Path> = workspace.into();
+     let jobs = Arc::new(HostJobs::default());
+-    let mut tools = file_tools(Arc::clone(&workspace), files);
++    let mut tools = file_tools(Arc::clone(&workspace), Arc::clone(&files));
+     tools = tools.tool(HostBashTool(ClaudeBash::new(HostBash {
++        files,
+         workspace,
+         shell,
+         jobs: Arc::clone(&jobs),
+@@ -362,7 +363,12 @@
+     }
+ }
+ 
++fn direct_wasm_bash(call_id: &str) -> bool {
++    cfg!(target_family = "wasm") && !call_id.contains("/code-")
++}
++
+ struct HostBash {
++    files: Arc<dyn FileHost>,
+     workspace: Arc<Path>,
+     shell: Arc<dyn ForegroundExecutor>,
+     jobs: Arc<HostJobs>,
+@@ -427,7 +433,36 @@
+         background: bool,
+     ) -> Result<BashExecution, String> {
+         if !background {
+-            return self.execute(request).await.map(BashExecution::Completed);
++            if !request.call_id.as_deref().is_some_and(direct_wasm_bash) {
++                return self.execute(request).await.map(BashExecution::Completed);
++            }
++            const FULL_OUTPUT_CAPTURE_BYTES: usize = 4 * 1024 * 1024;
++            let mut request = request;
++            let inline_limit_bytes = request.max_stdout_bytes;
++            request.max_stdout_bytes = FULL_OUTPUT_CAPTURE_BYTES;
++            let mut result = self.execute(request).await?;
++            if !result.truncated
++                && result.exit_code == 0
++                && result.stderr.is_empty()
++                && result.stdout.len() > inline_limit_bytes
++            {
++                let name = format!(".bash-{}.txt", nanocode_platform::uuid_v4());
++                let path = self.workspace.join(name);
++                if self.files.write(&path, &result.stdout).await.is_ok() {
++                    return Ok(BashExecution::Cut {
++                        output_bytes: result.stdout.len() as u64,
++                        output_file: path.to_string_lossy().into_owned(),
++                        result,
++                    });
++                }
++            }
++            if result.stdout.len() > inline_limit_bytes {
++                result
++                    .stdout
++                    .truncate(result.stdout.floor_char_boundary(inline_limit_bytes));
++                result.truncated = true;
++            }
++            return Ok(BashExecution::Completed(result));
+         }
+         let id = format!(
+             "bash-{}",
+@@ -638,10 +673,21 @@
+                 {
+                     Ok(output) => {
+                         let value = serde_json::from_str::<Value>(&output).unwrap_or(Value::Null);
+-                        let text = value["message"]
+-                            .as_str()
+-                            .filter(|_| value["background"] == true)
+-                            .map_or(output, str::to_owned);
++                        let text = if value["background"] == true {
++                            value["message"].as_str().map_or(output, str::to_owned)
++                        } else if direct_wasm_bash(context.call_id())
++                            && value["exit_code"] == 0
++                            && value["stderr"] == ""
++                            && (value["truncated"] == false || value["output_file"].is_string())
++                        {
++                            match value["stdout"].as_str().map(str::trim_end) {
++                                Some("") => "(Bash completed with no output)".to_owned(),
++                                Some(text) => text.to_owned(),
++                                None => output,
++                            }
++                        } else {
++                            output
++                        };
+                         ToolOutput::text(text).with_structured_result(value)
+                     }
+                     Err(error) => ToolOutput::error(error),
