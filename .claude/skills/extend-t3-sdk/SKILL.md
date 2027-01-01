@@ -1,0 +1,1 @@
+../../../.agents/skills/extend-t3-sdk/SKILL.md

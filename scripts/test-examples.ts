@@ -76,6 +76,9 @@ const examples = [
   "./examples/boat-program",
   "./examples/cloudflare-modal-sandbox",
   "./examples/modal-functions",
+  // "./examples/t3code-stock", // T3Code/Products.local.test.ts drives both in a browser
+  // "./examples/t3code-product",
+  // "./examples/t3code-docker", // Check runs its own deploy and recovery test with Chromium and Docker
   "./examples/aws-dev",
   // "./examples/aws-ecs",
   "./examples/aws-lambda",

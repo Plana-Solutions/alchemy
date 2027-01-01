@@ -1,6 +1,6 @@
 {
   "extends": "../tsconfig.base.json",
-  "include": ["**/*.ts"],
+  "include": ["**/*.ts", "../packages/integration-tests/test/T3Code/fixtures/runtimeProbe.ts"],
   "exclude": ["node_modules"],
   "compilerOptions": {
     "noEmit": true,

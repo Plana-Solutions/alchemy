@@ -1,0 +1,9 @@
+{
+  "version": "0.1.17",
+  "target": "linux-x64",
+  "sha256": "f095fc63a2654ea6c09e28965af5ff4d4b17236bc23b45c931f1b716b70e811e",
+  "archive": "t3-0.1.17-linux-x64-f095fc63a2654ea6c09e28965af5ff4d4b17236bc23b45c931f1b716b70e811e.tar.gz",
+  "commit": "7d83e0cad934e53da313b1e4e410695d9706669d",
+  "node": "26.14.0",
+  "packageManager": "pnpm@12.26.0"
+}
