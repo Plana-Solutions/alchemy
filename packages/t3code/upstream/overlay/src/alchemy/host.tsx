@@ -124,10 +124,16 @@ function makeHost(router: AppRouter): Host {
       ? getAppModalReturnThreadTarget()
       : resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
     if (!target) return null;
-    const ref =
-      target.kind === "server"
-        ? target.threadRef
-        : useComposerDraftStore.getState().getDraftSession(target.draftId)?.promotedTo;
+    let ref: ThreadRef | null;
+    if (target.kind === "server") {
+      ref = target.threadRef;
+    } else {
+      // Finalization removes the draft before its route follows the redirect.
+      const drafts = useComposerDraftStore.getState();
+      ref =
+        drafts.getDraftSession(target.draftId)?.promotedTo ??
+        drafts.getPromotedDraftRedirect(target.draftId);
+    }
     return ref ? { environmentId: ref.environmentId, threadId: ref.threadId } : null;
   };
 
@@ -250,7 +256,6 @@ function makeHost(router: AppRouter): Host {
   }
 
   const start = () => {
-    let active = JSON.stringify(readActiveThread());
     const stops = [
       // Without `immediate`, a derived atom nobody has read is never computed.
       appAtomRegistry.subscribe(sourceAtom, schedule, { immediate: true }),
@@ -258,13 +263,7 @@ function makeHost(router: AppRouter): Host {
       useUiStateStore.subscribe((next, previous) => {
         if (next.threadLastVisitedAtById !== previous.threadLastVisitedAtById) schedule();
       }),
-      // Fires on every keystroke in the composer.
-      useComposerDraftStore.subscribe(() => {
-        const next = JSON.stringify(readActiveThread());
-        if (next === active) return;
-        active = next;
-        schedule();
-      }),
+      useComposerDraftStore.subscribe(scheduleRoute),
     ];
     return () => {
       for (const unsubscribe of stops) unsubscribe();

@@ -118,6 +118,10 @@ for (const version of ["0.1.16", "0.1.17"] as const satisfies ReadonlyArray<Vers
                 .getByText(/^Draft \S+ in Storefront$/)
                 .waitFor(),
             );
+            // The subscribed snapshot must follow promotion independently of the panel's props.
+            const active = panel(page).locator("[data-active-thread]");
+            yield* play(() => expect(active).toHaveAttribute("data-active-thread", ""));
+            yield* play(() => expect(active).toHaveAttribute("data-promotion", "watching"));
             yield* play(() => panel(page).getByRole("button", { name: "Counted 0" }).click());
             yield* sendMessage(page, "First in Storefront");
             yield* answered(page, "Echo: First in Storefront");
@@ -125,6 +129,10 @@ for (const version of ["0.1.16", "0.1.17"] as const satisfies ReadonlyArray<Vers
             const first = idOf(page);
             const storefront = `Chat ${first} in Storefront`;
             yield* header(page, `${storefront}, opened 1`);
+            yield* play(() => expect(active).toHaveAttribute("data-active-thread", first));
+            yield* play(() =>
+              expect(active).toHaveAttribute("data-promotion", `redirected ${first}`),
+            );
             yield* play(() => panel(page).getByText(storefront, { exact: true }).waitFor());
             yield* play(() => panel(page).getByRole("button", { name: "Counted 1" }).waitFor());
 
@@ -176,11 +184,16 @@ for (const version of ["0.1.16", "0.1.17"] as const satisfies ReadonlyArray<Vers
             yield* play(() => page.reload());
             yield* play(() => button.click());
             yield* header(page, `${storefront}, opened 1`);
+            // Check the new host's subscription before switching back can hide a missed update.
+            const current = page.locator("[data-chat-header] [data-active-thread]");
+            yield* play(() => expect(current).toHaveAttribute("data-active-thread", first));
             yield* openChat(page, "First in Billing", second);
             yield* header(page, `${billing}, opened 0`);
+            yield* play(() => expect(current).toHaveAttribute("data-active-thread", second));
             yield* play(() => alert.waitFor());
             yield* openChat(page, "First in Storefront", first);
             yield* header(page, `${storefront}, opened 0`);
+            yield* play(() => expect(current).toHaveAttribute("data-active-thread", first));
             yield* play(() => panel(page).getByText(storefront, { exact: true }).waitFor());
             expect(yield* play(() => alert.count())).toBe(0);
             yield* play(() => page.getByRole("button", { name: "Close Whereabouts" }).click());

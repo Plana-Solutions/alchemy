@@ -3,6 +3,7 @@ import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import { use, useState } from "react";
 
 class Greeting extends Context.Service<Greeting, { readonly text: string }>()("Greeting") {}
@@ -11,13 +12,13 @@ class DeskClosed extends Data.TaggedError("DeskClosed")<{}> {}
 
 /** Says which chat T3 Code draws it in, so a test can compare that to the page's address. */
 const useWhere = ({ thread, project, draft }: UI.ChatProps) => {
-  const { projects } = UI.useSnapshot();
-  const title = projects.find(({ projectId }) => projectId === project?.projectId)?.title;
-  return `${draft ? "Draft" : "Chat"} ${thread.threadId} in ${title}`;
+  const snapshot = UI.useSnapshot();
+  const title = snapshot.projects.find(({ projectId }) => projectId === project?.projectId)?.title;
+  return { where: `${draft ? "Draft" : "Chat"} ${thread.threadId} in ${title}`, snapshot };
 };
 
 function WhereButton(props: UI.ChatProps) {
-  const where = useWhere(props);
+  const { where, snapshot } = useWhere(props);
   const [opened, setOpened] = useState(0);
   const open = UI.useAction(() =>
     Effect.flatMap(UI.Client, (t3) => t3.openPanel(props.thread, "where")),
@@ -27,6 +28,7 @@ function WhereButton(props: UI.ChatProps) {
       size="sm"
       variant="ghost"
       aria-label={`${where}, opened ${opened}`}
+      data-active-thread={snapshot.activeThread?.threadId ?? ""}
       onClick={() => {
         setOpened(opened + 1);
         open.run();
@@ -37,12 +39,43 @@ function WhereButton(props: UI.ChatProps) {
   );
 }
 
+// React can batch the snapshot that loses a promoted chat with the redirect that restores it.
+const promotion = Stream.unwrap(Effect.map(UI.Client, (t3) => t3.changes)).pipe(
+  Stream.scan(
+    (): { snapshot?: UI.Snapshot; status: string } => ({ status: "watching" }),
+    ({ snapshot: previous, status }, snapshot) => {
+      const current = snapshot.activeThread;
+      if (!previous && current) return { snapshot, status: "done" };
+      // The URL can change before draft finalization. Watch until we leave that chat.
+      if (previous && previous.pathname !== snapshot.pathname) {
+        if (status !== "watching") return { snapshot, status: "done" };
+        status = current ? `redirected ${current.threadId}` : "lost";
+      }
+      const active = previous?.activeThread;
+      if (
+        active &&
+        (active.threadId !== current?.threadId || active.environmentId !== current?.environmentId)
+      ) {
+        status = "lost";
+      }
+      return { snapshot, status };
+    },
+  ),
+  Stream.takeUntil(({ status }) => status === "lost" || status === "done"),
+);
+
 function WherePanel(props: UI.ChatProps) {
-  const where = useWhere(props);
+  const { where, snapshot } = useWhere(props);
+  const progress = UI.useStream(promotion);
+  // Don't report success while the stream is behind the rendered snapshot.
+  const status =
+    progress?.status === "lost" || progress?.snapshot === snapshot ? progress?.status : undefined;
   const [count, setCount] = useState(0);
   return (
     <>
-      <p>{where}</p>
+      <p data-active-thread={snapshot.activeThread?.threadId ?? ""} data-promotion={status}>
+        {where}
+      </p>
       <UI.Button onClick={() => setCount(count + 1)}>Counted {count}</UI.Button>
     </>
   );
@@ -50,7 +83,7 @@ function WherePanel(props: UI.ChatProps) {
 
 /** Works in one project and not in the other. */
 function FragileHeader(props: UI.ChatProps) {
-  if (useWhere(props).endsWith("Billing")) throw new Error("Broken on purpose");
+  if (useWhere(props).where.endsWith("Billing")) throw new Error("Broken on purpose");
   return null;
 }
 
