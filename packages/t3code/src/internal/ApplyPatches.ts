@@ -64,8 +64,8 @@ export const extendServer = Effect.fn("T3Code.extendServer")(function* (
   );
   const startup = `
     yield* Effect.acquireRelease(
-      Effect.promise(() => extension.start({ home: config.baseDir, version: packageJson.version })),
-      (stop) => typeof stop === "function" ? Effect.promise(stop) : Effect.void,
+      Effect.promise(() => Promise.resolve(extension.start({ home: config.baseDir, version: packageJson.version }))),
+      (stop) => typeof stop === "function" ? Effect.promise(() => Promise.resolve(stop())) : Effect.void,
     );`;
   yield* fs.writeFileString(
     file,
