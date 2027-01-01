@@ -47,23 +47,24 @@ const makeFixtureTree = Effect.fn(function* (root: string) {
 });
 
 describe("validateDrivers", () => {
-  test("rejects an unknown built-in driver id", () => {
-    assert.throws(
-      () => validateDrivers(["notADriver" as never], []),
-      /Unknown T3 driver: notADriver/,
-    );
-  });
+  test("rejects an unknown built-in driver id", () =>
+    run(
+      Effect.gen(function* () {
+        const error = yield* Effect.flip(validateDrivers(["notADriver" as never], []));
+        assert.match(error.message, /Unknown T3 driver: notADriver/);
+      }),
+    ));
 
-  test("rejects replacing a built-in driver without excluding it first", () => {
-    assert.throws(
-      () => validateDrivers([], [{ id: "codex", enabled: true }]),
-      /Exclude the built-in codex before replacing it/,
-    );
-  });
+  test("rejects replacing a built-in driver without excluding it first", () =>
+    run(
+      Effect.gen(function* () {
+        const error = yield* Effect.flip(validateDrivers([], [{ id: "codex", enabled: true }]));
+        assert.match(error.message, /Exclude the built-in codex before replacing it/);
+      }),
+    ));
 
-  test("allows replacing a built-in driver when it is excluded", () => {
-    assert.doesNotThrow(() => validateDrivers(["codex"], [{ id: "codex", enabled: true }]));
-  });
+  test("allows replacing a built-in driver when it is excluded", () =>
+    run(validateDrivers(["codex"], [{ id: "codex", enabled: true }])));
 });
 
 describe("configureDrivers", () => {
@@ -76,15 +77,13 @@ describe("configureDrivers", () => {
           const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-builtins-" });
           yield* makeFixtureTree(root);
 
-          yield* Effect.tryPromise(() =>
-            configureDrivers(
-              root,
-              ["codex", "cursor"],
-              [
-                { id: "studio", enabled: true },
-                { id: "disabledAgent", enabled: false },
-              ],
-            ),
+          yield* configureDrivers(
+            root,
+            ["codex", "cursor"],
+            [
+              { id: "studio", enabled: true },
+              { id: "disabledAgent", enabled: false },
+            ],
           );
 
           const settings = yield* fs.readFileString(
@@ -133,9 +132,7 @@ describe("configureDrivers", () => {
           const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-builtins-add-" });
           yield* makeFixtureTree(root);
 
-          yield* Effect.tryPromise(() =>
-            configureDrivers(root, [], [{ id: "studio", enabled: true }]),
-          );
+          yield* configureDrivers(root, [], [{ id: "studio", enabled: true }]);
 
           const settings = yield* fs.readFileString(
             path.join(root, "packages/contracts/src/settings.ts"),

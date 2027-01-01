@@ -74,8 +74,14 @@ export default {
 ```typescript
 // build.ts
 import { buildRuntime } from "@alchemy.run/t3code/BuildRuntime";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Effect from "effect/Effect";
 
-const runtime = await buildRuntime({ server: "./server.ts", output: "./release" });
+const runtime = await Effect.runPromise(
+  buildRuntime({ server: "./server.ts", output: "./release" }).pipe(
+    Effect.provide(NodeServices.layer),
+  ),
+);
 console.log(runtime.archive + ".json");
 ```
 
@@ -97,20 +103,24 @@ The extension runs inside T3 after the server acquires its home. Its cleanup run
 ```typescript
 import { Provider, Workspace } from "@alchemy.run/t3code";
 import { buildRuntime } from "@alchemy.run/t3code/BuildRuntime";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Effect from "effect/Effect";
 
-const runtime = await buildRuntime({
-  output: "./release",
-  providers: [
-    Provider.acpLocalAgent({
-      id: "studio",
-      name: "Studio Agent",
-      command: "/opt/studio/bin/agent",
-      args: ["acp"],
-    }),
-  ],
-  exclude: ["codex", "claudeAgent"],
-  workspaces: Workspace.isolated("main"),
-});
+const runtime = await Effect.runPromise(
+  buildRuntime({
+    output: "./release",
+    providers: [
+      Provider.acpLocalAgent({
+        id: "studio",
+        name: "Studio Agent",
+        command: "/opt/studio/bin/agent",
+        args: ["acp"],
+      }),
+    ],
+    exclude: ["codex", "claudeAgent"],
+    workspaces: Workspace.isolated("main"),
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
 ```
 
 Install the ACP executable in the server image. This registers a named instance of T3's existing ACP driver. The agent determines which capabilities are available. The runtime keeps the user's saved instance settings. To replace a built-in driver, exclude it and give the replacement its ID.

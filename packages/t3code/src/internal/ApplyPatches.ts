@@ -1,9 +1,9 @@
-import * as fs from "node:fs/promises";
-import * as path from "node:path";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import { rolldown } from "rolldown";
 import type { ProviderSpec } from "../Provider.ts";
+import { RuntimeError } from "../Runtime.ts";
 import type { WorkspacePolicy } from "../Workspace.ts";
 import { configureDrivers, validateDrivers, type BuiltIn } from "./BuiltIns.ts";
 import { patchClient } from "./PatchClient.ts";
@@ -27,60 +27,80 @@ export interface PatchOptions {
  * Bundle `entry` and wire its `start`/`stop` lifecycle hook into T3's server
  * startup.
  */
-export async function extendServer(root: string, entry: string): Promise<void> {
+export const extendServer = Effect.fn("T3Code.extendServer")(function* (
+  root: string,
+  entry: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const directory = path.join(root, "apps/server/src");
   const file = path.join(directory, "server.ts");
-  const source = await fs.readFile(file, "utf8");
+  const source = yield* fs.readFileString(file);
   const anchor =
     "    yield* fixPath({ shellEnvironmentPrepared: config.shellEnvironmentPrepared });";
-  if (source.split(anchor).length !== 2) throw new Error("T3 server startup anchor changed");
-  const extension = await rolldown({ input: path.resolve(entry), platform: "node" });
-  try {
-    await extension.write({
-      file: path.join(directory, "alchemy-extension.mjs"),
-      format: "esm",
-      codeSplitting: false,
-    });
-  } finally {
-    await extension.close();
+  if (source.split(anchor).length !== 2) {
+    return yield* new RuntimeError({ message: "T3 server startup anchor changed" });
   }
+  const input = path.resolve(entry);
+  const outputFile = path.join(directory, "alchemy-extension.mjs");
+  yield* Effect.acquireUseRelease(
+    Effect.tryPromise({
+      try: () => rolldown({ input, platform: "node" }),
+      catch: (cause) =>
+        new RuntimeError({ message: `Could not bundle server extension: ${String(cause)}` }),
+    }),
+    (extension) =>
+      Effect.tryPromise({
+        try: () =>
+          extension.write({
+            file: outputFile,
+            format: "esm",
+            codeSplitting: false,
+          }),
+        catch: (cause) =>
+          new RuntimeError({ message: `Could not write server extension: ${String(cause)}` }),
+      }),
+    (extension) => Effect.promise(() => extension.close()).pipe(Effect.ignore),
+  );
   const startup = `
     yield* Effect.acquireRelease(
       Effect.promise(() => extension.start({ home: config.baseDir, version: packageJson.version })),
       (stop) => typeof stop === "function" ? Effect.promise(stop) : Effect.void,
     );`;
-  await fs.writeFile(
+  yield* fs.writeFileString(
     file,
     'import extension from "./alchemy-extension.mjs";\n' +
       source.replace(anchor, () => anchor + startup),
   );
-}
+});
 
 /**
  * Validate `PatchOptions` before cloning upstream source or writing files.
  */
-export function validatePatchOptions(options: PatchOptions = {}): void {
+export const validatePatchOptions = Effect.fnUntraced(function* (options: PatchOptions = {}) {
   if (options.providers?.length && options.exclude?.includes("acpRegistry")) {
-    throw new Error("ACP providers require the acpRegistry driver");
+    return yield* new RuntimeError({ message: "ACP providers require the acpRegistry driver" });
   }
-  validateDrivers(options.exclude ?? [], options.providers ?? []);
-  validateProviders(options.providers ?? []);
-}
+  yield* validateDrivers(options.exclude ?? [], options.providers ?? []);
+  yield* validateProviders(options.providers ?? []);
+});
 
 /**
  * Apply the SDK's client, driver, provider, workspace, and server-extension
  * transforms to a T3 Code source checkout at `root`. Shared by `buildRuntime`
  * and `scripts/check-upstream.ts` so both exercise the exact same code paths.
  */
-export async function applyAllPatches(root: string, options: PatchOptions = {}): Promise<void> {
-  validatePatchOptions(options);
+export const applyAllPatches = Effect.fn("T3Code.applyAllPatches")(function* (
+  root: string,
+  options: PatchOptions = {},
+) {
+  const path = yield* Path.Path;
+  yield* validatePatchOptions(options);
   if (options.client !== false) {
-    await Effect.runPromise(
-      patchClient(path.join(root, "apps/web")).pipe(Effect.provide(NodeServices.layer)),
-    );
+    yield* patchClient(path.join(root, "apps/web"));
   }
-  await configureDrivers(root, options.exclude ?? [], options.providers ?? []);
-  await patchProviders(root, options.providers ?? []);
-  if (options.workspaces) await patchWorkspaces(root, options.workspaces);
-  if (options.server) await extendServer(root, options.server);
-}
+  yield* configureDrivers(root, options.exclude ?? [], options.providers ?? []);
+  yield* patchProviders(root, options.providers ?? []);
+  if (options.workspaces) yield* patchWorkspaces(root, options.workspaces);
+  if (options.server) yield* extendServer(root, options.server);
+});

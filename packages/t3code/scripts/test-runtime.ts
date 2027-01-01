@@ -15,15 +15,17 @@ import { prepare } from "../src/internal/Runtime.ts";
 import { acpLocalAgent } from "../src/Provider.ts";
 
 const output = path.resolve(process.argv[2] ?? "release-runtime");
-const artifact = await buildRuntime({
-  output,
-  providers: [
-    acpLocalAgent({ id: "echo", name: "Echo agent", command: "node", args: ["/app/agent.mjs"] }),
-  ],
-  exclude: ["codex", "claudeAgent"],
-  workspaces: { type: "isolated", baseRef: "main" },
-  server: path.join(import.meta.dirname, "runtime-probe.ts"),
-});
+const artifact = await Effect.runPromise(
+  buildRuntime({
+    output,
+    providers: [
+      acpLocalAgent({ id: "echo", name: "Echo agent", command: "node", args: ["/app/agent.mjs"] }),
+    ],
+    exclude: ["codex", "claudeAgent"],
+    workspaces: { type: "isolated", baseRef: "main" },
+    server: path.join(import.meta.dirname, "runtime-probe.ts"),
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
 console.log({ artifact });
 const app = await fs.mkdtemp(path.join(output, "probe-"));
 try {

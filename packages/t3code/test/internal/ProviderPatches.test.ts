@@ -241,7 +241,7 @@ describe("patchProviders", () => {
         const root = path.join(tmpDir, "register");
         yield* makeTree(root);
 
-        yield* Effect.promise(() => patchProviders(root, [nanocodeRegistry]));
+        yield* patchProviders(root, [nanocodeRegistry]);
 
         const overlay = yield* fs.readFileString(overlayPath(path, root));
         assert.ok(overlay.includes('[ProviderInstanceId.make("nanocode")]'));
@@ -277,11 +277,11 @@ describe("patchProviders", () => {
         const root = path.join(tmpDir, "idempotent");
         yield* makeTree(root);
 
-        yield* Effect.promise(() => patchProviders(root, [nanocodeRegistry]));
+        yield* patchProviders(root, [nanocodeRegistry]);
         const overlay1 = yield* fs.readFileString(overlayPath(path, root));
         const hydration1 = yield* fs.readFileString(hydrationPath(path, root));
 
-        yield* Effect.promise(() => patchProviders(root, [nanocodeRegistry]));
+        yield* patchProviders(root, [nanocodeRegistry]);
         assert.equal(yield* fs.readFileString(overlayPath(path, root)), overlay1);
         assert.equal(yield* fs.readFileString(hydrationPath(path, root)), hydration1);
         // The import was inserted once, not twice.
@@ -297,10 +297,10 @@ describe("patchProviders", () => {
         const root = path.join(tmpDir, "replace");
         yield* makeTree(root);
 
-        yield* Effect.promise(() => patchProviders(root, [nanocodeRegistry]));
+        yield* patchProviders(root, [nanocodeRegistry]);
         const hydrationAfterFirst = yield* fs.readFileString(hydrationPath(path, root));
 
-        yield* Effect.promise(() => patchProviders(root, [nanocodeLocal]));
+        yield* patchProviders(root, [nanocodeLocal]);
         const overlay = yield* fs.readFileString(overlayPath(path, root));
         assert.ok(
           overlay.includes(
@@ -321,16 +321,14 @@ describe("patchProviders", () => {
         const root = path.join(tmpDir, "remove");
         yield* makeTree(root);
 
-        yield* Effect.promise(() =>
-          patchProviders(root, [
-            nanocodeRegistry,
-            acpRegistryAgent({ id: "devin", agentId: "devin" }),
-          ]),
-        );
+        yield* patchProviders(root, [
+          nanocodeRegistry,
+          acpRegistryAgent({ id: "devin", agentId: "devin" }),
+        ]);
         let overlay = yield* fs.readFileString(overlayPath(path, root));
         assert.ok(overlay.includes('ProviderInstanceId.make("devin")'));
 
-        yield* Effect.promise(() => patchProviders(root, [nanocodeRegistry]));
+        yield* patchProviders(root, [nanocodeRegistry]);
         overlay = yield* fs.readFileString(overlayPath(path, root));
         assert.ok(overlay.includes('ProviderInstanceId.make("nanocode")'));
         assert.ok(!overlay.includes('ProviderInstanceId.make("devin")'));
@@ -346,7 +344,7 @@ describe("patchProviders", () => {
         yield* makeTree(root);
         const before = yield* fs.readFileString(hydrationPath(path, root));
 
-        yield* Effect.promise(() => patchProviders(root, []));
+        yield* patchProviders(root, []);
 
         assert.equal(yield* fs.exists(overlayPath(path, root)), false);
         assert.equal(yield* fs.readFileString(hydrationPath(path, root)), before);
@@ -364,13 +362,10 @@ describe("patchProviders", () => {
         const path = yield* Path.Path;
         const root = path.join(tmpDir, "bad-id");
         yield* makeTree(root);
-        yield* Effect.promise(() =>
-          assert.rejects(
-            () => patchProviders(root, [acpRegistryAgent({ id: "9bad", agentId: "nanocode" })]),
-            (err: Error) =>
-              err instanceof ProviderError && err.message.includes("must start with a letter"),
-          ),
+        const err = yield* Effect.flip(
+          patchProviders(root, [acpRegistryAgent({ id: "9bad", agentId: "nanocode" })]),
         );
+        assert.ok(err instanceof ProviderError && err.message.includes("must start with a letter"));
         // Nothing was written before validation failed.
         assert.equal(yield* fs.exists(overlayPath(path, root)), false);
       }),
@@ -382,13 +377,11 @@ describe("patchProviders", () => {
         const path = yield* Path.Path;
         const root = path.join(tmpDir, "bad-agent");
         yield* makeTree(root);
-        yield* Effect.promise(() =>
-          assert.rejects(
-            () =>
-              patchProviders(root, [acpRegistryAgent({ id: "nanocode", agentId: "Nano Code" })]),
-            (err: Error) =>
-              err instanceof ProviderError && err.message.includes("invalid ACP Registry agentId"),
-          ),
+        const err = yield* Effect.flip(
+          patchProviders(root, [acpRegistryAgent({ id: "nanocode", agentId: "Nano Code" })]),
+        );
+        assert.ok(
+          err instanceof ProviderError && err.message.includes("invalid ACP Registry agentId"),
         );
       }),
     ));
@@ -399,13 +392,10 @@ describe("patchProviders", () => {
         const path = yield* Path.Path;
         const root = path.join(tmpDir, "bad-command");
         yield* makeTree(root);
-        yield* Effect.promise(() =>
-          assert.rejects(
-            () => patchProviders(root, [acpLocalAgent({ id: "nanocode", command: "   " })]),
-            (err: Error) =>
-              err instanceof ProviderError && err.message.includes("non-empty local command"),
-          ),
+        const err = yield* Effect.flip(
+          patchProviders(root, [acpLocalAgent({ id: "nanocode", command: "   " })]),
         );
+        assert.ok(err instanceof ProviderError && err.message.includes("non-empty local command"));
       }),
     ));
 
@@ -415,13 +405,8 @@ describe("patchProviders", () => {
         const path = yield* Path.Path;
         const root = path.join(tmpDir, "dup");
         yield* makeTree(root);
-        yield* Effect.promise(() =>
-          assert.rejects(
-            () => patchProviders(root, [nanocodeRegistry, nanocodeLocal]),
-            (err: Error) =>
-              err instanceof ProviderError && err.message.includes("registered twice"),
-          ),
-        );
+        const err = yield* Effect.flip(patchProviders(root, [nanocodeRegistry, nanocodeLocal]));
+        assert.ok(err instanceof ProviderError && err.message.includes("registered twice"));
       }),
     ));
 
@@ -431,12 +416,8 @@ describe("patchProviders", () => {
         const path = yield* Path.Path;
         const root = path.join(tmpDir, "bad-anchor");
         yield* makeTree(root, { [HYDRATION_FILE]: "// stub — anchors are gone\n" });
-        yield* Effect.promise(() =>
-          assert.rejects(
-            () => patchProviders(root, [nanocodeRegistry]),
-            (err: Error) => err instanceof ProviderError && err.message.includes("0 times"),
-          ),
-        );
+        const err = yield* Effect.flip(patchProviders(root, [nanocodeRegistry]));
+        assert.ok(err instanceof ProviderError && err.message.includes("0 times"));
       }),
     ));
 
@@ -447,12 +428,8 @@ describe("patchProviders", () => {
         const path = yield* Path.Path;
         const root = path.join(tmpDir, "not-a-checkout");
         yield* fs.makeDirectory(root, { recursive: true });
-        yield* Effect.promise(() =>
-          assert.rejects(
-            () => patchProviders(root, [nanocodeRegistry]),
-            (err: Error) => err instanceof ProviderError && err.message.includes("source checkout"),
-          ),
-        );
+        const err = yield* Effect.flip(patchProviders(root, [nanocodeRegistry]));
+        assert.ok(err instanceof ProviderError && err.message.includes("source checkout"));
       }),
     ));
 });

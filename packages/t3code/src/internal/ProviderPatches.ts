@@ -1,7 +1,8 @@
 import * as crypto from "node:crypto";
-import * as fs from "node:fs/promises";
-import * as path from "node:path";
 import * as Data from "effect/Data";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 
 /** A patch could not be applied to the T3 Code source, or a spec was invalid. */
 export class ProviderError extends Data.TaggedError("T3Code.ProviderError")<{
@@ -12,7 +13,7 @@ export class ProviderError extends Data.TaggedError("T3Code.ProviderError")<{
   }
 }
 
-// --- Validation, against the T3 Code 0.1.17 contracts ---------------------
+// --- Validation, against the T3 Code contracts ----------------------------
 
 /** `ProviderInstanceId`. (packages/contracts/src/providerInstance.ts) */
 const INSTANCE_ID = /^[a-zA-Z][a-zA-Z0-9_-]*$/;
@@ -52,32 +53,34 @@ export interface AcpProvider {
 }
 
 /** Validates one provider and fails with a message that names what is wrong. */
-function checkProvider(provider: AcpProvider): void {
+const checkProvider = Effect.fnUntraced(function* (provider: AcpProvider) {
   const { id, config } = provider;
   if (!INSTANCE_ID.test(id) || id.length > 64) {
-    throw new ProviderError(
+    return yield* new ProviderError(
       `provider id ${JSON.stringify(id)} must start with a letter, use only letters, digits, '-' and '_', and be at most 64 characters`,
     );
   }
   const displayName = provider.displayName;
   if (displayName !== undefined && displayName.trim().length === 0) {
-    throw new ProviderError(`provider ${JSON.stringify(id)} has an empty displayName`);
+    return yield* new ProviderError(`provider ${JSON.stringify(id)} has an empty displayName`);
   }
   if (config.source === "registry") {
     if (!ACP_AGENT_ID.test(config.agentId) || config.agentId.length > 128) {
-      throw new ProviderError(
+      return yield* new ProviderError(
         `provider ${JSON.stringify(id)} has an invalid ACP Registry agentId ${JSON.stringify(config.agentId)}: it must be lowercase, start with a letter or digit, and use only letters, digits, '.', '_' and '-'`,
       );
     }
     if (!REGISTRY_DISTRIBUTIONS.includes(config.distribution)) {
-      throw new ProviderError(
+      return yield* new ProviderError(
         `provider ${JSON.stringify(id)} has an unknown distribution ${JSON.stringify(config.distribution)}`,
       );
     }
   } else if (config.commandPath.trim().length === 0) {
-    throw new ProviderError(`provider ${JSON.stringify(id)} needs a non-empty local command`);
+    return yield* new ProviderError(
+      `provider ${JSON.stringify(id)} needs a non-empty local command`,
+    );
   }
-}
+});
 
 // --- The generated overlay module -----------------------------------------
 
@@ -167,41 +170,44 @@ export const hydrationEdits: ReadonlyArray<Edit> = [
 ];
 
 /** Applies one anchored, exactly-once, idempotent edit; returns the next text. */
-function applyEdit(file: string, text: string, edit: Edit): string {
+const applyEdit = Effect.fnUntraced(function* (file: string, text: string, edit: Edit) {
   const replaced = edit.find + edit.added;
   if (text.includes(replaced)) return text; // already applied
   const count = text.split(edit.find).length - 1;
   if (count !== 1) {
-    throw new ProviderError(`${file} has the anchor ${count} times, expected once:\n${edit.find}`);
+    return yield* new ProviderError(
+      `${file} has the anchor ${count} times, expected once:\n${edit.find}`,
+    );
   }
   return text.replace(edit.find, () => replaced);
-}
+});
 
 /** Writes `content` to `file` atomically (temp file then rename). */
-async function writeAtomic(file: string, content: string): Promise<void> {
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${crypto.randomUUID()}.tmp`;
-  try {
-    await fs.writeFile(tmp, content, "utf8");
-    await fs.rename(tmp, file);
-  } catch (error) {
-    await fs.unlink(tmp).catch(() => {});
-    throw error;
-  }
-}
+const writeAtomic = Effect.fnUntraced(function* (file: string, content: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+  const id = yield* Effect.sync(() => crypto.randomUUID());
+  const tmp = `${file}.${id}.tmp`;
+  yield* fs.writeFileString(tmp, content).pipe(
+    Effect.andThen(fs.rename(tmp, file)),
+    Effect.onError(() => fs.remove(tmp, { force: true }).pipe(Effect.ignore)),
+  );
+});
 
 /** Validates a list of providers (shape + unique ids) before touching disk. */
-export function validateProviders(providers: readonly AcpProvider[]): void {
-  for (const provider of providers) checkProvider(provider);
+export const validateProviders = Effect.fnUntraced(function* (providers: readonly AcpProvider[]) {
+  for (const provider of providers) yield* checkProvider(provider);
 
   // Reject two providers claiming the same id before writing anything.
   const seen = new Set<string>();
   for (const { id } of providers) {
-    if (seen.has(id))
-      throw new ProviderError(`provider id ${JSON.stringify(id)} is registered twice`);
+    if (seen.has(id)) {
+      return yield* new ProviderError(`provider id ${JSON.stringify(id)} is registered twice`);
+    }
     seen.add(id);
   }
-}
+});
 
 /**
  * Registers `providers` as named ACP agents in the T3 Code source at `root`.
@@ -215,26 +221,32 @@ export function validateProviders(providers: readonly AcpProvider[]): void {
  * @param root Path to the T3 Code source checkout to patch.
  * @param providers The ACP agents to register, built with the `Provider` builders.
  */
-export async function patchProviders(
+export const patchProviders = Effect.fn("T3Code.patchProviders")(function* (
   root: string,
   providers: readonly AcpProvider[],
-): Promise<void> {
-  validateProviders(providers);
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* validateProviders(providers);
 
   if (providers.length === 0) return;
 
   const hydrationFile = path.resolve(root, HYDRATION_FILE);
-  let hydrationText: string;
-  try {
-    hydrationText = await fs.readFile(hydrationFile, "utf8");
-  } catch {
-    throw new ProviderError(
-      `cannot read ${HYDRATION_FILE} under ${root}. Is this a T3 Code 0.1.17 source checkout?`,
+  const hydrationText = yield* fs
+    .readFileString(hydrationFile)
+    .pipe(
+      Effect.mapError(
+        () =>
+          new ProviderError(
+            `cannot read ${HYDRATION_FILE} under ${root}. Is this a T3 Code source checkout?`,
+          ),
+      ),
     );
-  }
   let nextHydration = hydrationText;
-  for (const edit of hydrationEdits) nextHydration = applyEdit(HYDRATION_FILE, nextHydration, edit);
+  for (const edit of hydrationEdits) {
+    nextHydration = yield* applyEdit(HYDRATION_FILE, nextHydration, edit);
+  }
 
-  await writeAtomic(path.resolve(root, OVERLAY_FILE), overlaySource(providers));
-  if (nextHydration !== hydrationText) await writeAtomic(hydrationFile, nextHydration);
-}
+  yield* writeAtomic(path.resolve(root, OVERLAY_FILE), overlaySource(providers));
+  if (nextHydration !== hydrationText) yield* writeAtomic(hydrationFile, nextHydration);
+});

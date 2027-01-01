@@ -1,5 +1,7 @@
-import * as fs from "node:fs/promises";
-import * as path from "node:path";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import { RuntimeError } from "../Runtime.ts";
 import type { WorkspacePolicy } from "../Workspace.ts";
 
 /** A validated text edit to a file under `apps/server/src`. */
@@ -104,39 +106,43 @@ export function serverPatchesFor(policy: WorkspacePolicy): ReadonlyArray<ServerP
  * that the compiled server routes new threads according to `policy`.
  *
  * Each patch's `find` text must appear exactly once in the target file, or the
- * call rejects. This ensures the patches are compatible with the installed T3
- * Code version.
+ * Effect fails with {@link RuntimeError}. This ensures the patches are compatible
+ * with the installed T3 Code version.
  *
  * - `local` policy: no-op — the T3 default is already `{ type: "root" }`.
- * - `shared` policy: overrides `root` launches to the existing worktree at
+ * - `shared` policy: overrides non-Scratch `root` launches to the existing worktree at
  *   `policy.path`; explicit non-root choices from the caller are preserved.
- * - `isolated` policy: overrides `root` launches to a fresh worktree from
+ * - `isolated` policy: overrides non-Scratch `root` launches to a fresh worktree from
  *   `policy.baseRef`; threads wake concurrently as each worktree finishes.
  * - `remote` policy: no-op — the remote environment manages its own workspace.
  *
  * @param root Path to the T3 Code source tree (the directory containing `apps/`).
  * @param policy The workspace policy to enforce.
  */
-export async function patchWorkspaces(root: string, policy: WorkspacePolicy): Promise<void> {
+export const patchWorkspaces = Effect.fn("T3Code.patchWorkspaces")(function* (
+  root: string,
+  policy: WorkspacePolicy,
+) {
   const patches = serverPatchesFor(policy);
   if (patches.length === 0) return;
 
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const serverSrc = path.resolve(root, "apps", "server", "src");
   for (const patch of patches) {
     for (const edit of patch.edits) {
       const file = path.join(serverSrc, edit.file);
-      const text = await fs.readFile(file, "utf8");
+      const text = yield* fs.readFileString(file);
       const count = text.split(edit.find).length - 1;
       if (count !== 1) {
-        throw new Error(
-          `${patch.id}: apps/server/src/${edit.file} has the anchor ${count} times:\n${edit.find}`,
-        );
+        return yield* new RuntimeError({
+          message: `${patch.id}: apps/server/src/${edit.file} has the anchor ${count} times:\n${edit.find}`,
+        });
       }
-      await fs.writeFile(
+      yield* fs.writeFileString(
         file,
         text.replace(edit.find, () => edit.replace),
-        "utf8",
       );
     }
   }
-}
+});

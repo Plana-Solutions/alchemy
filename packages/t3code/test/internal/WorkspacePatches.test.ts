@@ -309,7 +309,7 @@ describe("patchWorkspaces", () => {
         const root = path.join(tmpDir, "isolated-test");
         yield* makeServerTree(root);
 
-        yield* Effect.promise(() => patchWorkspaces(root, isolated("main")));
+        yield* patchWorkspaces(root, isolated("main"));
 
         const patched = yield* fs.readFileString(launchPath(path, root));
         assert.ok(patched.includes('"worktree"'), "should inject worktree type");
@@ -333,9 +333,7 @@ describe("patchWorkspaces", () => {
         const root = path.join(tmpDir, "isolated-opts-test");
         yield* makeServerTree(root);
 
-        yield* Effect.promise(() =>
-          patchWorkspaces(root, isolated("main", { branch: "feat/x", startFromOrigin: true })),
-        );
+        yield* patchWorkspaces(root, isolated("main", { branch: "feat/x", startFromOrigin: true }));
 
         const patched = yield* fs.readFileString(launchPath(path, root));
         assert.ok(patched.includes('"feat/x"'), "should embed branch");
@@ -351,7 +349,7 @@ describe("patchWorkspaces", () => {
         const root = path.join(tmpDir, "shared-test");
         yield* makeServerTree(root);
 
-        yield* Effect.promise(() => patchWorkspaces(root, shared("/some/wt")));
+        yield* patchWorkspaces(root, shared("/some/wt"));
 
         const patched = yield* fs.readFileString(launchPath(path, root));
         assert.ok(patched.includes('"existing_worktree"'), "should inject existing_worktree type");
@@ -372,7 +370,7 @@ describe("patchWorkspaces", () => {
         yield* makeServerTree(root);
 
         const before = yield* fs.readFileString(launchPath(path, root));
-        yield* Effect.promise(() => patchWorkspaces(root, local()));
+        yield* patchWorkspaces(root, local());
         const after = yield* fs.readFileString(launchPath(path, root));
 
         assert.equal(after, before, "local policy should not modify the file");
@@ -388,7 +386,7 @@ describe("patchWorkspaces", () => {
         yield* makeServerTree(root);
 
         const before = yield* fs.readFileString(launchPath(path, root));
-        yield* Effect.promise(() => patchWorkspaces(root, remote("env-1")));
+        yield* patchWorkspaces(root, remote("env-1"));
         const after = yield* fs.readFileString(launchPath(path, root));
 
         assert.equal(after, before, "remote policy should not modify the file");
@@ -404,19 +402,9 @@ describe("patchWorkspaces", () => {
           "ThreadLaunchService.ts": "// stub — anchor is gone\n",
         });
 
-        yield* Effect.promise(() =>
-          assert.rejects(
-            () => patchWorkspaces(root, isolated("main")),
-            (err: Error) => {
-              assert.ok(
-                err.message.includes("workspace-policy-isolated"),
-                "error names the patch id",
-              );
-              assert.ok(err.message.includes("0 times"), "error reports the count");
-              return true;
-            },
-          ),
-        );
+        const err = yield* Effect.flip(patchWorkspaces(root, isolated("main")));
+        assert.ok(err.message.includes("workspace-policy-isolated"), "error names the patch id");
+        assert.ok(err.message.includes("0 times"), "error reports the count");
       }),
     ));
 
@@ -427,18 +415,8 @@ describe("patchWorkspaces", () => {
         const root = path.join(tmpDir, "bad-anchor-shared-test");
         yield* makeServerTree(root, { "ThreadLaunchService.ts": "// stub\n" });
 
-        yield* Effect.promise(() =>
-          assert.rejects(
-            () => patchWorkspaces(root, shared("/wt")),
-            (err: Error) => {
-              assert.ok(
-                err.message.includes("workspace-policy-shared"),
-                "error names the patch id",
-              );
-              return true;
-            },
-          ),
-        );
+        const err = yield* Effect.flip(patchWorkspaces(root, shared("/wt")));
+        assert.ok(err.message.includes("workspace-policy-shared"), "error names the patch id");
       }),
     ));
 });

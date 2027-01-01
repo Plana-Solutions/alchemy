@@ -315,10 +315,9 @@ const program = Effect.gen(function* () {
     problems.push(...broken);
     // Applying stops at the first broken edit, which is in the list already.
     if (broken.length > 0 || (name === "everything" && problems.length > 0)) continue;
-    yield* Effect.tryPromise({
-      try: () => applyAllPatches(source, options),
-      catch: (cause) => (cause instanceof Error ? cause.message : String(cause)),
-    }).pipe(Effect.catch((message) => Effect.sync(() => problems.push(`${name}: ${message}`))));
+    yield* applyAllPatches(source, options).pipe(
+      Effect.catch((error) => Effect.sync(() => problems.push(`${name}: ${error.message}`))),
+    );
     if (name === "everything") problems.push(...(yield* unwatchedFiles(root, source)));
     yield* reset(source);
   }

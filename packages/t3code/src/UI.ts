@@ -523,63 +523,78 @@ export const make: {
     protocol: PROTOCOL,
     start: async () => {
       const services = Layer.merge(ClientLive, HttpClientLive);
-      runtime = ManagedRuntime.make(services);
+      const baseRuntime = ManagedRuntime.make(services);
+      runtime = baseRuntime;
       const product = ManagedRuntime.make(
         (options.layer ?? (Layer.empty as Layer.Layer<R>)).pipe(Layer.provideMerge(services)),
       );
-      return product.runPromise(
-        Effect.all({
-          settings: Effect.forEach(options.settings ?? [], (setting) =>
-            Effect.map(resolve(setting), (component) => ({
-              id: setting.id,
-              label: setting.options.label,
-              group: setting.options.group,
-              icon: setting.options.icon,
-              keywords: setting.options.keywords ?? [],
-              component: component as ComponentType,
+      const startup = Effect.all({
+        settings: Effect.forEach(options.settings ?? [], (setting) =>
+          Effect.map(resolve(setting), (component) => ({
+            id: setting.id,
+            label: setting.options.label,
+            group: setting.options.group,
+            icon: setting.options.icon,
+            keywords: setting.options.keywords ?? [],
+            component: component as ComponentType,
+          })),
+        ),
+        sidebar: Effect.forEach(options.sidebar ?? [], (section) =>
+          Effect.map(resolve(section), (component) => ({
+            id: section.id,
+            placement: section.placement,
+            component: component as ComponentType,
+          })),
+        ),
+        pages: Effect.forEach(options.pages ?? [], (page) =>
+          Effect.map(resolve(page), (component) => ({
+            id: page.id,
+            component: component as ComponentType<{ readonly path: string }>,
+          })),
+        ),
+        commands: Effect.succeed(
+          (options.commands ?? []).map((command) => ({
+            id: command.id,
+            label: command.options.label,
+            keywords: command.options.keywords ?? [],
+            icon: command.options.icon,
+            run: () => runCommand(product, command),
+          })),
+        ),
+        chatHeaders: Effect.forEach(
+          chat.filter((slot) => slot.kind === "chatHeader"),
+          (header) =>
+            Effect.map(resolve(header), (component) => ({
+              id: header.id,
+              component: component as ComponentType<ChatProps>,
             })),
-          ),
-          sidebar: Effect.forEach(options.sidebar ?? [], (section) =>
-            Effect.map(resolve(section), (component) => ({
-              id: section.id,
-              placement: section.placement,
-              component: component as ComponentType,
+        ),
+        chatPanels: Effect.forEach(
+          chat.filter((slot) => slot.kind === "chatPanel"),
+          (panel) =>
+            Effect.map(resolve(panel), (component) => ({
+              id: panel.id,
+              label: panel.label,
+              component: component as ComponentType<ChatProps>,
             })),
-          ),
-          pages: Effect.forEach(options.pages ?? [], (page) =>
-            Effect.map(resolve(page), (component) => ({
-              id: page.id,
-              component: component as ComponentType<{ readonly path: string }>,
-            })),
-          ),
-          commands: Effect.succeed(
-            (options.commands ?? []).map((command) => ({
-              id: command.id,
-              label: command.options.label,
-              keywords: command.options.keywords ?? [],
-              icon: command.options.icon,
-              run: () => runCommand(product, command),
-            })),
-          ),
-          chatHeaders: Effect.forEach(
-            chat.filter((slot) => slot.kind === "chatHeader"),
-            (header) =>
-              Effect.map(resolve(header), (component) => ({
-                id: header.id,
-                component: component as ComponentType<ChatProps>,
-              })),
-          ),
-          chatPanels: Effect.forEach(
-            chat.filter((slot) => slot.kind === "chatPanel"),
-            (panel) =>
-              Effect.map(resolve(panel), (component) => ({
-                id: panel.id,
-                label: panel.label,
-                component: component as ComponentType<ChatProps>,
-              })),
-          ),
+        ),
+      }).pipe(
+        Effect.timeoutOrElse({
+          duration: "15 seconds",
+          orElse: () =>
+            new T3Error({
+              reason: "interrupted",
+              message:
+                "The UI module did not start within 15 seconds. T3 starts after its layers and slots, so an Effect that builds one can't wait for what UI.Client answers. Fork it, or ask from a component or an action.",
+            }),
         }),
       );
+      try {
+        return await product.runPromise(startup);
+      } catch (error) {
+        await Promise.allSettled([product.dispose(), baseRuntime.dispose()]);
+        throw error;
+      }
     },
   };
 };
