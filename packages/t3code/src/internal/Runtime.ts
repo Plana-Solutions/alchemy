@@ -1,7 +1,6 @@
 /** Downloads a T3 Code release and lays a product out beside it. */
 
 import * as crypto from "node:crypto";
-import { symlink } from "node:fs/promises";
 import * as zlib from "node:zlib";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -185,12 +184,41 @@ const ensureCustom = Effect.fn(function* (
   return yield* install(work, archive, directory);
 }, Effect.scoped);
 
-/** A junction on Windows, where a symlink needs an administrator and Effect's `symlink` makes one. */
-const linkDirectory = (target: string, link: string) =>
-  Effect.tryPromise({
-    try: () => symlink(target, link, "junction"),
-    catch: (cause) => new RuntimeError({ message: `Could not link ${link}: ${String(cause)}` }),
-  });
+/**
+ * Links a directory through `FileSystem`. On Windows without symlink
+ * privileges, falls back to an NTFS junction via `mklink /J`.
+ */
+const linkDirectory = Effect.fnUntraced(function* (target: string, link: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const windows = yield* Effect.sync(() => process.platform === "win32");
+  if (!windows) {
+    yield* fs.symlink(target, link);
+    return;
+  }
+  yield* fs.symlink(target, link).pipe(
+    Effect.catchTag("PlatformError", (error) =>
+      Effect.gen(function* () {
+        if (error.reason._tag !== "PermissionDenied") return yield* error;
+        const spawner = yield* ChildProcessSpawner;
+        const comspec = yield* Config.String("ComSpec").pipe(
+          Config.orElse(() => Config.String("COMSPEC")),
+          Config.withDefault("cmd.exe"),
+        );
+        const code = yield* spawner.exitCode(
+          ChildProcess.make(comspec, ["/d", "/c", "mklink", "/J", link, target], {
+            stdout: "ignore",
+            stderr: "inherit",
+          }),
+        );
+        if (code !== 0) {
+          return yield* new RuntimeError({
+            message: `Could not link ${link}: mklink exited ${code}`,
+          });
+        }
+      }),
+    ),
+  );
+});
 
 /**
  * Puts the product's UI in the client. T3 Code's desktop app serves a custom
