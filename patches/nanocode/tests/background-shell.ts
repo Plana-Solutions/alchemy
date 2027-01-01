@@ -183,3 +183,57 @@ for (const { orchestration, agent } of cases) {
     assert.equal(reason, "AbortError");
   });
 }
+
+test("Claude foreground Bash keeps the complete output behind a short preview", async () => {
+  const wasm = readFileSync(new URL("../dist/nanocode_wasm_claude.wasm", import.meta.url));
+  const sql = open(":memory:");
+  const runtime = await AgentRuntime.instantiate(await WebAssembly.compile(wasm), sql, {
+    published() {},
+  });
+  const files = new Map<string, string>();
+  const stdout = "Göteborg 🏠\n".repeat(4_000);
+  let result = "";
+  let calls = 0;
+  try {
+    await runtime.open(
+      {
+        workspace: "/workspace",
+        scope: "s",
+        session_id: "01a22500-0000-7000-8000-000000000003",
+        provider: "claude",
+        model: "claude-opus-5-5",
+        endpoint: "https://api.anthropic.com/v1/messages",
+        subscription: false,
+        claude_orchestration: "direct",
+        hands: false,
+        tools: [],
+      },
+      {
+        workspace: {
+          read: async (path) => files.get(path) ?? null,
+          write: async (path, text) => { files.set(path, text); },
+          remove: async (path) => { files.delete(path); },
+          run: async () => ({ stdout, stderr: "", exit_code: 0, truncated: false }),
+        },
+        dispatch: async ({ body }) => {
+          if (++calls === 1) return reply("m1", { name: "Bash", input: { command: "cat plan" } });
+          const { messages } = await new Response(body).json();
+          const block = messages.at(-1).content.find((b: { type: string }) => b.type === "tool_result");
+          result = typeof block.content === "string" ? block.content : block.content[0].text;
+          return reply("m2");
+        },
+      },
+    );
+    await runtime.submit("s", { request_id: "turn", prompt: "go", metadata: {} });
+    while ((await runtime.pending("s")).length) await runtime.drive("turn");
+    assert.equal(calls, 2);
+    assert.match(result, /Göteborg 🏠/);
+    assert.ok(result.length < 2500);
+    const path = result.match(/Full output saved to: ([^\n]+)/)?.[1];
+    assert.ok(path && path.startsWith("/workspace/"));
+    assert.equal(files.get(path), stdout);
+  } finally {
+    await runtime.dispose();
+    sql.close();
+  }
+});
