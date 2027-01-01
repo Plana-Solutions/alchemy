@@ -17,6 +17,6 @@ export type { Version } from "./internal/Releases.ts";
 export * from "./Providers.ts";
 export * from "./Session.ts";
 export { Caller, tools, type ToolServices, type ToolsOptions } from "./Tools.ts";
-export { readRuntime, type Runtime, type ServerExtension } from "./Runtime.ts";
+export { readRuntime, RuntimeError, type Runtime, type ServerExtension } from "./Runtime.ts";
 export * as Workspace from "./Workspace.ts";
 export * as Provider from "./Provider.ts";

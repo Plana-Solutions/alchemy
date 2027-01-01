@@ -4,12 +4,14 @@ import { createReadStream } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { applyAllPatches } from "./internal/ApplyPatches.ts";
+import { applyAllPatches, validatePatchOptions } from "./internal/ApplyPatches.ts";
 import type { BuiltIn } from "./internal/BuiltIns.ts";
-import { archiveUrl, releases } from "./internal/Releases.ts";
+import { archiveUrl, releases, RUNTIME_TARGET, RUNTIME_VERSION } from "./internal/Releases.ts";
 import type { ProviderSpec } from "./Provider.ts";
 import type { Runtime } from "./Runtime.ts";
 import type { WorkspacePolicy } from "./Workspace.ts";
+
+export type { BuiltIn } from "./internal/BuiltIns.ts";
 
 export interface BuildOptions {
   /** Directory for the immutable archive and its portable manifest. */
@@ -24,8 +26,8 @@ export interface BuildOptions {
   readonly workspaces?: Exclude<WorkspacePolicy, { type: "remote" }>;
 }
 
-const version = "0.1.17";
-const target = "linux-x64";
+const version = RUNTIME_VERSION;
+const target = RUNTIME_TARGET;
 const release = releases[version];
 
 async function digest(file: string) {
@@ -43,6 +45,7 @@ export async function buildRuntime(options: BuildOptions): Promise<Runtime> {
   if (process.platform !== "linux" || process.arch !== "x64") {
     throw new Error("Build the custom runtime on Linux x64");
   }
+  validatePatchOptions(options);
   const work = await fs.mkdtemp(path.join(os.tmpdir(), "t3-runtime-"));
   const root = path.join(work, "source");
   const env = {

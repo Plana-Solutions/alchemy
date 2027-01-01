@@ -190,11 +190,24 @@ async function writeAtomic(file: string, content: string): Promise<void> {
   }
 }
 
+/** Validates a list of providers (shape + unique ids) before touching disk. */
+export function validateProviders(providers: readonly AcpProvider[]): void {
+  for (const provider of providers) checkProvider(provider);
+
+  // Reject two providers claiming the same id before writing anything.
+  const seen = new Set<string>();
+  for (const { id } of providers) {
+    if (seen.has(id))
+      throw new ProviderError(`provider id ${JSON.stringify(id)} is registered twice`);
+    seen.add(id);
+  }
+}
+
 /**
  * Registers `providers` as named ACP agents in the T3 Code source at `root`.
  *
  * - `root` is the upstream T3 Code checkout, patched at build time.
- * - Validates every provider against the T3 Code 0.1.17 contracts first, so a
+ * - Validates every provider against the T3 Code contracts first, so a
  *   bad spec fails before any file is touched.
  * - No-op when `providers` is empty.
  * - Each file is replaced atomically. Applying the same configuration twice is safe.
@@ -206,15 +219,7 @@ export async function patchProviders(
   root: string,
   providers: readonly AcpProvider[],
 ): Promise<void> {
-  for (const provider of providers) checkProvider(provider);
-
-  // Reject two providers claiming the same id before writing anything.
-  const seen = new Set<string>();
-  for (const { id } of providers) {
-    if (seen.has(id))
-      throw new ProviderError(`provider id ${JSON.stringify(id)} is registered twice`);
-    seen.add(id);
-  }
+  validateProviders(providers);
 
   if (providers.length === 0) return;
 

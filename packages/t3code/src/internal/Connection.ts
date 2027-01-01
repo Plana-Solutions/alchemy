@@ -8,6 +8,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcGroup from "effect/rpc/RpcGroup";
@@ -67,7 +68,7 @@ const Shell = Schema.Struct({
 // Validate each caller's own chat so an unreadable chat doesn't hide other callers' projects.
 const CallerShell = Schema.Struct({ ...Shell.fields, threads: Schema.Array(Schema.Unknown) });
 const threadIdOf = (thread: unknown) =>
-  typeof thread === "object" && thread !== null && "id" in thread ? thread.id : undefined;
+  Predicate.hasProperty(thread, "id") ? thread.id : undefined;
 const isShellThread = Schema.is(ShellThread);
 const callerProject = (thread: unknown) =>
   isShellThread(thread) && thread.projectId.trim() ? thread.projectId : undefined;
@@ -220,13 +221,14 @@ export const connect = Effect.fnUntraced(function* <E, R>(
         HttpClientRequest.setHeader("x-t3-orchestration-protocol", ORCHESTRATION_PROTOCOL),
       ),
     );
+  const scopedHttp = HttpClient.withScope(http);
   const request = (request: HttpClientRequest.HttpClientRequest) =>
-    Effect.flatMap(prepare(request), http.execute);
+    Effect.flatMap(prepare(request), scopedHttp.execute);
 
   // A rejected status leaves its body unread. Close it when the shell lookup
   // ends, even if the server is still sending the error response.
   const shellResponse = prepare(HttpClientRequest.get("/api/orchestration/shell")).pipe(
-    Effect.flatMap(HttpClient.withScope(http).execute),
+    Effect.flatMap(scopedHttp.execute),
   );
   const shell = shellResponse.pipe(
     Effect.flatMap(HttpClientResponse.schemaBodyJson(Shell)),
@@ -275,6 +277,7 @@ export const connect = Effect.fnUntraced(function* <E, R>(
   const open = Effect.gen(function* () {
     const { ticket } = yield* request(HttpClientRequest.post("/api/auth/websocket-ticket")).pipe(
       Effect.flatMap(HttpClientResponse.schemaBodyJson(Schema.Struct({ ticket: Schema.String }))),
+      Effect.scoped,
     );
     const url = new URL("/ws", origin.replace(/^http/, "ws"));
     url.searchParams.set("wsTicket", ticket);
@@ -296,11 +299,11 @@ export const connect = Effect.fnUntraced(function* <E, R>(
   const call = <A, E>(
     run: (client: RpcClient.FromGroup<typeof Methods>, commandId: string) => Effect.Effect<A, E>,
   ) =>
-    open.pipe(
-      Effect.flatMap((client) => run(client, crypto.randomUUID())),
-      Effect.scoped,
-      Effect.timeout("30 seconds"),
-    );
+    Effect.gen(function* () {
+      const client = yield* open;
+      const commandId = yield* Effect.sync(() => crypto.randomUUID());
+      return yield* run(client, commandId);
+    }).pipe(Effect.scoped, Effect.timeout("30 seconds"));
 
   return { request, shell, callerProjects, open, call };
 });
@@ -309,6 +312,7 @@ export const connect = Effect.fnUntraced(function* <E, R>(
 export const programConnection = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const tokenFile = yield* Config.String(TOKEN_FILE_ENV);
+  const origin = yield* Config.String(ORIGIN_ENV);
   // The launcher renews it.
-  return yield* connect(yield* Config.String(ORIGIN_ENV), fs.readFileString(tokenFile));
+  return yield* connect(origin, fs.readFileString(tokenFile));
 });

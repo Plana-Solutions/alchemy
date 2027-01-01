@@ -10,12 +10,17 @@ export const useRuntimeProbe = Effect.fn(function* (project: string, manifest: s
   const file = path.join(project, "src", "Foreman.ts");
   const log = path.join(project, "extension.log");
   const source = yield* fs.readFileString(file);
+  const withImport = `import * as NodeServices from "@effect/platform-node/NodeServices";\n${source}`;
   yield* fs.writeFileString(
     file,
-    source.replace(
+    withImport.replace(
       "    brand:",
       () =>
-        `    runtime: await T3Code.readRuntime(${JSON.stringify(path.resolve(manifest))}),
+        `    runtime: await Effect.runPromise(
+      T3Code.readRuntime(${JSON.stringify(path.resolve(manifest))}).pipe(
+        Effect.provide(NodeServices.layer),
+      ),
+    ),
     agentEnv: { T3_RUNTIME_PROBE: ${JSON.stringify(log)} },
     brand:`,
     ),

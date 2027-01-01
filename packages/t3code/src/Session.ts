@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as Schema from "effect/Schema";
 import { SESSION_HEADER, type PERMISSIONS } from "./internal/AppDirectory.ts";
 
 /** What a browser may do, by T3 Code's own names. A later release can add some. */
@@ -31,8 +32,16 @@ export interface Session {
  * })
  * ```
  */
-export const session: Effect.Effect<Session, never, HttpServerRequest> = Effect.map(
+const SessionSchema = Schema.fromJsonString(
+  Schema.Struct({
+    id: Schema.String,
+    permissions: Schema.Array(Schema.String),
+  }),
+);
+
+export const session: Effect.Effect<Session, never, HttpServerRequest> = Effect.flatMap(
   HttpServerRequest,
   // The bootstrap refuses requests the gateway didn't make, so this is the gateway's own JSON.
-  (request) => JSON.parse(request.headers[SESSION_HEADER]!) as Session,
+  (request) =>
+    Schema.decodeEffect(SessionSchema)(request.headers[SESSION_HEADER] ?? "").pipe(Effect.orDie),
 );

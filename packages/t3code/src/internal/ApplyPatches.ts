@@ -5,9 +5,9 @@ import * as Effect from "effect/Effect";
 import { rolldown } from "rolldown";
 import type { ProviderSpec } from "../Provider.ts";
 import type { WorkspacePolicy } from "../Workspace.ts";
-import { configureDrivers, type BuiltIn } from "./BuiltIns.ts";
+import { configureDrivers, validateDrivers, type BuiltIn } from "./BuiltIns.ts";
 import { patchClient } from "./PatchClient.ts";
-import { patchProviders } from "./ProviderPatches.ts";
+import { patchProviders, validateProviders } from "./ProviderPatches.ts";
 import { patchWorkspaces } from "./WorkspacePatches.ts";
 
 export interface PatchOptions {
@@ -57,14 +57,23 @@ export async function extendServer(root: string, entry: string): Promise<void> {
 }
 
 /**
+ * Validate `PatchOptions` before cloning upstream source or writing files.
+ */
+export function validatePatchOptions(options: PatchOptions = {}): void {
+  if (options.providers?.length && options.exclude?.includes("acpRegistry")) {
+    throw new Error("ACP providers require the acpRegistry driver");
+  }
+  validateDrivers(options.exclude ?? [], options.providers ?? []);
+  validateProviders(options.providers ?? []);
+}
+
+/**
  * Apply the SDK's client, driver, provider, workspace, and server-extension
  * transforms to a T3 Code source checkout at `root`. Shared by `buildRuntime`
  * and `scripts/check-upstream.ts` so both exercise the exact same code paths.
  */
 export async function applyAllPatches(root: string, options: PatchOptions = {}): Promise<void> {
-  if (options.providers?.length && options.exclude?.includes("acpRegistry")) {
-    throw new Error("ACP providers require the acpRegistry driver");
-  }
+  validatePatchOptions(options);
   if (options.client !== false) {
     await Effect.runPromise(
       patchClient(path.join(root, "apps/web")).pipe(Effect.provide(NodeServices.layer)),

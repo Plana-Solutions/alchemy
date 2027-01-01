@@ -8,6 +8,9 @@
 
 import assert from "node:assert/strict";
 import * as cp from "node:child_process";
+import * as fsSync from "node:fs";
+import * as os from "node:os";
+import * as nodePath from "node:path";
 import { after, before, describe, test } from "node:test";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Config from "effect/Config";
@@ -22,12 +25,30 @@ import {
   overlaySource,
   patchProviders,
 } from "../../src/internal/ProviderPatches.ts";
+import { RUNTIME_VERSION } from "../../src/internal/Releases.ts";
 import { acpLocalAgent, acpRegistryAgent } from "../../src/Provider.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, NodeServices.NodeServices>) =>
   Effect.runPromise(effect.pipe(Effect.provide(NodeServices.layer)));
 
-/** Read a file from the T3 0.1.17 git tag without checking it out. */
+const upstreamCheckout = process.env.T3_SOURCE ?? nodePath.join(os.homedir(), "t3code");
+const hasUpstreamCheckout = fsSync.existsSync(nodePath.join(upstreamCheckout, ".git"));
+
+const FALLBACK_HYDRATION_SOURCE = `import { ProviderInstanceId, type ProviderInstanceConfigMap } from "@t3tools/contracts";
+import { BUILT_IN_DRIVERS, type BuiltInDriversEnv } from "./builtInDrivers.ts";
+
+export function deriveProviderInstanceConfigMap(merged: Record<string, any>): ProviderInstanceConfigMap {
+  for (const driver of BUILT_IN_DRIVERS) {
+    if (driver.metadata.hasDefaultInstance === false) continue;
+    const instanceId = defaultInstanceIdForDriver(driver.driverKind);
+    if (instanceId in merged) continue;
+    merged[instanceId] = { driver: driver.driverKind };
+  }
+  return merged as ProviderInstanceConfigMap;
+}
+`;
+
+/** Read a file from the pinned T3 git tag without checking it out. */
 const showUpstream = Effect.fn(function* (relPath: string) {
   const path = yield* Path.Path;
   const source = yield* Config.String("T3_SOURCE").pipe(
@@ -36,11 +57,13 @@ const showUpstream = Effect.fn(function* (relPath: string) {
     ),
   );
   return yield* Effect.sync(() =>
-    cp.execFileSync("git", ["-C", source, "show", `v0.1.17:${relPath}`], { encoding: "utf8" }),
+    cp.execFileSync("git", ["-C", source, "show", `v${RUNTIME_VERSION}:${relPath}`], {
+      encoding: "utf8",
+    }),
   );
 });
 
-/** Write the real upstream hydration file into a fresh fake tree under `dir`. */
+/** Write the upstream hydration file into a fresh fake tree under `dir`. */
 const makeTree = Effect.fn(function* (dir: string, overrides: Record<string, string> = {}) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -48,7 +71,8 @@ const makeTree = Effect.fn(function* (dir: string, overrides: Record<string, str
   yield* fs.makeDirectory(path.dirname(file), { recursive: true });
   yield* fs.writeFileString(
     file,
-    overrides[HYDRATION_FILE] ?? (yield* showUpstream(HYDRATION_FILE)),
+    overrides[HYDRATION_FILE] ??
+      (hasUpstreamCheckout ? yield* showUpstream(HYDRATION_FILE) : FALLBACK_HYDRATION_SOURCE),
   );
 });
 
@@ -166,7 +190,7 @@ describe("overlaySource", () => {
 // Anchor existence against real upstream
 // ---------------------------------------------------------------------------
 
-describe("hydration patch anchors exist in T3 0.1.17 upstream", () => {
+describe("hydration patch anchors exist in T3 upstream", { skip: !hasUpstreamCheckout }, () => {
   let hydrationText: string;
   before(async () => {
     hydrationText = await run(showUpstream(HYDRATION_FILE));

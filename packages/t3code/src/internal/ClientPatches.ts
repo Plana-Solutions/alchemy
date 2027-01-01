@@ -68,7 +68,7 @@ const after = (file: string, find: string, insert: string) => ({
 export const patches: ReadonlyArray<Patch> = [
   {
     id: "load-ui",
-    why: "Load the product's UI module before T3's modules evaluate: they read the brand and the settings tables once.",
+    why: "Load the product's UI module before T3's modules evaluate: they read the brand and the settings tables once. Remove when T3 Code exposes a pre-boot plugin or UI module hook.",
     edits: [
       before(
         "bootstrap.ts",
@@ -84,7 +84,7 @@ export const patches: ReadonlyArray<Patch> = [
   },
   {
     id: "boot-report",
-    why: "The page of an app that fails to start asks for a report to the T3 team, which can't help with a modified build.",
+    why: "The page of an app that fails to start asks for a report to the T3 team, which can't help with a modified build. Remove when T3 Code hides upstream bug-report links for branded derivatives.",
     edits: [
       before(
         "lib/bootError.ts",
@@ -117,7 +117,7 @@ export const patches: ReadonlyArray<Patch> = [
   },
   {
     id: "connect-host",
-    why: "Give the product's UI T3's projects, threads, connection and actions once the router exists.",
+    why: "Give the product's UI T3's projects, threads, connection and actions once the router exists. Remove when T3 Code exposes a public host/router bridge for web extensions.",
     edits: [
       before(
         "main.tsx",
@@ -129,7 +129,7 @@ export const patches: ReadonlyArray<Patch> = [
   },
   {
     id: "brand-name",
-    why: "Every name T3 shows derives from the branding its desktop shell can inject. The web has no such hook.",
+    why: "Every name T3 shows derives from the branding its desktop shell can inject. The web has no such hook. Remove when T3 Code reads web app branding from server/runtime configuration.",
     edits: [
       before(
         "branding.ts",
@@ -150,7 +150,7 @@ export const patches: ReadonlyArray<Patch> = [
   },
   {
     id: "brand-mark",
-    why: "T3 Code's trademark policy has derivatives replace the wordmark and say they are unofficial.",
+    why: "T3 Code's trademark policy has derivatives replace the wordmark and say they are unofficial. Remove when T3 Code supports custom wordmarks and derivative notices natively.",
     edits: [
       before(
         "components/T3Wordmark.tsx",
@@ -206,7 +206,7 @@ export const patches: ReadonlyArray<Patch> = [
   },
   {
     id: "settings-pages",
-    why: "T3 builds its settings navigation, breadcrumb, search and command palette from these tables.",
+    why: "T3 builds its settings navigation, breadcrumb, search and command palette from these tables. Remove when T3 Code provides a settings-page extension registry.",
     edits: [
       before(
         "components/settings/settingsSearch.ts",
@@ -252,7 +252,7 @@ export const patches: ReadonlyArray<Patch> = [
   },
   {
     id: "sidebar-slots",
-    why: "Draw the product's navigation beside T3's thread list without replacing the list, which owns T3's thread shortcuts.",
+    why: "Draw the product's navigation beside T3's thread list without replacing the list, which owns T3's thread shortcuts. Remove when T3 Code provides sidebar extension slots.",
     edits: [
       before(
         "components/Sidebar.tsx",
@@ -273,7 +273,7 @@ export const patches: ReadonlyArray<Patch> = [
   },
   {
     id: "commands",
-    why: "T3 builds its command palette in one component, from an array that nothing else can add to.",
+    why: "T3 builds its command palette in one component, from an array that nothing else can add to. Remove when T3 Code supports registering custom command palette items.",
     edits: [
       before(
         "components/CommandPalette.tsx",
@@ -290,7 +290,7 @@ export const patches: ReadonlyArray<Patch> = [
   },
   {
     id: "chat-header",
-    why: "A chat's title bar has no place for anything else. T3 ends it with a status of its own, so the product's follows that.",
+    why: "A chat's title bar has no place for anything else. T3 ends it with a status of its own, so the product's follows that. Remove when T3 Code exposes a chat header slot.",
     edits: [
       before(
         "components/chat/ChatHeader.tsx",
@@ -311,7 +311,7 @@ export const patches: ReadonlyArray<Patch> = [
   },
   {
     id: "chat-panel",
-    why: "T3 draws the panel beside a chat with a switch over its own kinds of tabs. Opening, naming and closing a tab need no edit.",
+    why: "T3 draws the panel beside a chat with a switch over its own kinds of tabs. Opening, naming and closing a tab need no edit. Remove when T3 Code supports custom right-panel tabs.",
     edits: [
       before(
         "components/chat/RightPanelSurfaceContent.tsx",
@@ -337,7 +337,7 @@ export const patches: ReadonlyArray<Patch> = [
   },
   {
     id: "desktop-theme",
-    why: "In the desktop app, T3 takes its themes from the app's own server, which would replace the product's colors with T3's.",
+    why: "In the desktop app, T3 takes its themes from the app's own server, which would replace the product's colors with T3's. Remove when T3 Code merges environment themes from connected servers.",
     edits: [
       before(
         "state/server.ts",

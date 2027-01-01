@@ -1,8 +1,11 @@
-<!-- Written by scripts/patch-record.ts. Edit src/internal/ClientPatches.ts instead. -->
+<!-- Written by scripts/patch-record.ts. Edit src/internal/ClientPatches.ts or upstream/record.ts instead. -->
 
 # Changes to T3 Code
 
-Every change this package makes to T3 Code's source. All of them are in its web client, under `apps/web/src`. The server is the official release, and an app without a `brand` runs the official client too.
+Every change this package makes to T3 Code's source.
+
+- **Official server (default):** The server is the official release. An app without a `brand` runs the official web client too; a branded app applies the web client edits and overlay under `apps/web/src` below.
+- **Custom runtime (`buildRuntime`, 0.1.17 linux-x64):** Applies the web client changes plus optional server, driver, provider, and workspace patches listed under [Custom runtime edits](#custom-runtime-edits).
 
 | T3 Code | Built from | Files in the package |
 | --- | --- | --- |
@@ -13,11 +16,11 @@ Most of those files hold the official code. Our edits move shared modules to oth
 
 A product's name replaces "T3 Code" in the client's text when the app starts. 19 messages keep it, because they are about T3 Code itself: the usage data it collects, its phone and desktop apps, and its team. T3 Code's icon stays where the settings show its GitHub app.
 
-## Edits
+## Web client edits
 
 ### load-ui
 
-Load the product's UI module before T3's modules evaluate: they read the brand and the settings tables once.
+Load the product's UI module before T3's modules evaluate: they read the brand and the settings tables once. Remove when T3 Code exposes a pre-boot plugin or UI module hook.
 
 `bootstrap.ts`
 
@@ -34,7 +37,7 @@ Load the product's UI module before T3's modules evaluate: they read the brand a
 
 ### boot-report
 
-The page of an app that fails to start asks for a report to the T3 team, which can't help with a modified build.
+The page of an app that fails to start asks for a report to the T3 team, which can't help with a modified build. Remove when T3 Code hides upstream bug-report links for branded derivatives.
 
 `lib/bootError.ts`
 
@@ -67,7 +70,7 @@ The page of an app that fails to start asks for a report to the T3 team, which c
 
 ### connect-host
 
-Give the product's UI T3's projects, threads, connection and actions once the router exists.
+Give the product's UI T3's projects, threads, connection and actions once the router exists. Remove when T3 Code exposes a public host/router bridge for web extensions.
 
 `main.tsx`
 
@@ -83,7 +86,7 @@ Give the product's UI T3's projects, threads, connection and actions once the ro
 
 ### brand-name
 
-Every name T3 shows derives from the branding its desktop shell can inject. The web has no such hook.
+Every name T3 shows derives from the branding its desktop shell can inject. The web has no such hook. Remove when T3 Code reads web app branding from server/runtime configuration.
 
 `branding.ts`
 
@@ -104,7 +107,7 @@ Every name T3 shows derives from the branding its desktop shell can inject. The 
 
 ### brand-mark
 
-T3 Code's trademark policy has derivatives replace the wordmark and say they are unofficial.
+T3 Code's trademark policy has derivatives replace the wordmark and say they are unofficial. Remove when T3 Code supports custom wordmarks and derivative notices natively.
 
 `components/T3Wordmark.tsx`
 
@@ -169,7 +172,7 @@ T3 Code's trademark policy has derivatives replace the wordmark and say they are
 
 ### settings-pages
 
-T3 builds its settings navigation, breadcrumb, search and command palette from these tables.
+T3 builds its settings navigation, breadcrumb, search and command palette from these tables. Remove when T3 Code provides a settings-page extension registry.
 
 `components/settings/settingsSearch.ts`
 
@@ -220,7 +223,7 @@ T3 builds its settings navigation, breadcrumb, search and command palette from t
 
 ### sidebar-slots
 
-Draw the product's navigation beside T3's thread list without replacing the list, which owns T3's thread shortcuts.
+Draw the product's navigation beside T3's thread list without replacing the list, which owns T3's thread shortcuts. Remove when T3 Code provides sidebar extension slots.
 
 `components/Sidebar.tsx`
 
@@ -243,7 +246,7 @@ Draw the product's navigation beside T3's thread list without replacing the list
 
 ### commands
 
-T3 builds its command palette in one component, from an array that nothing else can add to.
+T3 builds its command palette in one component, from an array that nothing else can add to. Remove when T3 Code supports registering custom command palette items.
 
 `components/CommandPalette.tsx`
 
@@ -259,7 +262,7 @@ T3 builds its command palette in one component, from an array that nothing else 
 
 ### chat-header
 
-A chat's title bar has no place for anything else. T3 ends it with a status of its own, so the product's follows that.
+A chat's title bar has no place for anything else. T3 ends it with a status of its own, so the product's follows that. Remove when T3 Code exposes a chat header slot.
 
 `components/chat/ChatHeader.tsx`
 
@@ -279,7 +282,7 @@ A chat's title bar has no place for anything else. T3 ends it with a status of i
 
 ### chat-panel
 
-T3 draws the panel beside a chat with a switch over its own kinds of tabs. Opening, naming and closing a tab need no edit.
+T3 draws the panel beside a chat with a switch over its own kinds of tabs. Opening, naming and closing a tab need no edit. Remove when T3 Code supports custom right-panel tabs.
 
 `components/chat/RightPanelSurfaceContent.tsx`
 
@@ -304,7 +307,7 @@ T3 draws the panel beside a chat with a switch over its own kinds of tabs. Openi
 
 ### desktop-theme
 
-In the desktop app, T3 takes its themes from the app's own server, which would replace the product's colors with T3's.
+In the desktop app, T3 takes its themes from the app's own server, which would replace the product's colors with T3's. Remove when T3 Code merges environment themes from connected servers.
 
 `state/server.ts`
 
@@ -318,7 +321,7 @@ In the desktop app, T3 takes its themes from the app's own server, which would r
 +    if (config.environmentThemes !== undefined) return withAlchemyTheme(config.environmentThemes);
 ```
 
-## Files we add
+## Web client files we add
 
 | File | What it is for |
 | --- | --- |
@@ -337,3 +340,42 @@ In the desktop app, T3 takes its themes from the app's own server, which would r
 | `routes/_chat.settings.x.$.tsx` | The product's settings pages, at `/settings/x/<id>`. |
 | `routes/_chat.x.$.tsx` | The product's pages, at `/x/<id>`. |
 | `alchemy/protocol.ts` | A copy of `src/internal/Protocol.ts`, the contract between T3 Code's page and the product's UI. |
+
+## Custom runtime edits
+
+Applied only when building a custom server with `buildRuntime` (shared with `scripts/check-upstream.ts` via `src/internal/ApplyPatches.ts`).
+
+### exclude-drivers (`src/internal/BuiltIns.ts`)
+
+Filter excluded built-in drivers out of the server, usage, client, and persisted-hydration registries and update default enabled instances without deleting saved settings. Remove when T3 Code supports disabling built-in drivers via server configuration.
+
+- `packages/contracts/src/settings.ts`
+- `apps/server/src/provider/builtInDrivers.ts`
+- `packages/client-runtime/src/providerClients.ts`
+- `apps/server/src/provider/ProviderInstanceRegistryHydration.ts`
+
+### acp-providers (`src/internal/ProviderPatches.ts`)
+
+Seed named ACP registry/local provider instances on startup while letting persisted user overrides win. Remove when T3 Code supports declaring pre-seeded ACP provider instances via server configuration.
+
+- `apps/server/src/provider/ProviderInstanceRegistryHydration.ts` (edited)
+- `apps/server/src/provider/alchemyProviders.ts` (added)
+
+### workspace-policy-isolated (`src/internal/WorkspacePatches.ts`)
+
+Route non-Scratch root launches to a fresh worktree from "<baseRef>", bypassing per-project settings. Remove when T3 Code accepts a server-wide default workspace strategy for root thread launches.
+
+- `apps/server/src/orchestration-v2/ThreadLaunchService.ts`
+
+### workspace-policy-shared (`src/internal/WorkspacePatches.ts`)
+
+Route non-Scratch root launches to the shared worktree at "<path>", bypassing per-project settings. Remove when T3 Code accepts a server-wide default workspace strategy for root thread launches.
+
+- `apps/server/src/orchestration-v2/ThreadLaunchService.ts`
+
+### server-extension (`src/internal/ApplyPatches.ts`)
+
+Bundle a product `ServerExtension` module and acquire/release its lifecycle hook inside T3's server Effect scope after acquiring home. Remove when T3 Code supports external server startup/shutdown hooks natively.
+
+- `apps/server/src/server.ts` (edited)
+- `apps/server/src/alchemy-extension.mjs` (added)

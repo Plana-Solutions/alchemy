@@ -33,20 +33,20 @@ const SCRATCH_NORMALIZE_FIND = `      // Scratch has no Git repository. Normaliz
           ? { ...request, workspaceStrategy: { type: "root" } }
           : request;`;
 
-/** Builds the replacement block that injects `strategy` before Scratch normalisation. */
+/** Builds the replacement block that applies `strategy` to non-Scratch root launches. */
 function injectPolicyReplace(strategyLiteral: string): string {
-  return `      // Apply product workspace policy before Scratch normalisation; preserve explicit non-root choices.
-      const policyApplied: typeof request =
-        request.workspaceStrategy.type === "root"
-          ? { ...request, workspaceStrategy: ${strategyLiteral} }
-          : request;
-      // Scratch has no Git repository. Normalize before folder allocation so
-      // durable preparation and retries use the thread's own Scratch folder.
+  return `      // Scratch has no Git repository. Keep Scratch projects in their own folder
+      // even when a product sets a default workspace policy, and preserve explicit
+      // non-root choices from callers.
       const input: ThreadLaunchInput =
-        policyApplied.workspaceStrategy.type === "worktree" &&
-        (yield* managedFolders.isScratchProject(policyApplied.projectId))
-          ? { ...policyApplied, workspaceStrategy: { type: "root" } }
-          : policyApplied;`;
+        request.workspaceStrategy.type === "root"
+          ? (yield* managedFolders.isScratchProject(request.projectId))
+            ? request
+            : { ...request, workspaceStrategy: ${strategyLiteral} }
+          : request.workspaceStrategy.type === "worktree" &&
+              (yield* managedFolders.isScratchProject(request.projectId))
+            ? { ...request, workspaceStrategy: { type: "root" } }
+            : request;`;
 }
 
 /**
@@ -63,7 +63,7 @@ export function serverPatchesFor(policy: WorkspacePolicy): ReadonlyArray<ServerP
       return [
         {
           id: "workspace-policy-isolated",
-          why: `Route root launches to a fresh worktree from "${policy.baseRef}", bypassing per-project settings.`,
+          why: `Route non-Scratch root launches to a fresh worktree from "${policy.baseRef}", bypassing per-project settings. Remove when T3 Code accepts a server-wide default workspace strategy for root thread launches.`,
           edits: [
             {
               file: LAUNCH_FILE,
@@ -78,7 +78,7 @@ export function serverPatchesFor(policy: WorkspacePolicy): ReadonlyArray<ServerP
       return [
         {
           id: "workspace-policy-shared",
-          why: `Route root launches to the shared worktree at "${policy.path}", bypassing per-project settings.`,
+          why: `Route non-Scratch root launches to the shared worktree at "${policy.path}", bypassing per-project settings. Remove when T3 Code accepts a server-wide default workspace strategy for root thread launches.`,
           edits: [
             {
               file: LAUNCH_FILE,

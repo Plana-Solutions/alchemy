@@ -14,6 +14,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import { API_PATH, GATEWAY_TOKEN_HEADER, SESSION_HEADER } from "./AppDirectory.ts";
 import { IDENTITY_PATH, type Identity } from "./Protocol.ts";
@@ -130,20 +131,22 @@ const programUrl = (url: string) => {
   return rest.startsWith("/") ? rest : `/${rest}`;
 };
 
-const sessionOf = (body: string): string | null | undefined => {
-  try {
-    const state = JSON.parse(body) as {
-      readonly authenticated: boolean;
-      readonly sessionId?: string;
-      readonly permissions?: ReadonlyArray<string>;
-    };
-    return state.authenticated
-      ? JSON.stringify({ id: state.sessionId, permissions: state.permissions ?? [] })
-      : null;
-  } catch {
-    return undefined;
-  }
-};
+const SessionPayload = Schema.fromJsonString(
+  Schema.Struct({
+    authenticated: Schema.Boolean,
+    sessionId: Schema.optional(Schema.String),
+    permissions: Schema.String.pipe(Schema.Array, Schema.optional),
+  }),
+);
+
+const sessionOf = (body: string): string | null | undefined =>
+  Option.match(Schema.decodeOption(SessionPayload)(body), {
+    onNone: () => undefined,
+    onSome: (state) =>
+      state.authenticated
+        ? JSON.stringify({ id: state.sessionId, permissions: state.permissions ?? [] })
+        : null,
+  });
 
 /**
  * T3's record of the browser's session as JSON, `null` when it has none, or
@@ -288,6 +291,8 @@ const onRequest = (options: GatewayOptions, agent: http.Agent) =>
         port: target.port,
         path: target.path,
         method: request.method,
+        // Node accepts a flat [name, value, ...] array for rawHeaders at runtime,
+        // but @types/node's OutgoingHttpHeaders omits string[] from its union.
         headers: [
           ...target.headers.flat(),
           ...(chunked ? ["Transfer-Encoding", "chunked"] : []),
@@ -374,7 +379,11 @@ export const serveGateway = (options: GatewayOptions) =>
         const scope = connections.get(socket);
         if (scope === undefined) return void socket.destroy();
         // One bad request must not end the process that T3 and its agents run under.
-        const safe = Effect.catchDefect(handler, () => Effect.sync(() => void socket.destroy()));
+        const safe = Effect.catchDefect(handler, (defect) =>
+          Effect.logError("Gateway request handler crashed", defect).pipe(
+            Effect.andThen(Effect.sync(() => void socket.destroy())),
+          ),
+        );
         Fiber.runIn(Effect.runFork(safe), scope);
       };
       const [handle, upgrade] = [onRequest(options, agent), onUpgrade(options)];

@@ -15,7 +15,9 @@ import { baseFiles, resolveProduct, writeFiles } from "../src/internal/Product.t
 import { readRuntime } from "../src/Runtime.ts";
 import * as Workspace from "../src/Workspace.ts";
 
-const runtime = await readRuntime(process.argv[2]!);
+const runtime = await Effect.runPromise(
+  readRuntime(process.argv[2]!).pipe(Effect.provide(NodeServices.layer)),
+);
 const name = "t3-runtime-" + randomUUID();
 const context = await fs.mkdtemp(path.join(os.tmpdir(), "t3-image-"));
 const docker = (...args: string[]) =>
@@ -92,7 +94,10 @@ try {
       await delay(500);
     }
     const log = docker("exec", name, "cat", "/data/probe.log");
-    assert.equal(log.split("\n").filter((line) => line === "start 0.1.17").length, attempt);
+    assert.equal(
+      log.split("\n").filter((line) => line === `start ${runtime.version}`).length,
+      attempt,
+    );
     if (attempt === 1) {
       cli("git", "init", "-b", "main", "/data/project");
       cli(

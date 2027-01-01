@@ -28,9 +28,9 @@ Source-built T3 runtimes support excluding built-in drivers, seeding named ACP p
 
 ## Invariants
 
-- Excluding built-in drivers removes them from server, usage, client, and persisted hydration registries without deleting saved settings (`scripts/test-runtime.ts`, `scripts/test-runtime-image.ts`).
-- Pinned ACP providers seed cleanly while preserving user overrides (`test/internal/ProviderPatches.test.ts`, `packages/integration-tests/test/T3Code/Nanocode.spec.ts`).
-- Isolated and shared workspace policies override only default `root` launches and preserve explicit caller choices (`test/internal/WorkspacePatches.test.ts`, `test/Workspace.test.ts`).
+- Excluding built-in drivers removes them from server, usage, client, and persisted hydration registries without deleting saved settings (`test/internal/BuiltIns.test.ts`, `scripts/test-runtime.ts`, `scripts/test-runtime-image.ts`).
+- Pinned ACP providers seed cleanly while preserving user overrides (`test/internal/ProviderPatches.test.ts`, `scripts/test-runtime-image.ts`).
+- Isolated and shared workspace policies override only non-Scratch default `root` launches, keep Scratch projects in their own folder, and preserve explicit caller choices (`test/internal/WorkspacePatches.test.ts`, `test/Workspace.test.ts`).
 - Server extensions start and finalize once in T3's Effect scope (`scripts/test-runtime.ts`, `packages/integration-tests/test/T3Code/RuntimeDeployment.test.ts`).
 
 ## Where to look

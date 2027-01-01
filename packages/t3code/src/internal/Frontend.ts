@@ -207,5 +207,6 @@ export const serveFrontend = Effect.fn(function* (options: {
       for (const watcher of watchers) watcher.end();
     }),
   );
-  return { fingerprint: fingerprintOf(publicKey) };
+  const fingerprint = yield* Effect.sync(() => fingerprintOf(publicKey));
+  return { fingerprint };
 });

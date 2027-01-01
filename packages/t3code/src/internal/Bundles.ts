@@ -39,7 +39,8 @@ const own = Effect.fnUntraced(function* (module: string, name: string) {
   const entry = fileURLToPath(
     new URL(`./${module}${moduleExtension(import.meta.url)}`, import.meta.url),
   );
-  const { input, output } = node(entry, yield* findCwdForBundle(entry), name);
+  const cwd = yield* findCwdForBundle(entry);
+  const { input, output } = node(entry, cwd, name);
   const single: BundleOptions = { input, output: { ...output, codeSplitting: false } };
   return single;
 });
@@ -49,7 +50,8 @@ export const relayBundle = own("Relay", "relay.mjs");
 
 /** The product's server program behind the bootstrap that serves it. */
 export const programBundle = Effect.fn(function* (entry: string) {
-  const { input, output } = node(entry, yield* findCwdForBundle(entry), PROGRAM_ENTRY);
+  const cwd = yield* findCwdForBundle(entry);
+  const { input, output } = node(entry, cwd, PROGRAM_ENTRY);
   const virtualEntry = yield* Bundle.virtualEntryPlugin;
   return {
     input: {
@@ -165,14 +167,16 @@ document.head.append(style);`,
 
 /** The product's browser module, which T3's patched client imports. */
 export const uiBundle = Effect.fn(function* (entry: string) {
+  const cwd = yield* findCwdForBundle(entry);
+  const path = yield* Path.Path;
   return {
     input: {
       input: { index: entry },
-      cwd: yield* findCwdForBundle(entry),
+      cwd,
       platform: "browser",
       transform: { jsx: { runtime: "automatic", development: false } },
       moduleTypes: { ".svg": "dataurl", ".png": "dataurl", ".css": "js" },
-      plugins: [sharedModules, styles(yield* Path.Path)],
+      plugins: [sharedModules, styles(path)],
     },
     output: {
       format: "esm",

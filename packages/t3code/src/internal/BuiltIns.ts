@@ -15,6 +15,24 @@ const drivers = [
 ] as const;
 export type BuiltIn = (typeof drivers)[number];
 
+/**
+ * Validate driver exclusion and provider replacement options before touching the
+ * filesystem or cloning upstream source.
+ */
+export function validateDrivers(
+  excluded: readonly BuiltIn[],
+  providers: readonly { readonly id: string; readonly enabled: boolean }[],
+) {
+  for (const id of excluded) {
+    if (!drivers.includes(id)) throw new Error(`Unknown T3 driver: ${id}`);
+  }
+  for (const { id } of providers) {
+    if (drivers.some((driver) => driver === id && !excluded.includes(driver))) {
+      throw new Error(`Exclude the built-in ${id} before replacing it`);
+    }
+  }
+}
+
 /** Exclude a driver from both registries, including usage probes and persisted
  * settings. Keep the settings on disk in case the product enables it again. */
 export async function configureDrivers(
@@ -22,10 +40,8 @@ export async function configureDrivers(
   excluded: readonly BuiltIn[],
   providers: readonly { readonly id: string; readonly enabled: boolean }[],
 ) {
+  validateDrivers(excluded, providers);
   if (excluded.length === 0 && providers.length === 0) return;
-  for (const id of excluded) {
-    if (!drivers.includes(id)) throw new Error(`Unknown T3 driver: ${id}`);
-  }
   const ids = JSON.stringify([...new Set(excluded)].sort());
   const edit = async (file: string, edits: [string, string][]) => {
     const target = path.join(root, file);
@@ -42,9 +58,6 @@ export async function configureDrivers(
     (id) => !excluded.some((driver) => driver === id),
   );
   for (const { id, enabled } of providers) {
-    if (drivers.some((driver) => driver === id && !excluded.includes(driver))) {
-      throw new Error(`Exclude the built-in ${id} before replacing it`);
-    }
     if (enabled) defaults.push(id);
   }
   await edit("packages/contracts/src/settings.ts", [

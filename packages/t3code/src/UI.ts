@@ -71,6 +71,7 @@ export type {
 } from "./internal/Protocol.ts";
 
 const bridge = (): Bridge =>
+  // globalThis has no index signature for BRIDGE_GLOBAL; avoid declare global (TS7 shadowing rule).
   (globalThis as unknown as Record<typeof BRIDGE_GLOBAL, Bridge>)[BRIDGE_GLOBAL];
 
 /**
@@ -135,13 +136,23 @@ export type Services = Client | HttpClient;
 /** T3's router starts after the product's layers are built. */
 const connectedHost: Effect.Effect<Host> = Effect.sync(() => bridge().host()).pipe(
   Effect.flatMap(Effect.fromNullishOr),
-  Effect.retry(Schedule.spaced("20 millis")),
+  // Bounded to ~15s (matching T3's UI startup timeout) so a detached host never loops forever.
+  Effect.retry({ schedule: Schedule.spaced("20 millis"), times: 750 }),
   Effect.orDie,
 );
 
 const ask = <A>(run: (host: Host) => Promise<HostResult<A>>): Effect.Effect<A, T3Error> =>
   connectedHost.pipe(
-    Effect.flatMap((host) => Effect.promise(() => run(host))),
+    Effect.flatMap((host) =>
+      Effect.tryPromise({
+        try: () => run(host),
+        catch: (cause) =>
+          new T3Error({
+            reason: "failed",
+            message: cause instanceof Error ? cause.message : String(cause),
+          }),
+      }),
+    ),
     Effect.flatMap((result) =>
       result.ok
         ? Effect.succeed(result.value)
@@ -167,7 +178,16 @@ const fetchFromDesktop = async (input: RequestInfo | URL, init?: RequestInit) =>
   const { origin, headers } = exit.value;
   // Keep the same signal through fetch, even if the caller reused init during the wait.
   const options = init?.signal === signal ? init : { ...init, signal };
-  const request = new Request(origin + url.pathname + url.search, options);
+  const target = origin + url.pathname + url.search;
+  const request =
+    input instanceof Request
+      ? new Request(target, {
+          method: input.method,
+          headers: input.headers,
+          body: input.body,
+          ...options,
+        })
+      : new Request(target, options);
   for (const [name, value] of Object.entries(headers)) request.headers.set(name, value);
   return fetch(request);
 };
@@ -241,6 +261,7 @@ export const useStream = <A>(stream: Stream.Stream<A, never, Services>): A | und
 export interface Action<Args extends ReadonlyArray<unknown>, E> {
   /** Starts the Effect. A run still going is interrupted. */
   readonly run: (...args: Args) => void;
+  /** Whether an invocation of {@link run} is currently in flight. */
   readonly pending: boolean;
   /** Why the last run failed. A defect is reported as an `Error`. */
   readonly error: E | Error | null;
@@ -420,10 +441,15 @@ export const chatPanel = <E = never, R = never>(
 ): ChatPanel<E, R> => ({ kind: "chatPanel", id: checkId(id), label: options.label, component });
 
 export interface Options<R = never> {
+  /** Custom pages added under T3 Code's Settings view. */
   readonly settings?: ReadonlyArray<SettingsPage<unknown, R>>;
+  /** Custom sections rendered above or below the sidebar thread list. */
   readonly sidebar?: ReadonlyArray<SidebarSection<unknown, R>>;
+  /** Full-page product routes mounted at `/x/<id>`. */
   readonly pages?: ReadonlyArray<Page<unknown, R>>;
+  /** Custom actions registered in T3 Code's command palette. */
   readonly commands?: ReadonlyArray<Command<unknown, R>>;
+  /** Header controls and side-panel tabs attached to individual chats. */
   readonly chat?: ReadonlyArray<ChatHeader<unknown, R> | ChatPanel<unknown, R>>;
 }
 

@@ -1,13 +1,12 @@
-import { createHash } from "node:crypto";
 /** Checks an app's props and writes the app directory they describe. */
 import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
 import { dotAlchemyDirectory } from "alchemy/AlchemyContext";
 import * as Bundle from "alchemy/Bundle/Bundle";
 import { resolveMainPath } from "alchemy/Bundle/TempRoot";
 import { encodeFqn } from "alchemy/FQN";
 import { envString } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
+import { sha256 } from "alchemy/Util/sha256";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -35,7 +34,7 @@ import {
   type BundleOptions,
 } from "./Bundles.ts";
 import { readIconSize, validateName } from "./Client.ts";
-import { isVersion, versions, type Version } from "./Releases.ts";
+import { isVersion, RUNTIME_TARGET, RUNTIME_VERSION, versions, type Version } from "./Releases.ts";
 import { Theme } from "./Theme.ts";
 
 export class AppError extends Data.TaggedError("T3Code.AppError")<{
@@ -83,7 +82,8 @@ const ThemeFile = Schema.fromJsonString(Theme);
 /** What T3 Code publishes of a theme file, or a failure that says what is wrong with it. */
 const readTheme = Effect.fn(function* (file: string, productName: string) {
   const fs = yield* FileSystem.FileSystem;
-  const text = yield* fs.readFileString(yield* resolveMainPath(file));
+  const resolved = yield* resolveMainPath(file);
+  const text = yield* fs.readFileString(resolved);
   const theme = yield* Schema.decodeEffect(ThemeFile)(text).pipe(
     Effect.mapError(
       ({ message }) =>
@@ -142,13 +142,13 @@ export const resolveProduct = Effect.fn(function* (props: AppProps & { isExterna
     runtime && !props.version ? runtime.version : yield* resolveVersion(props);
   if (
     runtime &&
-    (runtime.version !== "0.1.17" ||
+    (runtime.version !== RUNTIME_VERSION ||
       runtime.version !== version ||
-      runtime.target !== "linux-x64" ||
+      runtime.target !== RUNTIME_TARGET ||
       !/^[a-f0-9]{64}$/.test(runtime.sha256))
   ) {
     return yield* new AppError({
-      message: "Expected a matching T3 0.1.17 linux-x64 runtime with a SHA-256 digest",
+      message: `Expected a matching T3 ${RUNTIME_VERSION} ${RUNTIME_TARGET} runtime with a SHA-256 digest`,
     });
   }
   if (runtime && !props.brand) {
@@ -157,7 +157,8 @@ export const resolveProduct = Effect.fn(function* (props: AppProps & { isExterna
   const icon = props.brand && (yield* resolveMainPath(props.brand.icon));
   if (props.brand && icon) {
     yield* validateName(props.brand.name);
-    yield* readIconSize(yield* fs.readFile(icon));
+    const iconBytes = yield* fs.readFile(icon);
+    yield* readIconSize(iconBytes);
   }
   const theme = props.brand?.theme && (yield* readTheme(props.brand.theme, props.brand.name));
   return {
@@ -214,8 +215,9 @@ export const environmentOf = Effect.fn(function* (props: AppProps) {
 export const appRoot = Effect.fn(function* (fqn: string) {
   const path = yield* Path.Path;
   const stack = yield* Stack;
+  const dotAlchemy = yield* dotAlchemyDirectory;
   const name = `${stack.name}-${stack.stage}-${encodeFqn(fqn)}`;
-  return path.join(path.resolve(yield* dotAlchemyDirectory), "t3code", name);
+  return path.join(path.resolve(dotAlchemy), "t3code", name);
 });
 
 /** Gives each bundle a directory of its own, because the default is one per resource. */
@@ -237,14 +239,16 @@ export const inDirectory = (directory: string, output: Bundle.BundleOutput) =>
 export const baseFiles = Effect.fn(function* (root: string, { app, icon, archive }: Product) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const launcher = yield* Bundle.build(...outputTo(root, "launcher", yield* launcherBundle));
+  const launcherOptions = yield* launcherBundle;
+  const launcher = yield* Bundle.build(...outputTo(root, "launcher", launcherOptions));
   const files: Files = new Map([
     [APP_FILE, `${JSON.stringify(app, null, 2)}\n`],
     [LAUNCHER, launcher.files[0].content],
   ]);
   if (archive) {
     const bytes = yield* fs.readFile(archive);
-    if (createHash("sha256").update(bytes).digest("hex") !== app.runtime?.sha256) {
+    const digest = yield* sha256(bytes);
+    if (digest !== app.runtime?.sha256) {
       return yield* new AppError({
         message: "Custom T3 runtime archive failed SHA-256 verification",
       });
@@ -252,20 +256,22 @@ export const baseFiles = Effect.fn(function* (root: string, { app, icon, archive
     files.set(ARCHIVE, bytes);
   }
   if (app.program) {
-    const relay = yield* Bundle.build(...outputTo(root, "relay", yield* relayBundle));
+    const relayOptions = yield* relayBundle;
+    const relay = yield* Bundle.build(...outputTo(root, "relay", relayOptions));
     files.set(RELAY, relay.files[0].content);
   }
   if (icon) {
-    files.set(ICON, yield* fs.readFile(icon));
-    const client = path.join(
-      fileURLToPath(new URL("../../clients/", import.meta.url)),
-      app.version,
-    );
+    const iconBytes = yield* fs.readFile(icon);
+    files.set(ICON, iconBytes);
+    const clientsRoot = yield* path.fromFileUrl(new URL("../../clients/", import.meta.url));
+    const client = path.join(clientsRoot, app.version);
     for (const file of app.runtime ? ["client.json"] : ["client.json", "client.tar.br"]) {
-      files.set(`${CLIENT_DIR}/${file}`, yield* fs.readFile(path.join(client, file)));
+      const data = yield* fs.readFile(path.join(client, file));
+      files.set(`${CLIENT_DIR}/${file}`, data);
     }
     // What MIT asks for with every copy, such as an image that is given away.
-    files.set(`${CLIENT_DIR}/LICENSE`, yield* fs.readFile(path.join(client, "..", "LICENSE")));
+    const license = yield* fs.readFile(path.join(client, "..", "LICENSE"));
+    files.set(`${CLIENT_DIR}/LICENSE`, license);
   }
   return files;
 });
@@ -274,13 +280,13 @@ export const baseFiles = Effect.fn(function* (root: string, { app, icon, archive
 export const buildFiles = Effect.fn(function* (root: string, product: Product) {
   const files = yield* baseFiles(root, product);
   if (product.ui) {
-    const ui = yield* Bundle.build(...outputTo(root, "ui", yield* uiBundle(product.ui)));
+    const uiOptions = yield* uiBundle(product.ui);
+    const ui = yield* Bundle.build(...outputTo(root, "ui", uiOptions));
     for (const [file, content] of inDirectory(UI_DIR, ui)) files.set(file, content);
   }
   if (product.main) {
-    const program = yield* Bundle.build(
-      ...outputTo(root, "program", yield* programBundle(product.main)),
-    );
+    const programOptions = yield* programBundle(product.main);
+    const program = yield* Bundle.build(...outputTo(root, "program", programOptions));
     for (const [file, content] of inDirectory(PROGRAM_DIR, program)) files.set(file, content);
   }
   return files;

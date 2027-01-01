@@ -26,3 +26,5 @@ export const providers = () =>
       ProviderLayer.dual(App, { live: () => LiveAppProvider(), local: () => LocalAppProvider() }),
     ),
   );
+
+export type ProviderRequirements = Layer.Services<ReturnType<typeof providers>>;

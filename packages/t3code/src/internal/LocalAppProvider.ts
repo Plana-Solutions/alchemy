@@ -106,15 +106,23 @@ export const LocalAppProvider = () =>
       return {
         resolveConfig: Effect.fn(function* ({ fqn, news }: LocalProvider.LocalProviderInput<App>) {
           const product = yield* resolveProduct(news);
+          const root = yield* appRoot(fqn);
+          let iconHash: string | undefined;
+          if (product.icon) {
+            const iconBytes = yield* fs.readFile(product.icon);
+            iconHash = yield* sha256(iconBytes);
+          }
+          const env = yield* environmentOf(news);
+          const home =
+            news.home === undefined
+              ? path.join(rootDir(), "t3code", yield* homeName(fqn))
+              : path.resolve(news.home);
           return {
-            root: yield* appRoot(fqn),
+            root,
             product,
-            iconHash: product.icon && (yield* sha256(yield* fs.readFile(product.icon))),
-            env: yield* environmentOf(news),
-            home:
-              news.home === undefined
-                ? path.join(rootDir(), "t3code", yield* homeName(fqn))
-                : path.resolve(news.home),
+            iconHash,
+            env,
+            home,
             dev: news.dev,
           };
         }),
@@ -129,7 +137,8 @@ export const LocalAppProvider = () =>
           for (const directory of [UI_DIR, PROGRAM_DIR]) {
             yield* fs.remove(path.join(app, directory), { recursive: true, force: true });
           }
-          yield* writeFiles(app, yield* baseFiles(root, product));
+          const files = yield* baseFiles(root, product);
+          yield* writeFiles(app, files);
 
           const reload = yield* Queue.unbounded<string>();
           /**
@@ -154,10 +163,12 @@ export const LocalAppProvider = () =>
                   yield* Deferred.succeed(first, undefined);
                 }).pipe(
                   Effect.catchCause((cause) =>
-                    Effect.andThen(
-                      Effect.logError(`Could not build the ${directory}`, Cause.squash(cause)),
-                      Deferred.succeed(first, undefined),
-                    ),
+                    Cause.hasInterruptsOnly(cause)
+                      ? Deferred.succeed(first, undefined)
+                      : Effect.andThen(
+                          Effect.logError(`Could not build the ${directory}`, Cause.squash(cause)),
+                          Deferred.succeed(first, undefined),
+                        ),
                   ),
                 ),
               ),
@@ -176,9 +187,10 @@ export const LocalAppProvider = () =>
                   () => Effect.succeed(undefined),
                 ),
               );
+            const uiOptions = yield* uiBundle(product.ui);
             yield* watch(
               UI_DIR,
-              yield* uiBundle(product.ui),
+              uiOptions,
               Effect.fnUntraced(function* (output: Bundle.BundleOutput) {
                 const client = path.join(app, "runtime", "client");
                 const from = path.join(app, UI_DIR);
@@ -218,7 +230,8 @@ export const LocalAppProvider = () =>
                 }
                 // A failed rewrite must not truncate the only backup of a missing chunk.
                 // Keep staging on the app's filesystem even if the runtime is mounted elsewhere.
-                const staged = linked ? next : path.join(app, `.ui-${crypto.randomUUID()}.next`);
+                const stageId = yield* Effect.sync(() => crypto.randomUUID());
+                const staged = linked ? next : path.join(app, `.ui-${stageId}.next`);
                 const prepared = new Set<string>();
                 // BundleOutput puts the entry first. Publish it last, once its imports exist.
                 const files = output.files.toReversed();
@@ -295,20 +308,28 @@ export const LocalAppProvider = () =>
                     inactive.delete(parent);
                     inactive.set(parent, previous);
                     repairInactive = Effect.gen(function* () {
-                      if (yield* repair(parent, yield* inspect(parent), previous)) {
-                        inactive.set(parent, yield* fs.lstat(parent));
+                      const inspected = yield* inspect(parent);
+                      const repaired = yield* repair(parent, inspected, previous);
+                      if (repaired) {
+                        const stat = yield* fs.lstat(parent);
+                        inactive.set(parent, stat);
                       }
                     }).pipe(Effect.ignore);
                   }
                 }
                 if (!current || linked) inactive.clear();
                 published.clear();
-                for (const parent of active.keys()) published.set(parent, yield* fs.lstat(parent));
+                for (const parent of active.keys()) {
+                  const stat = yield* fs.lstat(parent);
+                  published.set(parent, stat);
+                }
                 // T3 Code's desktop app reloads a custom frontend when this file is written.
                 const index = path.join(client, "index.html");
                 // Keep the rename on the client's filesystem and clean up only this edit's file.
-                const marker = `${index}.${crypto.randomUUID()}.next`;
-                yield* fs.writeFile(marker, yield* fs.readFile(index)).pipe(
+                const markerId = yield* Effect.sync(() => crypto.randomUUID());
+                const marker = `${index}.${markerId}.next`;
+                const indexBytes = yield* fs.readFile(index);
+                yield* fs.writeFile(marker, indexBytes).pipe(
                   Effect.andThen(fs.rename(marker, index)),
                   Effect.onError(() => fs.remove(marker, { force: true }).pipe(Effect.ignore)),
                 );
@@ -318,9 +339,10 @@ export const LocalAppProvider = () =>
             );
           }
           if (product.main) {
+            const programOptions = yield* programBundle(product.main);
             yield* watch(
               PROGRAM_DIR,
-              yield* programBundle(product.main),
+              programOptions,
               Effect.fnUntraced(function* (output: Bundle.BundleOutput) {
                 yield* writeFiles(app, inDirectory(PROGRAM_DIR, output));
                 yield* Queue.offer(reload, `${RELOAD}\n`);

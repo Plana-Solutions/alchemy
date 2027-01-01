@@ -16,6 +16,7 @@ import { toWorkspaceStrategy, type WorkspacePolicy } from "./Workspace.ts";
 export interface Model {
   /** The provider's id in T3 Code's settings, such as `claudeAgent` or `codex`. */
   readonly instanceId: string;
+  /** The model slug within that provider, such as `claude-sonnet-4-6`. */
   readonly model: string;
 }
 
@@ -36,17 +37,24 @@ export interface AvailableModel extends Model {
 export type RuntimeMode = "approval-required" | "auto-accept-edits" | "auto" | "full-access";
 
 export interface ServerProject {
+  /** T3 Code's stable project identifier. */
   readonly id: string;
+  /** Display name of the project. */
   readonly title: string;
   /** The project's folder on the machine T3 Code runs on. */
   readonly path: string;
+  /** The project's configured default model, or `null` when unset. */
   readonly defaultModel: Model | null;
 }
 
 export interface ServerThread {
+  /** T3 Code's stable thread identifier. */
   readonly id: string;
+  /** Identifier of the {@link ServerProject} owning this thread. */
   readonly projectId: string;
+  /** Current thread title. */
   readonly title: string;
+  /** Provider instance and model selected for this thread. */
   readonly model: Model;
   /**
    * - `working` while its agent works or is about to, or waits for subagents or
@@ -60,16 +68,22 @@ export interface ServerThread {
   readonly finishedAt: string | null;
   /** What went wrong, when the status is `failed`. */
   readonly error: string | null;
+  /** ISO-8601 timestamp when the thread was created. */
   readonly createdAt: string;
+  /** ISO-8601 timestamp of the latest update to the thread. */
   readonly updatedAt: string;
 }
 
 export interface ServerMessage {
+  /** T3 Code's stable message identifier. */
   readonly id: string;
+  /** Sender role of the message. */
   readonly role: "user" | "assistant";
+  /** Plain-text content of the message. */
   readonly text: string;
   /** Whether the agent is still writing it. */
   readonly streaming: boolean;
+  /** ISO-8601 timestamp when the message was last updated. */
   readonly updatedAt: string;
 }
 
@@ -85,6 +99,7 @@ export interface ThreadChange {
 export interface StartThread {
   /** Defaults to the project root on the connected server. */
   readonly workspace?: Exclude<WorkspacePolicy, { type: "remote" }>;
+  /** Identifier of the project in which to create the thread. */
   readonly projectId: string;
   /** The first message to the agent. */
   readonly prompt: string;
@@ -488,6 +503,7 @@ const makeClient = <E extends { readonly message: string; readonly _tag: string 
       sendMessage: Effect.fnUntraced(function* (threadId, text) {
         const thread = (yield* shell).threads.find(({ id }) => id === threadId);
         if (!thread) return yield* noChat(threadId);
+        const messageId = yield* Effect.sync(() => crypto.randomUUID());
         yield* call((client, commandId) =>
           client["orchestration.dispatchCommand"]({
             type: "message.dispatch",
@@ -496,7 +512,7 @@ const makeClient = <E extends { readonly message: string; readonly _tag: string 
             creationSource: "web",
             commandId,
             threadId,
-            messageId: crypto.randomUUID(),
+            messageId,
             text,
             attachments: [],
             dispatchMode: {
@@ -515,6 +531,7 @@ const makeClient = <E extends { readonly message: string; readonly _tag: string 
           )
           .pipe(
             Effect.flatMap(HttpClientResponse.schemaBodyJson(History)),
+            Effect.scoped,
             Effect.mapError(toError),
             Effect.map(({ projection }) =>
               projection.visibleTurnItems.flatMap(({ item }) =>
@@ -560,8 +577,17 @@ const makeClient = <E extends { readonly message: string; readonly _tag: string 
           }),
           Stream.filter(({ status }) => status !== "working"),
           Stream.runHead,
-          // It has no end but an error.
-          Effect.map(Option.getOrThrow),
+          Effect.flatMap(
+            Option.match({
+              onNone: () =>
+                Effect.fail(
+                  ClientError.make({
+                    message: `Connection closed before chat ${threadId} finished`,
+                  }),
+                ),
+              onSome: Effect.succeed,
+            }),
+          ),
         ),
       stopThread: (threadId) =>
         call((client, commandId) =>

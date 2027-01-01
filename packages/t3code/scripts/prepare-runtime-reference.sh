@@ -12,9 +12,13 @@ node --input-type=module - "$out" "$manifest" <<'JS'
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, createReadStream } from "node:fs";
 import { join } from "node:path";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Effect from "effect/Effect";
 import { readRuntime } from "./packages/t3code/src/Runtime.ts";
 const [out, manifest] = process.argv.slice(2);
-const runtime = await readRuntime(manifest);
+const runtime = await Effect.runPromise(
+  readRuntime(manifest).pipe(Effect.provide(NodeServices.layer)),
+);
 const hash = createHash("sha256");
 for await (const chunk of createReadStream(runtime.archive)) hash.update(chunk);
 if (hash.digest("hex") !== runtime.sha256) throw Error("Unexpected runtime digest");
@@ -31,8 +35,15 @@ const file = join(out,"product/src/Foreman.ts");
 const source = readFileSync(file,"utf8");
 const anchor = "    brand:";
 if (source.split(anchor).length !== 2) throw Error("Unexpected Foreman source");
-writeFileSync(file, source.replace(anchor,
-  '    runtime: await T3Code.readRuntime("../runtime.json"),\n'+anchor));
+writeFileSync(
+  file,
+  'import * as NodeServices from "@effect/platform-node/NodeServices";\n' +
+    source.replace(
+      anchor,
+      '    runtime: await Effect.runPromise(T3Code.readRuntime("../runtime.json").pipe(Effect.provide(NodeServices.layer))),\n' +
+        anchor,
+    ),
+);
 JS
 tar -xOf "$sdk" package/NOTICE > "$out/NOTICE"
 tar -xOf "$sdk" package/THIRD_PARTY_LICENSES.md > "$out/THIRD_PARTY_LICENSES.md"

@@ -23,7 +23,7 @@ test.provider.skipIf(!process.env.T3_RUNTIME_MANIFEST)(
       const docker = yield* Docker.Docker;
       const http = yield* HttpClient.HttpClient;
       const manifest = yield* Config.String("T3_RUNTIME_MANIFEST");
-      const runtime = yield* Effect.tryPromise(() => T3Code.readRuntime(manifest));
+      const runtime = yield* T3Code.readRuntime(manifest);
       const deploy = (hostname: string) =>
         stack.deploy(
           Effect.gen(function* () {
@@ -64,7 +64,9 @@ test.provider.skipIf(!process.env.T3_RUNTIME_MANIFEST)(
         );
         expect(page).toContain("<title>Runtime Probe</title>");
         const log = (yield* docker.run(["exec", id, "cat", "/data/starts"])).stdout;
-        expect(log.split("\n").filter((line) => line === "start 0.1.17")).toHaveLength(count);
+        expect(log.split("\n").filter((line) => line === `start ${runtime.version}`)).toHaveLength(
+          count,
+        );
       });
       const first = yield* deploy("first");
       yield* check(first.id, first.ports["3000/tcp"]!, 1);

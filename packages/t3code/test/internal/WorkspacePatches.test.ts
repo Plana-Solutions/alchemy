@@ -8,12 +8,16 @@
 
 import assert from "node:assert/strict";
 import * as cp from "node:child_process";
+import * as fsSync from "node:fs";
+import * as os from "node:os";
+import * as nodePath from "node:path";
 import { describe, test, before, after } from "node:test";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import { RUNTIME_VERSION } from "../../src/internal/Releases.ts";
 import { patchWorkspaces, serverPatchesFor } from "../../src/internal/WorkspacePatches.ts";
 import { isolated, local, remote, shared } from "../../src/Workspace.ts";
 
@@ -24,7 +28,22 @@ import { isolated, local, remote, shared } from "../../src/Workspace.ts";
 const run = <A, E>(effect: Effect.Effect<A, E, NodeServices.NodeServices>) =>
   Effect.runPromise(effect.pipe(Effect.provide(NodeServices.layer)));
 
-/** Read a file from the T3 0.1.17 git tag without checking it out. */
+const upstreamCheckout = process.env.T3_SOURCE ?? nodePath.join(os.homedir(), "t3code");
+const hasUpstreamCheckout = fsSync.existsSync(nodePath.join(upstreamCheckout, ".git"));
+
+const FALLBACK_LAUNCH_SOURCE = `const launch = Effect.fn("ThreadLaunchService.launch")(function* (request) {
+      // Scratch has no Git repository. Normalize before folder allocation so
+      // durable preparation and retries use the thread's own Scratch folder.
+      const input: ThreadLaunchInput =
+        request.workspaceStrategy.type === "worktree" &&
+        (yield* managedFolders.isScratchProject(request.projectId))
+          ? { ...request, workspaceStrategy: { type: "root" } }
+          : request;
+      return input;
+});
+`;
+
+/** Read a file from the pinned T3 git tag without checking it out. */
 const showUpstream = Effect.fn(function* (relPath: string) {
   const path = yield* Path.Path;
   const source = yield* Config.String("T3_SOURCE").pipe(
@@ -33,7 +52,9 @@ const showUpstream = Effect.fn(function* (relPath: string) {
     ),
   );
   return yield* Effect.sync(() =>
-    cp.execFileSync("git", ["-C", source, "show", `v0.1.17:${relPath}`], { encoding: "utf8" }),
+    cp.execFileSync("git", ["-C", source, "show", `v${RUNTIME_VERSION}:${relPath}`], {
+      encoding: "utf8",
+    }),
   );
 });
 
@@ -45,15 +66,33 @@ const makeServerTree = Effect.fn(function* (dir: string, overrides: Record<strin
   yield* fs.makeDirectory(serverSrc, { recursive: true });
   const original =
     overrides["ThreadLaunchService.ts"] ??
-    (yield* showUpstream("apps/server/src/orchestration-v2/ThreadLaunchService.ts"));
+    (hasUpstreamCheckout
+      ? yield* showUpstream("apps/server/src/orchestration-v2/ThreadLaunchService.ts")
+      : FALLBACK_LAUNCH_SOURCE);
   yield* fs.writeFileString(path.join(serverSrc, "ThreadLaunchService.ts"), original);
 });
+
+/** Execute the generated launch-strategy block directly to verify runtime semantics. */
+function evaluatePatchedLaunch(
+  replaceText: string,
+  request: { readonly projectId: string; readonly workspaceStrategy: Record<string, unknown> },
+  isScratch: boolean,
+) {
+  const jsBody = replaceText
+    .replaceAll(": ThreadLaunchInput", "")
+    .replaceAll("yield* managedFolders.isScratchProject(request.projectId)", "isScratch");
+  const fn = new Function("request", "isScratch", `${jsBody}\nreturn input;`) as (
+    req: typeof request,
+    scratch: boolean,
+  ) => typeof request;
+  return fn(request, isScratch);
+}
 
 // ---------------------------------------------------------------------------
 // Anchor-existence tests (against real upstream)
 // ---------------------------------------------------------------------------
 
-describe("server patch anchors exist in T3 0.1.17 upstream", () => {
+describe("server patch anchors exist in T3 upstream", { skip: !hasUpstreamCheckout }, () => {
   let launchServiceText: string;
 
   before(async () => {
@@ -170,6 +209,67 @@ describe("serverPatchesFor", () => {
       "must preserve explicit non-root choices",
     );
   });
+
+  test("shared policy keeps Scratch projects in their own root folder while routing non-Scratch root launches to existing_worktree", () => {
+    const replaceText = serverPatchesFor(shared("/shared/wt"))[0]!.edits[0]!.replace;
+    const scratchRoot = evaluatePatchedLaunch(
+      replaceText,
+      { projectId: "scratch-1", workspaceStrategy: { type: "root" } },
+      true,
+    );
+    assert.deepEqual(scratchRoot.workspaceStrategy, { type: "root" });
+
+    const repoRoot = evaluatePatchedLaunch(
+      replaceText,
+      { projectId: "repo-1", workspaceStrategy: { type: "root" } },
+      false,
+    );
+    assert.deepEqual(repoRoot.workspaceStrategy, {
+      type: "existing_worktree",
+      worktreePath: "/shared/wt",
+    });
+
+    const explicitWorktree = evaluatePatchedLaunch(
+      replaceText,
+      { projectId: "repo-1", workspaceStrategy: { type: "worktree", baseRef: "dev" } },
+      false,
+    );
+    assert.deepEqual(explicitWorktree.workspaceStrategy, { type: "worktree", baseRef: "dev" });
+
+    const scratchWorktree = evaluatePatchedLaunch(
+      replaceText,
+      { projectId: "scratch-1", workspaceStrategy: { type: "worktree", baseRef: "dev" } },
+      true,
+    );
+    assert.deepEqual(scratchWorktree.workspaceStrategy, { type: "root" });
+  });
+
+  test("isolated policy keeps Scratch projects in their own root folder while routing non-Scratch root launches to worktree", () => {
+    const replaceText = serverPatchesFor(isolated("main"))[0]!.edits[0]!.replace;
+    const scratchRoot = evaluatePatchedLaunch(
+      replaceText,
+      { projectId: "scratch-1", workspaceStrategy: { type: "root" } },
+      true,
+    );
+    assert.deepEqual(scratchRoot.workspaceStrategy, { type: "root" });
+
+    const repoRoot = evaluatePatchedLaunch(
+      replaceText,
+      { projectId: "repo-1", workspaceStrategy: { type: "root" } },
+      false,
+    );
+    assert.deepEqual(repoRoot.workspaceStrategy, { type: "worktree", baseRef: "main" });
+
+    const explicitExisting = evaluatePatchedLaunch(
+      replaceText,
+      { projectId: "repo-1", workspaceStrategy: { type: "existing_worktree", worktreePath: "/x" } },
+      false,
+    );
+    assert.deepEqual(explicitExisting.workspaceStrategy, {
+      type: "existing_worktree",
+      worktreePath: "/x",
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -214,7 +314,10 @@ describe("patchWorkspaces", () => {
         const patched = yield* fs.readFileString(launchPath(path, root));
         assert.ok(patched.includes('"worktree"'), "should inject worktree type");
         assert.ok(patched.includes('"main"'), "should embed the baseRef");
-        assert.ok(patched.includes("policyApplied"), "should introduce policyApplied");
+        assert.ok(
+          patched.includes("managedFolders.isScratchProject(request.projectId)"),
+          "should guard Scratch projects",
+        );
         assert.ok(
           patched.includes('request.workspaceStrategy.type === "root"'),
           "should preserve explicit non-root choices",
@@ -253,7 +356,10 @@ describe("patchWorkspaces", () => {
         const patched = yield* fs.readFileString(launchPath(path, root));
         assert.ok(patched.includes('"existing_worktree"'), "should inject existing_worktree type");
         assert.ok(patched.includes('"/some/wt"'), "should embed the path");
-        assert.ok(patched.includes("policyApplied"), "should introduce policyApplied");
+        assert.ok(
+          patched.includes("managedFolders.isScratchProject(request.projectId)"),
+          "should guard Scratch projects",
+        );
       }),
     ));
 

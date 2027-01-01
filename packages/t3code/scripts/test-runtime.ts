@@ -7,6 +7,8 @@ import * as path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as Layer from "effect/Layer";
 import { buildRuntime } from "../src/BuildRuntime.ts";
 import { baseFiles, resolveProduct, writeFiles } from "../src/internal/Product.ts";
 import { prepare } from "../src/internal/Runtime.ts";
@@ -36,9 +38,10 @@ try {
         },
         isExternal: true,
       });
-      yield* writeFiles(app, yield* baseFiles(app, product));
+      const files = yield* baseFiles(app, product);
+      yield* writeFiles(app, files);
       return yield* prepare(app, path.join(app, "releases"));
-    }).pipe(Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.provide(Layer.merge(NodeServices.layer, FetchHttpClient.layer))),
   );
   const listener = net.createServer().listen(0, "127.0.0.1");
   await once(listener, "listening");
@@ -79,7 +82,10 @@ try {
     const force = setTimeout(() => child.kill("SIGKILL"), 10000);
     await exit.finally(() => clearTimeout(force));
   }
-  assert.equal(await fs.readFile(log, "utf8"), "start 0.1.17\nstop 0.1.17\n");
+  assert.equal(
+    await fs.readFile(log, "utf8"),
+    `start ${artifact.version}\nstop ${artifact.version}\n`,
+  );
   console.log("Runtime extension started and finalized once, branded client served");
 } finally {
   await fs.rm(app, { recursive: true, force: true });

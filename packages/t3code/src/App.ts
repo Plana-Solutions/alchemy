@@ -7,7 +7,7 @@ import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import { createContainerRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
 import type { ServerHost } from "alchemy/Runtime/ServerHost";
-import { packEnvValueKeepRedacted } from "alchemy/RuntimeContext";
+import { packEnvValueKeepRedacted, sanitizeKey } from "alchemy/RuntimeContext";
 import { sha256Object } from "alchemy/Util/sha256";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -27,6 +27,7 @@ import {
 } from "./internal/Product.ts";
 import type { Version } from "./internal/Releases.ts";
 import type { Providers } from "./Providers.ts";
+import type { Runtime } from "./Runtime.ts";
 import { agentToolsStub, type AgentTools } from "./Tools.ts";
 
 export { AppError } from "./internal/Product.ts";
@@ -53,7 +54,7 @@ export interface Brand {
 
 export interface AppProps extends PlatformProps {
   /** A source-built archive from buildRuntime. Defaults to the official release. */
-  runtime?: import("./Runtime.ts").Runtime;
+  runtime?: Runtime;
   /**
    * The product's name and icon, in place of T3 Code's. Required with `ui`,
    * because T3 Code's trademark policy asks modified builds not to use its
@@ -172,7 +173,7 @@ const createRuntimeContext = (id: string): AppRuntimeContext => {
     // The variables become an attribute, so a secret has to stay `Redacted`.
     set: (key: string, value: Output.Output) =>
       Effect.sync(() => {
-        const name = key.replaceAll(/[^a-zA-Z0-9]/g, "_");
+        const name = sanitizeKey(key);
         (context.env as Record<string, unknown>)[name] = value.pipe(
           Output.map(packEnvValueKeepRedacted),
         );
@@ -299,35 +300,36 @@ const contextHash = Effect.fnUntraced(function* (
   files: ReadonlyMap<string, string | Uint8Array>,
   runtimeDigest?: string,
 ) {
-  const hash = crypto.createHash("sha256").update("[");
+  const hash = yield* Effect.sync(() => crypto.createHash("sha256").update("["));
   // Only the last chunk of a file may have base64 padding.
   const chunkSize = 3 * 16384;
   // Give other work a turn about every MiB, even across many smaller files.
   let processed = 0;
   let separator = "";
   for (const [file, content] of files) {
-    hash.update(`${separator}[${JSON.stringify(file)},"`);
+    yield* Effect.sync(() => hash.update(`${separator}[${JSON.stringify(file)},"`));
     if (file === ARCHIVE && runtimeDigest) {
-      hash.update(runtimeDigest).update('"]');
+      yield* Effect.sync(() => hash.update(runtimeDigest).update('"]'));
       separator = ",";
       continue;
     }
-    const bytes =
+    const bytes = yield* Effect.sync(() =>
       typeof content === "string"
         ? Buffer.from(content)
-        : Buffer.from(content.buffer, content.byteOffset, content.byteLength);
+        : Buffer.from(content.buffer, content.byteOffset, content.byteLength),
+    );
     for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-      hash.update(bytes.toString("base64", offset, offset + chunkSize));
+      yield* Effect.sync(() => hash.update(bytes.toString("base64", offset, offset + chunkSize)));
       processed += Math.min(chunkSize, bytes.length - offset);
       if (processed >= 1024 * 1024) {
         yield* Effect.yieldNow;
         processed = 0;
       }
     }
-    hash.update('"]');
+    yield* Effect.sync(() => hash.update('"]'));
     separator = ",";
   }
-  return hash.update("]").digest("hex").slice(0, 16);
+  return yield* Effect.sync(() => hash.update("]").digest("hex").slice(0, 16));
 });
 
 /** Prepares a container build context. Running it is another resource's job. */
@@ -383,7 +385,7 @@ export const LiveAppProvider = () =>
           // Older contexts, but not the bundles or the development data.
           for (const entry of yield* fs.readDirectory(root)) {
             if (/^[0-9a-f]{16}(?:\.next)?$/.test(entry) && entry !== hash) {
-              yield* fs.remove(path.join(root, entry), { recursive: true });
+              yield* fs.remove(path.join(root, entry), { recursive: true, force: true });
             }
           }
           const context = yield* contextOf(directory);

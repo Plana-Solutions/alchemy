@@ -34,6 +34,10 @@ export const releases = {
 /** A T3 Code release this version of the package supports. */
 export type Version = keyof typeof releases;
 
+/** The release and platform supported for source-built custom runtimes. */
+export const RUNTIME_VERSION = "0.1.17" as const satisfies Version;
+export const RUNTIME_TARGET = "linux-x64" as const satisfies Target;
+
 export const versions = Object.keys(releases) as ReadonlyArray<Version>;
 
 export const isVersion = (version: string): version is Version => Object.hasOwn(releases, version);

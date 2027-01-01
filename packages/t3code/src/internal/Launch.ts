@@ -131,6 +131,9 @@ const listening = (host: string, port: number) =>
       resume(Effect.void);
     });
     socket.on("error", (error) => resume(Effect.fail(error)));
+    return Effect.sync(() => {
+      socket.destroy();
+    });
   });
 
 /**
@@ -244,7 +247,8 @@ const serve = Effect.fn(function* (app: string, releases: string) {
   yield* fs.makeDirectory(state, { recursive: true });
 
   const runtime = yield* prepare(app, releases);
-  const t3 = path.join(runtime, process.platform === "win32" ? "t3.exe" : "t3");
+  const windows = yield* Effect.sync(() => process.platform === "win32");
+  const t3 = path.join(runtime, windows ? "t3.exe" : "t3");
   const publicPort = yield* Effect.flatMap(
     Config.option(Config.Port("PORT")),
     Option.match({
@@ -288,10 +292,12 @@ const serve = Effect.fn(function* (app: string, releases: string) {
   const toolsPort = yield* holdPort(LOOPBACK, 0);
   if (!program) yield* toolsPort.release;
   // Not the gateway's token, because agents and what they run can read this one.
+  const toolsToken = yield* Effect.sync(() => crypto.randomBytes(32).toString("base64url"));
   const toolsEnv = {
     [TOOLS_URL_ENV]: urlOf(LOOPBACK, toolsPort.port),
-    [TOOLS_TOKEN_ENV]: crypto.randomBytes(32).toString("base64url"),
+    [TOOLS_TOKEN_ENV]: toolsToken,
   };
+  const nodeExecPath = yield* Effect.sync(() => process.execPath);
   const t3Env = {
     ...Object.fromEntries(Object.entries(env).filter(([name]) => !hidden.has(name))),
     ...agentEnv,
@@ -299,7 +305,7 @@ const serve = Effect.fn(function* (app: string, releases: string) {
     // Fixed before T3 starts, though the program may offer tools only later.
     ...(program && {
       ...toolsEnv,
-      [TOOLS_NODE_ENV]: process.execPath,
+      [TOOLS_NODE_ENV]: nodeExecPath,
       [TOOLS_RELAY_ENV]: path.join(app, RELAY),
     }),
   };
@@ -401,7 +407,9 @@ const serve = Effect.fn(function* (app: string, releases: string) {
       toolsOffered = offered;
     },
     Effect.catchCause((cause) =>
-      Effect.logError("Could not update the program's tools in T3 Code", Cause.squash(cause)),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.void
+        : Effect.logError("Could not update the program's tools in T3 Code", Cause.squash(cause)),
     ),
   );
 
@@ -434,10 +442,11 @@ const serve = Effect.fn(function* (app: string, releases: string) {
     const programPort = yield* holdPort(LOOPBACK, 0);
     // The gateway takes a port that answers for a program that runs.
     yield* programPort.release;
-    const token = crypto.randomBytes(32).toString("base64url");
+    const token = yield* Effect.sync(() => crypto.randomBytes(32).toString("base64url"));
     const entry = path.join(app, PROGRAM_DIR, PROGRAM_ENTRY);
     const toolsFile = path.join(state, "program-tools");
     const synced = yield* Deferred.make<void>();
+    let toolsPortReleased = false;
     yield* Effect.gen(function* () {
       // Under `alchemy dev` it is missing until it builds without an error.
       if (!(yield* fs.exists(entry))) {
@@ -445,9 +454,12 @@ const serve = Effect.fn(function* (app: string, releases: string) {
         yield* Queue.take(reload);
       }
       yield* fs.remove(toolsFile, { force: true });
-      yield* toolsPort.release;
+      if (!toolsPortReleased) {
+        yield* toolsPort.release;
+        toolsPortReleased = true;
+      }
       const child = yield* spawner.spawn(
-        ChildProcess.make(process.execPath, [entry], {
+        ChildProcess.make(nodeExecPath, [entry], {
           env: {
             ...env,
             PORT: String(programPort.port),
@@ -571,11 +583,13 @@ const serve = Effect.fn(function* (app: string, releases: string) {
 
 const main = Effect.gen(function* () {
   const path = yield* Path.Path;
-  const app = path.dirname(yield* path.fromFileUrl(new URL(import.meta.url)));
+  const stdio = yield* Stdio.Stdio;
+  const appFile = yield* path.fromFileUrl(new URL(import.meta.url));
+  const app = path.dirname(appFile);
   const releases = yield* Config.String(RELEASES_ENV).pipe(
     Config.withDefault(path.join(app, "releases")),
   );
-  const [command] = yield* (yield* Stdio.Stdio).args;
+  const [command] = yield* stdio.args;
   if (command === "prepare") return yield* prepare(app, releases);
   if (command === "serve") return yield* serve(app, releases);
   return yield* new RuntimeError({ message: "Usage: node launch.mjs prepare|serve" });

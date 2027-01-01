@@ -4,7 +4,6 @@ import * as crypto from "node:crypto";
 import { symlink } from "node:fs/promises";
 import * as zlib from "node:zlib";
 import * as Config from "effect/Config";
-import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
@@ -14,6 +13,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { RuntimeError } from "../Runtime.ts";
 import {
   APP_FILE,
   ARCHIVE,
@@ -27,22 +27,21 @@ import {
 import { assembleClient } from "./Client.ts";
 import { archiveUrl, releases, type Target, type Version } from "./Releases.ts";
 
-export class RuntimeError extends Data.TaggedError("T3Code.RuntimeError")<{
-  readonly message: string;
-}> {}
+export { RuntimeError };
 
 const sha256 = (bytes: Uint8Array | string) =>
-  crypto.createHash("sha256").update(bytes).digest("hex");
+  Effect.sync(() => crypto.createHash("sha256").update(bytes).digest("hex"));
+
+const currentPlatformTarget = Effect.sync(() => `${process.platform}-${process.arch}`);
 
 const currentTarget = (version: Version) =>
-  Effect.suspend(() => {
-    const target = `${process.platform}-${process.arch}`;
-    return Object.hasOwn(releases[version].archives, target)
+  Effect.flatMap(currentPlatformTarget, (target) =>
+    Object.hasOwn(releases[version].archives, target)
       ? Effect.succeed(target as Target)
       : Effect.fail(
           new RuntimeError({ message: `T3 Code ${version} has no release for ${target}` }),
-        );
-  });
+        ),
+  );
 
 const tar = Effect.fn(function* (args: ReadonlyArray<string>) {
   const spawner = yield* ChildProcessSpawner;
@@ -137,7 +136,8 @@ const install = Effect.fn(function* (work: string, archive: string, directory: s
   const extracted = path.join(work, "release");
   yield* fs.makeDirectory(extracted);
   yield* tar(["-xf", archive, "-C", extracted, "--strip-components=1"]);
-  for (const name of [process.platform === "win32" ? "t3.exe" : "t3", "client/index.html"]) {
+  const windows = yield* Effect.sync(() => process.platform === "win32");
+  for (const name of [windows ? "t3.exe" : "t3", "client/index.html"]) {
     if (!(yield* fs.exists(path.join(extracted, name)))) {
       return yield* new RuntimeError({ message: `Missing ${name} in T3 runtime` });
     }
@@ -158,10 +158,8 @@ const ensureCustom = Effect.fn(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  if (
-    runtime.target !== `${process.platform}-${process.arch}` ||
-    !/^[a-f0-9]{64}$/.test(runtime.sha256)
-  ) {
+  const hostTarget = yield* currentPlatformTarget;
+  if (runtime.target !== hostTarget || !/^[a-f0-9]{64}$/.test(runtime.sha256)) {
     return yield* new RuntimeError({
       message: "Invalid digest or incompatible custom T3 runtime target",
     });
@@ -171,14 +169,15 @@ const ensureCustom = Effect.fn(function* (
   yield* fs.makeDirectory(releases, { recursive: true });
   const work = yield* fs.makeTempDirectoryScoped({ directory: releases, prefix: ".install-" });
   const archive = path.join(work, ARCHIVE);
-  const hash = crypto.createHash("sha256");
+  const hash = yield* Effect.sync(() => crypto.createHash("sha256"));
   // A local runtime can span hundreds of MiB. Keep the copy bounded and
   // avoid a read and write for every 64 KiB of the archive.
   yield* fs.stream(path.join(app, ARCHIVE), { chunkSize: 1024 * 1024 }).pipe(
     Stream.tap((chunk) => Effect.sync(() => hash.update(chunk))),
     Stream.run(fs.sink(archive)),
   );
-  if (hash.digest("hex") !== runtime.sha256) {
+  const computedDigest = yield* Effect.sync(() => hash.digest("hex"));
+  if (computedDigest !== runtime.sha256) {
     return yield* new RuntimeError({
       message: "Custom T3 runtime archive failed SHA-256 verification",
     });
@@ -241,7 +240,8 @@ const extractPatched = Effect.fn(function* (
   yield* tar(["-xf", archive, "-C", to]);
   yield* fs.remove(archive);
   const verify = Effect.fnUntraced(function* (file: string, digest: string) {
-    if (sha256(yield* fs.readFile(path.join(to, file))) !== digest) {
+    const content = yield* fs.readFile(path.join(to, file));
+    if ((yield* sha256(content)) !== digest) {
       return yield* new RuntimeError({ message: `The patched client's ${file} is damaged` });
     }
   });
@@ -274,7 +274,9 @@ export const prepare = Effect.fn(function* (app: string, releasesDir: string) {
   const record = yield* fs.readFileString(path.join(app, CLIENT_DIR, "client.json"));
   // The launcher holds the code that assembles the client.
   const launcher = yield* fs.readFile(path.join(app, LAUNCHER));
-  const key = sha256(JSON.stringify([release, brand, ui, sha256(icon), record, sha256(launcher)]));
+  const iconHash = yield* sha256(icon);
+  const launcherHash = yield* sha256(launcher);
+  const key = yield* sha256(JSON.stringify([release, brand, ui, iconHash, record, launcherHash]));
   const current = yield* fs.readFileString(stamp).pipe(Effect.orElseSucceed(() => ""));
   if (current === key) {
     if (ui) yield* placeUi(app, path.join(runtime, "client"));

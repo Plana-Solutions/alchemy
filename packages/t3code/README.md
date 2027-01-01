@@ -82,7 +82,8 @@ console.log(runtime.archive + ".json");
 Run `node build.ts`. After the upstream smoke test passes, keep the archive and adjacent JSON manifest together. Supply the printed manifest path as `RUNTIME_MANIFEST` to your stack.
 
 ```typescript
-const runtime = yield* Effect.tryPromise(() => T3Code.readRuntime(process.env.RUNTIME_MANIFEST!));
+const manifest = yield* Config.String("RUNTIME_MANIFEST");
+const runtime = yield* T3Code.readRuntime(manifest);
 const app = yield* T3Code.App("Studio", {
   runtime,
   brand: { name: "Acme Studio", icon: "./icon.png" },

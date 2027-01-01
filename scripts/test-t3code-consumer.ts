@@ -208,7 +208,9 @@ const command = Command.make(
         Supports,
         path.join(root, "packages", "t3code", "package.json"),
       );
-      const versions = probe ? ["0.1.17"] : peerDependencies.t3.split(" || ");
+      const versions = probe
+        ? [(yield* readJson(Schema.Struct({ version: Schema.String }), probe)).version]
+        : peerDependencies.t3.split(" || ");
       for (const [index, version] of versions.entries()) {
         yield* npmInstall(project, [...(index === 0 ? install : []), `t3@${version}`]);
         const spawner = yield* ChildProcessSpawner;
