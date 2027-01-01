@@ -458,9 +458,10 @@ test("a product keeps its UI, chats and sign-in across a T3 Code upgrade, and le
           const page = yield* signIn(context, app.signIn);
           yield* useProduct(page, app.url, OLD);
 
-          // 0.1.16 hides Remove in a "More for foreman" menu; 0.1.17+ renders a direct button.
+          // 0.1.16 hides Remove in a "More for foreman" menu; 0.1.17+ renders a direct button
+          // whose label carries the product name ("Remove foreman from Foreman").
           yield* play(() => page.goto(`${app.url}/settings/tools`));
-          const removeButton = page.getByRole("button", { name: "Remove foreman from T3 Code" });
+          const removeButton = page.getByRole("button", { name: /^Remove foreman from / });
           const moreButton = page.getByRole("button", { name: "More for foreman" });
           yield* play(() => removeButton.or(moreButton).first().waitFor({ state: "visible" }));
           if (yield* play(() => removeButton.isVisible())) {
