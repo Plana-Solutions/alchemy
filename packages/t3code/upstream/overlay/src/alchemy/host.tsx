@@ -165,13 +165,18 @@ function makeHost(router: AppRouter): Host {
         };
       });
 
-    if (listeners.size > 0) {
-      inputs = {
-        source,
-        visited,
-        at: now.getTime(),
-        until: sections.nextSnoozeWakeAt ? Date.parse(sections.nextSnoozeWakeAt) : Infinity,
-      };
+    inputs = {
+      source,
+      visited,
+      at: now.getTime(),
+      until: sections.nextSnoozeWakeAt ? Date.parse(sections.nextSnoozeWakeAt) : Infinity,
+    };
+    // React reads every slot before it subscribes any. Those reads share the rows,
+    // but nothing keeps them current after this turn while nobody subscribes.
+    if (listeners.size === 0) {
+      queueMicrotask(() => {
+        if (listeners.size === 0) inputs = undefined;
+      });
     }
     clearTimeout(wake);
     if (listeners.size > 0 && sections.nextSnoozeWakeAt) {
@@ -209,6 +214,30 @@ function makeHost(router: AppRouter): Host {
     };
   };
 
+  // The next snapshot, or the current one when nothing changed.
+  const read = (): Snapshot => {
+    const now = Date.now();
+    if (
+      snapshot &&
+      inputs &&
+      now >= inputs.at &&
+      now < inputs.until &&
+      inputs.source === appAtomRegistry.get(sourceAtom) &&
+      inputs.visited === useUiStateStore.getState().threadLastVisitedAtById
+    ) {
+      // Only the route can have changed. Keep the sidebar rows and their wake timer.
+      const pathname = router.state.location.pathname;
+      const activeThread = readActiveThread();
+      return snapshot.pathname === pathname &&
+        snapshot.activeThread?.environmentId === activeThread?.environmentId &&
+        snapshot.activeThread?.threadId === activeThread?.threadId
+        ? snapshot
+        : { ...snapshot, pathname, activeThread };
+    }
+    const next = compute();
+    return snapshot && JSON.stringify(snapshot) === JSON.stringify(next) ? snapshot : next;
+  };
+
   function schedule() {
     // A data change always wins, even if a route has already queued the update.
     inputs = undefined;
@@ -221,30 +250,9 @@ function makeHost(router: AppRouter): Host {
     queueMicrotask(() => {
       queued = false;
       if (listeners.size === 0) return;
-      const now = Date.now();
-      if (
-        snapshot &&
-        inputs &&
-        now >= inputs.at &&
-        now < inputs.until &&
-        inputs.source === appAtomRegistry.get(sourceAtom) &&
-        inputs.visited === useUiStateStore.getState().threadLastVisitedAtById
-      ) {
-        // Only the route changed. Keep the sidebar rows and their wake timer.
-        const pathname = router.state.location.pathname;
-        const activeThread = readActiveThread();
-        if (
-          snapshot.pathname === pathname &&
-          snapshot.activeThread?.environmentId === activeThread?.environmentId &&
-          snapshot.activeThread?.threadId === activeThread?.threadId
-        )
-          return;
-        snapshot = { ...snapshot, pathname, activeThread };
-      } else {
-        const next = compute();
-        if (snapshot && JSON.stringify(snapshot) === JSON.stringify(next)) return;
-        snapshot = next;
-      }
+      const next = read();
+      if (next === snapshot) return;
+      snapshot = next;
       for (const listener of [...listeners]) listener();
     });
   }
@@ -276,12 +284,9 @@ function makeHost(router: AppRouter): Host {
   return {
     t3Version: APP_VERSION,
     getSnapshot: () => {
-      // Nothing keeps the last snapshot current while nobody subscribes.
-      if (snapshot === null || listeners.size === 0) {
-        const next = compute();
-        if (JSON.stringify(snapshot) !== JSON.stringify(next)) snapshot = next;
-      }
-      return snapshot as Snapshot;
+      // Nothing tells us about changes while nobody subscribes, so look again.
+      if (snapshot === null || listeners.size === 0) snapshot = read();
+      return snapshot;
     },
     subscribe(listener) {
       listeners.add(listener);
