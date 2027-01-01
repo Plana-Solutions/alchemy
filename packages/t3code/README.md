@@ -8,7 +8,7 @@ Unofficial: T3 Tools does not make, endorse or support this package.
 
 ```sh
 npm install alchemy @alchemy.run/t3code effect @effect/platform-bun @effect/platform-node
-npm install -E t3@0.1.17
+npm install -E t3@0.1.18
 ```
 
 T3 Code as released:
@@ -32,10 +32,12 @@ export default Alchemy.Stack(
 `alchemy dev` runs it and prints a link to sign in with. Then make it yours:
 
 ```typescript
-const app = yield* T3Code.App("Studio", {
-  brand: { name: "Acme Studio", icon: "./icon.png" },
-  ui: "./src/ui.tsx",
-});
+const app =
+  yield *
+  T3Code.App("Studio", {
+    brand: { name: "Acme Studio", icon: "./icon.png" },
+    ui: "./src/ui.tsx",
+  });
 ```
 
 ```tsx
@@ -55,7 +57,7 @@ Remove an option, and T3 Code's own behavior is back.
 
 ## Build your own server
 
-For Linux x64 products, build a custom T3 0.1.17 executable and its matching web client in a separate build step. Use the Node.js version required by the pinned T3 Code release's `engines.node` (for example `26.14.0` on `0.1.17`), along with pnpm, Git, curl, GNU tar and patchelf. The build downloads the pinned T3 source and reuses the verified release's native dependencies, resource monitor and license notices.
+For Linux x64 products, build a custom T3 0.1.18 executable and its matching web client in a separate build step. Use the Node.js version required by the pinned T3 Code release's `engines.node` (for example `26.15.1` on `0.1.18`), along with pnpm, Git, curl, GNU tar and patchelf. The build downloads the pinned T3 source and reuses the verified release's native dependencies, resource monitor and license notices.
 
 ```typescript
 // server.ts
@@ -88,12 +90,14 @@ console.log(runtime.archive + ".json");
 Run `node build.ts`. After the upstream smoke test passes, keep the archive and adjacent JSON manifest together. Supply the printed manifest path as `RUNTIME_MANIFEST` to your stack.
 
 ```typescript
-const manifest = yield* Config.String("RUNTIME_MANIFEST");
-const runtime = yield* T3Code.readRuntime(manifest);
-const app = yield* T3Code.App("Studio", {
-  runtime,
-  brand: { name: "Acme Studio", icon: "./icon.png" },
-});
+const manifest = yield * Config.String("RUNTIME_MANIFEST");
+const runtime = yield * T3Code.readRuntime(manifest);
+const app =
+  yield *
+  T3Code.App("Studio", {
+    runtime,
+    brand: { name: "Acme Studio", icon: "./icon.png" },
+  });
 ```
 
 The extension runs inside T3 after the server acquires its home. Its cleanup runs on graceful shutdown. Only load trusted code and manifests. The SHA-256 digest checks that the archive matches the manifest. Anyone who can replace both can supply a different executable. Keep secrets out of the bundle.
@@ -133,11 +137,11 @@ To route work across servers, use `Workspace.router(acquire)`. Your scoped `acqu
 
 With the official server, the `t3` dependency selects the T3 Code release your app runs. Bump it to one that is supported here, and your code stays as it is.
 
-| `@alchemy.run/t3code` supports | |
-| --- | --- |
-| T3 Code | 0.1.16, 0.1.17 |
-| Node.js | 24.11.1 or newer |
-| Systems | Linux with glibc on x64 or arm64, macOS on Apple silicon, Windows on x64. Untested on Windows on arm64. T3 Code has no release for Intel Macs. |
+| `@alchemy.run/t3code` supports |                                                                                                                                                |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| T3 Code                        | 0.1.16, 0.1.17, 0.1.18                                                                                                                         |
+| Node.js                        | 24.11.1 or newer                                                                                                                               |
+| Systems                        | Linux with glibc on x64 or arm64, macOS on Apple silicon, Windows on x64. Untested on Windows on arm64. T3 Code has no release for Intel Macs. |
 
 ## Learn more
 

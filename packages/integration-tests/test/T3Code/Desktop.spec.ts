@@ -20,7 +20,7 @@ import {
   visible,
 } from "./harness.ts";
 
-const VERSION = "0.1.17";
+const VERSION = "0.1.18";
 
 /** The program inside a release of T3 Code's desktop app, which is too large to download for every run. */
 const APP = Config.String("T3CODE_DESKTOP_APP");

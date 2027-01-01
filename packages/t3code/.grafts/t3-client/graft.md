@@ -2,7 +2,7 @@
 id: t3-client
 rootstock:
   package: t3
-  verified: 0.1.17
+  verified: 0.1.18
 mechanism: watch
 watch:
   upstream: https://github.com/pingdotgg/t3code
@@ -52,3 +52,4 @@ Exact text anchors in `src/internal/ClientPatches.ts`, checked against target re
 ## History
 
 - 0.1.17: verified against `pingdotgg/t3code` `v0.1.17` (`7d83e0cad9`).
+- 2027-01-01: 0.1.18: updated settingsSearch.ts anchor to /settings/voice, added tiered telemetry officialMessages (501567d807c92c56, eaedd21a082e28dd), updated web overlay imports to @t3tools/contracts/* subpaths with barrel fallback for 0.1.16-0.1.17; verified via check-upstream.ts and build-client.ts across 0.1.16-0.1.18.

@@ -210,6 +210,7 @@ const serverName = (product: string | undefined) => {
 /** What to change in T3's servers so that exactly one of ours is there, or none. */
 const toolsPatch = Effect.fnUntraced(function* (
   servers: Readonly<Record<string, McpServer>>,
+  eagerMcpServers: ReadonlyArray<string> | undefined,
   product: string | undefined,
   offered: boolean,
   removed: boolean,
@@ -222,16 +223,32 @@ const toolsPatch = Effect.fnUntraced(function* (
   if (offered && !name) {
     return yield* new RuntimeError({ message: `T3 Code has other servers named ${wanted}` });
   }
-  const patch: Record<string, McpServer | null> = {};
-  for (const old of ours) if (!offered || old !== name) patch[old] = null;
+  const mcpServers: Record<string, McpServer | null> = {};
+  for (const old of ours) if (!offered || old !== name) mcpServers[old] = null;
   if (offered && name) {
     // A person may have turned it off, perhaps under an earlier name. T3's page can only
     // remove it, so then it comes back turned off, where the same page can turn it on.
     const current = servers[ours.includes(name) ? name : (ours[0] ?? name)];
     const next = { enabled: current?.enabled ?? !removed, transport: TOOLS_TRANSPORT };
-    if (!ours.includes(name) || !Equal.equals(current, next)) patch[name] = next;
+    if (!ours.includes(name) || !Equal.equals(current, next)) mcpServers[name] = next;
   }
-  return patch;
+  const nextEager =
+    eagerMcpServers === undefined
+      ? undefined
+      : [
+          ...eagerMcpServers.filter(
+            (entry) => !ours.includes(entry) || (offered && entry === name),
+          ),
+          ...(offered && name && !eagerMcpServers.includes(name) ? [name] : []),
+        ];
+  const eagerChanged =
+    nextEager !== undefined &&
+    (nextEager.length !== eagerMcpServers!.length ||
+      nextEager.some((entry, i) => entry !== eagerMcpServers![i]));
+  return {
+    ...(Object.keys(mcpServers).length > 0 ? { mcpServers } : {}),
+    ...(eagerChanged ? { eagerMcpServers: nextEager } : {}),
+  };
 });
 
 const serve = Effect.fn(function* (app: string, releases: string) {
@@ -391,15 +408,19 @@ const serve = Effect.fn(function* (app: string, releases: string) {
         toolsOffered = undefined;
         if (!offered || marker === undefined) yield* fs.writeFileString(toolsEntry, "");
         // It can change what T3 runs, so it is short and the program never sees it.
-        const token = yield* issueToken("5m", ["orchestration:read", "providers:manage"]);
+        const token = yield* issueToken("5m", [
+          "orchestration:read",
+          "providers:manage",
+          "settings:write",
+        ]);
         const { call } = yield* connect(urlOf(t3Address, t3Port), Effect.succeed(token));
-        const { mcpServers } = yield* call((client) => client["server.getSettings"]({}));
+        const { mcpServers, eagerMcpServers } = yield* call((client) =>
+          client["server.getSettings"]({}),
+        );
         const removed = marker === "added" && !Object.values(mcpServers).some(isOurs);
-        const patch = yield* toolsPatch(mcpServers, brand?.name, offered, removed);
+        const patch = yield* toolsPatch(mcpServers, eagerMcpServers, brand?.name, offered, removed);
         if (Object.keys(patch).length > 0) {
-          yield* call((client) =>
-            client["server.updateSettings"]({ patch: { mcpServers: patch } }),
-          );
+          yield* call((client) => client["server.updateSettings"]({ patch }));
         }
         if (offered) yield* fs.writeFileString(toolsEntry, "added");
         else yield* fs.remove(toolsEntry);

@@ -73,7 +73,7 @@ const openChat = (page: Page, title: string, id: string) =>
     }),
   );
 
-for (const version of ["0.1.16", "0.1.17"] as const satisfies ReadonlyArray<Version>) {
+for (const version of ["0.1.17", "0.1.18"] as const satisfies ReadonlyArray<Version>) {
   test(`a product has its place in the chats and the command palette of ${version}`, ({
     browser,
   }) =>

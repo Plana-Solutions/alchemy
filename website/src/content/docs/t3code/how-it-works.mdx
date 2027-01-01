@@ -21,7 +21,7 @@ By default, `T3Code.App` runs the official server. Each option changes one part 
 | `ui` | T3 Code's own screens | Those, and your settings, navigation, pages, commands and parts of a chat |
 | `main` | Browsers connect to T3 Code directly | A gateway in front of it, which sends `/_x/api` to your program |
 
-The SDK verifies the official binary against its pinned SHA-256. For a custom Linux x64 server, use `buildRuntime` from `@alchemy.run/t3code/BuildRuntime` to compile T3 0.1.17 with a server extension. Pass the resulting `runtime` and your `brand` to `T3Code.App`. The app verifies the archive against the build manifest and serves the matching client.
+The SDK verifies the official binary against its pinned SHA-256. For a custom Linux x64 server, use `buildRuntime` from `@alchemy.run/t3code/BuildRuntime` to compile T3 0.1.18 with a server extension. Pass the resulting `runtime` and your `brand` to `T3Code.App`. The app verifies the archive against the build manifest and serves the matching client.
 
 The branded client can't be the official one, because T3 Code has no extension points for a name or for screens of your own. The package ships one client per supported release, built from T3 Code's source with a small set of changes. [PATCHES.md](https://github.com/alchemy-run/alchemy/blob/main/packages/t3code/PATCHES.md) lists every one.
 

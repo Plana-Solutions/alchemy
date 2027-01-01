@@ -29,13 +29,23 @@ export const releases = {
       "win32-x64": "9ac0650518e96406ea44c5d81dc5ab4e6baf31637a054fdf0e7ddf00bb18295a",
     },
   },
+  "0.1.18": {
+    commit: "54edf6af83e72fefa86c2977afdd762b9075101c",
+    archives: {
+      "darwin-arm64": "87f84d2fcce6ddc3bada3373bb32fac216892310a6b7e8891f6f2cbe4090f26d",
+      "linux-arm64": "2ca70437fa3e5ab01db0c9f97a8d4a8e9cd5f774815522816536f1ba6ed09bb5",
+      "linux-x64": "f0e117ca1fd9319a6161db432f99db7f51ef26d59e1efdb5dd3001eab97f75b2",
+      "win32-arm64": "693bcf25cdf7d3f2ca878502598c78e4ce07a031e600dcc65b7628e1868a39db",
+      "win32-x64": "beb0551cc980ea54c04901d3f4266510efa307d27b03fd7f8048a7a41784d26e",
+    },
+  },
 } satisfies Record<string, Release>;
 
 /** A T3 Code release this version of the package supports. */
 export type Version = keyof typeof releases;
 
 /** The release and platform supported for source-built custom runtimes. */
-export const RUNTIME_VERSION = "0.1.17" as const satisfies Version;
+export const RUNTIME_VERSION = "0.1.18" as const satisfies Version;
 export const RUNTIME_TARGET = "linux-x64" as const satisfies Target;
 
 export const versions = Object.keys(releases) as ReadonlyArray<Version>;

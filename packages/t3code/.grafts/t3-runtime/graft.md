@@ -2,13 +2,14 @@
 id: t3-runtime
 rootstock:
   package: t3
-  verified: 0.1.17
+  verified: 0.1.18
 mechanism: watch
 watch:
   upstream: https://github.com/pingdotgg/t3code
   tag: v{version}
   include:
     - apps/server/src/server.ts
+    - apps/server/src/serverStartup.ts
     - apps/server/src/provider/builtInDrivers.ts
     - apps/server/src/provider/ProviderInstanceRegistryHydration.ts
     - apps/server/src/orchestration-v2/ThreadLaunchService.ts
@@ -44,3 +45,4 @@ Server and driver patch anchors applied by `node packages/t3code/scripts/check-u
 ## History
 
 - 0.1.17: verified against `pingdotgg/t3code` `v0.1.17` (`7d83e0cad9`).
+- 2027-01-01: 0.1.18: added githubCopilot built-in driver (#64534), adapted extendServer for apps/server/src/serverStartup.ts (#63185) with server.ts fallback for 0.1.16-0.1.17, and watched serverStartup.ts; verified via check-upstream.ts and packages/t3code unit tests.
